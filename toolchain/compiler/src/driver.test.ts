@@ -2691,6 +2691,19 @@ describe("dyn Trait runtime", (): void => {
     expect(runEmittedJs(js)).toEqual(["6"]);
   });
 
+  it("dispatches through a trait object over an array, whose witness name contains non-identifier characters", (): void => {
+    const js = emittedJs(`
+      trait Draw { fn draw(&self) -> i32; }
+      impl<X> Draw for X { fn draw(&self) -> i32 { 7 } }
+      fn show(d: &dyn Draw) -> i32 { d.draw() }
+      fn main() {
+        let a = [1, 2];
+        print(show(&a));
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["7"]);
+  });
+
   it("propagates a whole-value `&mut self` reassignment through `&mut dyn` when the borrowed place is an array element", (): void => {
     // A field write alone (`self.n = ...`) never exercises the box's own
     // `value` setter - only a whole-value `*self = ...` reassignment calls

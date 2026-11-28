@@ -14,8 +14,8 @@ import {
 } from "../ownership/move-check.js";
 import { collectMethodOwners } from "../ownership/owned-functions.js";
 import {
-  bareTypeName,
   traitDeclarationId,
+  unscopedTypeName,
   constValueToLiteralExpression,
   type DowncastForm,
   type DropImplEntry,
@@ -1431,7 +1431,11 @@ function witnessConstName(
   const key = `${typeId}#${traitId}`;
   const existing = ctx.hoistedWitnesses.get(key);
   if (existing !== undefined) return existing.name;
-  const name = reserveTopLevelName(ctx, `__witness_${traitName}_${typeName}`);
+  const readable = `${traitName}_${unscopedTypeName(typeName)}`.replace(
+    /[^\w$]/g,
+    "_",
+  );
+  const name = reserveTopLevelName(ctx, `__witness_${readable}`);
   ctx.hoistedWitnesses.set(key, {
     name,
     typeId,
@@ -2645,7 +2649,7 @@ function witnessTypeTag(
 function typeTagFor(ctx: JsimContext, typeId: string): string {
   const existing = ctx.typeTags.get(typeId);
   if (existing !== undefined) return existing;
-  const bare = bareTypeName(typeId);
+  const bare = unscopedTypeName(typeId);
   const taken = new Set(ctx.typeTags.values());
   let tag = bare;
   let suffix = 0;

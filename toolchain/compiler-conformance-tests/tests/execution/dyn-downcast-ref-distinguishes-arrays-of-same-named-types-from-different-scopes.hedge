@@ -1,0 +1,34 @@
+trait Draw {
+  fn draw(&self) -> i32;
+}
+
+impl<X> Draw for X {
+  fn draw(&self) -> i32 {
+    1
+  }
+}
+
+fn probe(other: &dyn Draw) -> i32 {
+  struct P {
+    n: i32,
+  }
+
+  fn is_p_array(d: &dyn Draw) -> i32 {
+    match d.downcast_ref::<[P; 1]>() {
+      Option::Some(p) => 1,
+      Option::None => 0,
+    }
+  }
+
+  let own = [P { n: 2 }];
+  is_p_array(&own) * 10 + is_p_array(other)
+}
+
+fn main() {
+  struct P {
+    n: i32,
+  }
+
+  let mine = [P { n: 1 }];
+  print(probe(&mine));
+}

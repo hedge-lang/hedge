@@ -4096,7 +4096,15 @@ function isNominalType(
  * for anything else, which carries no shadowing ambiguity to begin with.
  */
 function typeIdentity(type: Semantics.Type): string {
-  return isNominalType(type) ? type.name : describeType(type);
+  if (isNominalType(type)) return type.name;
+  switch (type.kind) {
+    case "ArrayType":
+      return `[${monomorphizedTypeIdentity(type.elementType)}; ${String(type.length)}]`;
+    case "ReferenceType":
+      return `&${type.mutable ? "mut " : ""}${monomorphizedTypeIdentity(type.referent)}`;
+    default:
+      return describeType(type);
+  }
 }
 
 /** A nominal type's own resolved type arguments, or none for anything else -
@@ -5310,8 +5318,14 @@ function resolveTraitIdentity(name: string, scope: StructuralScope): string {
 /** Strips a struct/enum's real scoped identity back to its bare,
  * user-facing name for a diagnostic message - the same stripping
  * `describeType`'s own `StructType`/`EnumType` case applies. */
-export function bareTypeName(identity: string): string {
+function bareTypeName(identity: string): string {
   return identity.split("::").pop() ?? identity;
+}
+
+/** Strips every scope qualifier from an identity, including those of nested
+ * element types, for text a person reads (an emitted type tag). */
+export function unscopedTypeName(identity: string): string {
+  return identity.replace(/scoped\(\d+\)::/g, "");
 }
 
 /** A witness names its trait by instance (`Tag<i32>`), while per-trait tables
