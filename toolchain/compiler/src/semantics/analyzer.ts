@@ -4092,8 +4092,10 @@ function isNominalType(
  * scoped name for a struct/enum (matching what `resolveStructOrEnumIdentity`
  * independently produces for the same declaration, so a call site's
  * resolved argument type and an impl's own resolved target always compare
- * equal when they mean the same declaration), or the same as `describeType`
- * for anything else, which carries no shadowing ambiguity to begin with.
+ * equal when they mean the same declaration). An array or reference carries
+ * its element's own scoped identity, so two same-named declarations in
+ * different scopes stay distinct inside it; any other type is the same as
+ * `describeType`, which carries no shadowing ambiguity to begin with.
  */
 function typeIdentity(type: Semantics.Type): string {
   if (isNominalType(type)) return type.name;
