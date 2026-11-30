@@ -826,3 +826,64 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     });
   });
 });
+
+describe("mutable borrow of a place behind a shared reference outside a let initializer", (): void => {
+  const SHARED_MESSAGE =
+    "cannot borrow `*r` as mutable because `r` is a shared reference.";
+  const DRAW = `
+    trait Draw { fn draw(&mut self) -> i32; }
+    struct C { v: i32 }
+    impl Draw for C { fn draw(&mut self) -> i32 { self.v = self.v + 1; self.v } }
+    fn bump(c: &mut C) { c.v = c.v + 1; }
+    fn bump_dyn(d: &mut dyn Draw) -> i32 { d.draw() }
+  `;
+
+  it("rejects a call argument that reborrows a concrete shared reference as mutable", (): void => {
+    const diagnostics = check(`${DRAW} fn f(r: &C) { bump(&mut *r); }`);
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("rejects a call argument that reborrows a shared dyn reference as mutable", (): void => {
+    const diagnostics = check(
+      `${DRAW} fn f(r: &dyn Draw) -> i32 { bump_dyn(&mut *r) }`,
+    );
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("rejects a method receiver that reborrows a shared dyn reference as mutable", (): void => {
+    const diagnostics = check(
+      `${DRAW} fn f(r: &dyn Draw) -> i32 { (&mut *r).draw() }`,
+    );
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("rejects a downcast_mut receiver that reborrows a shared dyn reference as mutable", (): void => {
+    const diagnostics = check(
+      `${DRAW} fn f(r: &dyn Draw) { let x = (&mut *r).downcast_mut::<C>(); }`,
+    );
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("reports a reborrow nested inside another expression once", (): void => {
+    const diagnostics = check(
+      `${DRAW} fn f(r: &C) { let n = if true { bump(&mut *r); 1 } else { 2 }; print(n); }`,
+    );
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("reports a let-initializer reborrow once, not again from the expression walk", (): void => {
+    const diagnostics = check(
+      `${DRAW} fn f(r: &C) { let m = &mut *r; bump(m); }`,
+    );
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([SHARED_MESSAGE]);
+  });
+
+  it("accepts the same reborrows through a mutable reference", (): void => {
+    const diagnostics = check(`${DRAW}
+      fn f(r: &mut C) { bump(&mut *r); }
+      fn g(r: &mut dyn Draw) -> i32 { bump_dyn(&mut *r) }
+      fn h(r: &mut dyn Draw) -> i32 { (&mut *r).draw() }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+});

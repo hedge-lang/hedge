@@ -1,0 +1,27 @@
+trait Draw {
+  fn draw(&self) -> i32;
+}
+
+impl<X> Draw for X {
+  fn draw(&self) -> i32 {
+    1
+  }
+}
+
+struct P {
+  n: i32,
+}
+
+fn is_ref_p(d: &dyn Draw) -> i32 {
+  match d.downcast_ref::<&P>() {
+    Option::Some(p) => 1,
+    Option::None => 0,
+  }
+}
+
+fn main() {
+  let p = P { n: 1 };
+  let r = &p;
+  print(is_ref_p(&r));
+  print(is_ref_p(&p));
+}
