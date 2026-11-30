@@ -1212,6 +1212,131 @@ function offsetOf(tokens: readonly Token[], id: number): number {
   return token.span.start;
 }
 
+/** The direct sub-expressions of `expression`, including those held in a nested block's statements and a match arm. A nested function or impl is not entered: `collectOwnedFunctions` already visits each one on its own. */
+// eslint-disable-next-line complexity -- Routing function over the full Expression union
+function childExpressions(
+  expression: Semantics.Expression,
+): readonly Semantics.Expression[] {
+  switch (expression.kind) {
+    case "CallExpression":
+      return [expression.callee, ...expression.arguments];
+    case "MethodCallExpression":
+      return [expression.receiver, ...expression.arguments];
+    case "AssignExpression":
+    case "CompoundAssignExpression":
+      return [expression.lhs, expression.rhs];
+    case "BinaryExpression":
+      return [expression.left, expression.right];
+    case "UnaryExpression":
+    case "ReferenceExpression":
+    case "DereferenceExpression":
+      return [expression.operand];
+    case "FieldAccessExpression":
+      return [expression.object];
+    case "IndexExpression":
+      return [expression.object, expression.index];
+    case "TupleExpression":
+    case "ArrayExpression":
+      return expression.elements;
+    case "ArrayRepeatExpression":
+      return [expression.value];
+    case "RangeExpression":
+      return [
+        ...(isSome(expression.start) ? [expression.start.value] : []),
+        ...(isSome(expression.end) ? [expression.end.value] : []),
+      ];
+    case "StructExpression":
+      return [
+        ...expression.fields.map((field) => field.value),
+        ...(isSome(expression.base) ? [expression.base.value] : []),
+      ];
+    case "IfExpression":
+      return [
+        expression.condition,
+        expression.thenBranch,
+        ...(isSome(expression.elseBranch) ? [expression.elseBranch.value] : []),
+      ];
+    case "LetExpression":
+      return [expression.scrutinee];
+    case "MatchExpression":
+      return [
+        expression.scrutinee,
+        ...expression.arms.flatMap((arm) => [
+          ...(isSome(arm.guard) ? [arm.guard.value] : []),
+          arm.body,
+        ]),
+      ];
+    case "Block":
+      return [
+        ...expression.statements.flatMap((statement) => {
+          switch (statement.kind) {
+            case "LetStatement":
+              return isSome(statement.initializer)
+                ? [statement.initializer.value]
+                : [];
+            case "ExpressionStatement":
+              return [statement.expression];
+            default:
+              return [];
+          }
+        }),
+        ...(isSome(expression.trailingExpression)
+          ? [expression.trailingExpression.value]
+          : []),
+      ];
+    case "PathExpression":
+    case "StringLiteral":
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "BoolLiteral":
+    case "CharLiteral":
+      return [];
+    default:
+      return assertNever(
+        expression,
+        `Unexpected expression: ${JSON.stringify(expression)}`,
+      );
+  }
+}
+
+/**
+ * A `&mut` taken through a shared reference anywhere other than a `let`
+ * initializer, which `collectBorrowsFromGraph` already reports (its token ids
+ * arrive as `handled`). A call argument, a method receiver and a downcast
+ * receiver reach the borrow checker only through this walk.
+ */
+function checkNestedMutableBorrows(
+  expression: Semantics.Expression,
+  handled: ReadonlySet<number>,
+  diagnostics: Diagnostic[],
+  tokens: readonly Token[],
+): void {
+  if (
+    expression.kind === "ReferenceExpression" &&
+    expression.mutable &&
+    !handled.has(expression.tokenId)
+  ) {
+    const capability = capabilityDecision(expression.operand, true);
+    if (capability.kind === "blocked") {
+      diagnostics.push(
+        errorDiagnostic(
+          {
+            kind: "OwnBorrowMutThroughShared",
+            place: describePlace(
+              placeOf(expression.operand) ?? { baseName: "_", projections: [] },
+            ),
+            through: capability.through,
+          },
+          spanOf(tokens, expression.tokenId),
+        ),
+      );
+    }
+  }
+  for (const child of childExpressions(expression)) {
+    checkNestedMutableBorrows(child, handled, diagnostics, tokens);
+  }
+}
+
 function checkCapabilities(
   borrows: readonly Borrow[],
   capabilities: ReadonlyMap<BindingId, boolean>,
@@ -1359,6 +1484,12 @@ function checkFunction(
   const borrows = collectBorrowsFromGraph(graph, baseIds);
   const capabilities = capabilitiesFromDeclarations(collectDeclarations(graph));
   checkCapabilities(borrows, capabilities, diagnostics, tokens);
+  checkNestedMutableBorrows(
+    fn.body,
+    new Set(borrows.map((borrow) => borrow.tokenId)),
+    diagnostics,
+    tokens,
+  );
   checkExclusivity(borrows, blockById, liveness, diagnostics, tokens);
 }
 
