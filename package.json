@@ -33,7 +33,7 @@
     "@eslint/markdown": "^9.0.0",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^5.1.1",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-boundaries": "^7.4.4",
     "jsonc-eslint-parser": "^3.3.1",
