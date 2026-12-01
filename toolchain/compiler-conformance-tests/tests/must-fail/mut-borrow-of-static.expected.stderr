@@ -1,0 +1,1 @@
+error[HEDGE-BORROW-CHECK-002]: Cannot borrow "TOTAL" as &mut because it is not declared mut.

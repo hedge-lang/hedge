@@ -11267,6 +11267,46 @@ describe("&mut borrow of a binding not declared mut", (): void => {
     expect(codes).toEqual(["HEDGE-BORROW-CHECK-002"]);
   });
 
+  it("rejects a &mut borrow of a static", (): void => {
+    expect(
+      messages(
+        "static LIMIT: i32 = 3; fn main() { let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
+  });
+
+  it("rejects a &mut borrow of a const", (): void => {
+    expect(
+      messages(
+        "const LIMIT: i32 = 3; fn main() { let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
+  });
+
+  it("rejects a &mut borrow of a field of a static struct", (): void => {
+    expect(
+      messages(
+        "struct P { x: i32 } static ORIGIN: P = P { x: 0 }; fn main() { let r = &mut ORIGIN.x; print(r); }",
+      ),
+    ).toEqual([notMut("ORIGIN")]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a static", (): void => {
+    expect(
+      messages(
+        "static LIMIT: i32 = 3; fn main() { let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a const", (): void => {
+    expect(
+      messages(
+        "const LIMIT: i32 = 3; fn main() { let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
   it("rejects a borrow of an immutable function parameter", (): void => {
     expect(messages("fn f(x: str) { let r = &mut x; print(r); }")).toEqual([
       notMut("x"),

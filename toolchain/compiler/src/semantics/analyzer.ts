@@ -12691,6 +12691,39 @@ function checkMutBorrowRootDeclaredMut(
   );
 }
 
+/** A const is inlined and a static is rewritten into an accessor call before the operand is analyzed, so the resolved operand no longer names them; the root has to be read from the parser operand. Neither has storage a `&mut` could write through, and there is no `static mut`. */
+function checkMutBorrowRootIsNotItem(
+  ctx: AnalysisContext,
+  operand: Parser.Expression,
+  tokenId: number,
+): void {
+  const name = parserProjectionRootName(operand);
+  if (name === undefined) return;
+  const constFrameIndex = findConstFrameIndex(ctx, name);
+  const isConst =
+    constFrameIndex >= 0 && scopeFrameIndexOf(ctx, name) <= constFrameIndex;
+  if (!isConst && !resolvedNameIsStatic(ctx, name)) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
+    tokenId,
+  );
+}
+
+function parserProjectionRootName(expr: Parser.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1 && !expr.path.absolute
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return parserProjectionRootName(expr.object);
+    default:
+      return undefined;
+  }
+}
+
 function rootPathName(expr: Semantics.Expression): string | undefined {
   switch (expr.kind) {
     case "PathExpression":
@@ -12724,6 +12757,7 @@ function analyzeReferenceExpression(
 
   if (expression.mutable) {
     checkMutBorrowRootDeclaredMut(ctx, operand, expression.tokenId);
+    checkMutBorrowRootIsNotItem(ctx, expression.operand, expression.tokenId);
   }
 
   return {

@@ -1,0 +1,13 @@
+struct Counter {
+  n: i32,
+}
+
+static TOTAL: Counter = Counter { n: 0 };
+
+fn bump(c: &mut Counter) {
+  c.n = c.n + 1;
+}
+
+fn main() {
+  bump(&mut TOTAL);
+}
