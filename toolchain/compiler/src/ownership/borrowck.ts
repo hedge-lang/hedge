@@ -25,8 +25,13 @@ import type {
   BasicBlock,
   BindingId,
   ControlFlowGraph,
+  Declaration,
 } from "./control-flow-graph.js";
-import { buildControlFlowGraph, declarationsOf } from "./control-flow-graph.js";
+import {
+  buildControlFlowGraph,
+  collectDeclarations,
+  declarationsOf,
+} from "./control-flow-graph.js";
 import { computeLiveness, type Liveness } from "./liveness.js";
 import { collectOwnedFunctions } from "./owned-functions.js";
 
@@ -286,6 +291,8 @@ interface Borrow {
   /** Whether this borrow's own write-capability is satisfied (see `capabilityDecision`); only consulted for a `mutable` borrow. */
   readonly capability: CapabilityDecision;
   readonly mutable: boolean;
+  /** An explicit `&`/`&mut` expression has its root `mut`-ness checked by the semantic pass; a pattern sub-binding is not a `ReferenceExpression`, so only this pass sees it. */
+  readonly origin: "expression" | "pattern";
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
   readonly declIndex: number;
@@ -1060,6 +1067,7 @@ function pushExplicitReferenceBorrow(
     place: { ...path, baseId: baseIds.get(statement) },
     capability: capabilityDecision(init.operand, true),
     mutable: init.mutable,
+    origin: "expression",
     blockId: block.id,
     declIndex: index,
     tokenId: init.tokenId,
@@ -1094,6 +1102,7 @@ function pushLetPatternRefBorrows(
       place: { ...refBorrow.path, baseId: baseIds.get(statement) },
       capability: capabilityDecision(scrutinee, true),
       mutable: refBorrow.mutable,
+      origin: "pattern",
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
@@ -1134,6 +1143,7 @@ function pushConditionPatternRefBorrows(
       place: { ...refBorrow.path, baseId: baseIds.get(condition) },
       capability: capabilityDecision(condition.scrutinee, true),
       mutable: refBorrow.mutable,
+      origin: "pattern",
       blockId: thenBlockId,
       declIndex: -1,
       tokenId: refBorrow.name.tokenId,
@@ -1175,6 +1185,17 @@ function collectBorrowsFromGraph(
     }
   }
   return borrows;
+}
+
+/** Map each reachable declaration (params and every block-owned `let`) to whether it was declared with the `mut` capability, keyed by `BindingId` so same-named bindings in different scopes never collide (see the module doc). */
+function capabilitiesFromDeclarations(
+  declarations: readonly Declaration[],
+): Map<BindingId, boolean> {
+  const capabilities = new Map<BindingId, boolean>();
+  for (const declaration of declarations) {
+    capabilities.set(declaration.id, declaration.mutable);
+  }
+  return capabilities;
 }
 
 /**
@@ -1323,6 +1344,7 @@ function checkNestedMutableBorrows(
 
 function checkCapabilities(
   borrows: readonly Borrow[],
+  capabilities: ReadonlyMap<BindingId, boolean>,
   diagnostics: Diagnostic[],
   tokens: readonly Token[],
 ): void {
@@ -1346,8 +1368,21 @@ function checkCapabilities(
         );
         continue;
       case "root-mut-required":
-        // Reported by the semantic pass, which resolves the binding's own
-        // `mut`-ness for a `&mut` borrow in any position.
+        if (
+          borrow.origin === "pattern" &&
+          borrow.place.baseId !== undefined &&
+          capabilities.get(borrow.place.baseId) === false
+        ) {
+          diagnostics.push(
+            errorDiagnostic(
+              {
+                kind: "OwnBorrowMutNotDeclaredMut",
+                baseName: borrow.place.baseName,
+              },
+              spanOf(tokens, borrow.tokenId),
+            ),
+          );
+        }
         continue;
       default:
         assertNever(borrow.capability);
@@ -1453,7 +1488,8 @@ function checkFunction(
   );
   const baseIds = resolveBorrowBases(fn);
   const borrows = collectBorrowsFromGraph(graph, baseIds);
-  checkCapabilities(borrows, diagnostics, tokens);
+  const capabilities = capabilitiesFromDeclarations(collectDeclarations(graph));
+  checkCapabilities(borrows, capabilities, diagnostics, tokens);
   checkNestedMutableBorrows(
     fn.body,
     new Set(borrows.map((borrow) => borrow.tokenId)),

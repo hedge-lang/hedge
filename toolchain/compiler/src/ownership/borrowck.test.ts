@@ -611,6 +611,46 @@ describe("place-projection borrows", (): void => {
 });
 
 describe("pattern-derived &/&mut sub-bindings", (): void => {
+  it("rejects a let-destructuring &mut sub-binding of a scrutinee not declared mut", (): void => {
+    const diagnostics = check(`
+      enum Wrapper { Only(i32) }
+      fn main() {
+        let w = Wrapper::Only(1);
+        let Wrapper::Only(&mut x) = w;
+        print(x);
+      }
+    `);
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([
+      'Cannot borrow "w" as &mut because it is not declared mut.',
+    ]);
+  });
+
+  it("rejects a mut-marked let-destructuring &mut sub-binding of an owner not declared mut", (): void => {
+    const diagnostics = check(`
+      enum Wrapper { Only(i32) }
+      fn main() {
+        let w = Wrapper::Only(1);
+        let mut Wrapper::Only(&mut x) = w;
+        print(x);
+      }
+    `);
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([
+      'Cannot borrow "w" as &mut because it is not declared mut.',
+    ]);
+  });
+
+  it("accepts a mut-marked let-destructuring &mut sub-binding of a mut owner", (): void => {
+    const diagnostics = check(`
+      enum Wrapper { Only(i32) }
+      fn main() {
+        let mut w = Wrapper::Only(1);
+        let mut Wrapper::Only(&mut x) = w;
+        print(x);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("rejects a let-destructuring &mut sub-binding overlapping a later plain &mut borrow of the same scrutinee", (): void => {
     const diagnostics = check(`
       enum Wrapper { Only(i32) }
