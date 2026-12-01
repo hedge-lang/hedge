@@ -12671,6 +12671,42 @@ function isBorrowablePlace(expr: Parser.Expression): boolean {
   }
 }
 
+/** A `&mut` borrow needs its root binding declared `mut`, wherever the
+ * borrow appears (a `let` initializer, a call argument, a `match`
+ * scrutinee). Borrowing through a shared reference is a separate rule,
+ * reported by the borrow checker. */
+function checkMutBorrowRootDeclaredMut(
+  ctx: AnalysisContext,
+  operand: Semantics.Expression,
+  tokenId: number,
+): void {
+  const violation = placeMutabilityViolation(ctx, operand, true);
+  if (!isSome(violation) || violation.value !== "immutable-binding") return;
+  const place = rootPathName(operand);
+  if (place === undefined) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: place },
+    tokenId,
+  );
+}
+
+function rootPathName(expr: Semantics.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return rootPathName(expr.object);
+    case "DereferenceExpression":
+      return rootPathName(expr.operand);
+    default:
+      return undefined;
+  }
+}
+
 function analyzeReferenceExpression(
   ctx: AnalysisContext,
   expression: Parser.ReferenceExpression,
@@ -12684,6 +12720,10 @@ function analyzeReferenceExpression(
       operand,
       type: { kind: "UnitType", tokenId: expression.tokenId },
     };
+  }
+
+  if (expression.mutable) {
+    checkMutBorrowRootDeclaredMut(ctx, operand, expression.tokenId);
   }
 
   return {

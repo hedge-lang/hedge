@@ -1,0 +1,10 @@
+[
+  {
+    "code": "HEDGE-MOVE-002",
+    "kind": {
+      "kind": "OwnCannotMoveOutOfReference",
+      "place": "`*b`"
+    },
+    "relatedSpans": []
+  }
+]

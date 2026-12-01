@@ -1,0 +1,15 @@
+struct Boxed {
+  v: i32,
+}
+
+fn poke(b: &mut Boxed) {
+  b.v = 2;
+}
+
+fn forward(x: Boxed) {
+  poke(&mut x);
+}
+
+fn main() {
+  forward(Boxed { v: 1 });
+}

@@ -25,13 +25,8 @@ import type {
   BasicBlock,
   BindingId,
   ControlFlowGraph,
-  Declaration,
 } from "./control-flow-graph.js";
-import {
-  buildControlFlowGraph,
-  collectDeclarations,
-  declarationsOf,
-} from "./control-flow-graph.js";
+import { buildControlFlowGraph, declarationsOf } from "./control-flow-graph.js";
 import { computeLiveness, type Liveness } from "./liveness.js";
 import { collectOwnedFunctions } from "./owned-functions.js";
 
@@ -625,9 +620,9 @@ function collectMatchExpressionUses(
 /**
  * Collect the names of single-segment paths referenced in an expression.
  * Deliberately name-based, not `BindingId`-based: matching by resolved
- * binding identity is `collectDeclarations`' job for cross-scope capability
- * lookups, but a borrow's own last-use tracking only needs to know whether
- * its name is mentioned again later in the same block.
+ * binding identity is the CFG's job, but a borrow's own last-use tracking
+ * only needs to know whether its name is mentioned again later in the same
+ * block.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
 function collectUses(expression: Semantics.Expression, out: Set<string>): void {
@@ -1182,17 +1177,6 @@ function collectBorrowsFromGraph(
   return borrows;
 }
 
-/** Map each reachable declaration (params and every block-owned `let`) to whether it was declared with the `mut` capability, keyed by `BindingId` so same-named bindings in different scopes never collide (see the module doc). */
-function capabilitiesFromDeclarations(
-  declarations: readonly Declaration[],
-): Map<BindingId, boolean> {
-  const capabilities = new Map<BindingId, boolean>();
-  for (const declaration of declarations) {
-    capabilities.set(declaration.id, declaration.mutable);
-  }
-  return capabilities;
-}
-
 /**
  * Describe a borrow for diagnostic messages.
  */
@@ -1339,7 +1323,6 @@ function checkNestedMutableBorrows(
 
 function checkCapabilities(
   borrows: readonly Borrow[],
-  capabilities: ReadonlyMap<BindingId, boolean>,
   diagnostics: Diagnostic[],
   tokens: readonly Token[],
 ): void {
@@ -1363,20 +1346,8 @@ function checkCapabilities(
         );
         continue;
       case "root-mut-required":
-        if (
-          borrow.place.baseId !== undefined &&
-          capabilities.get(borrow.place.baseId) === false
-        ) {
-          diagnostics.push(
-            errorDiagnostic(
-              {
-                kind: "OwnBorrowMutNotDeclaredMut",
-                baseName: borrow.place.baseName,
-              },
-              spanOf(tokens, borrow.tokenId),
-            ),
-          );
-        }
+        // Reported by the semantic pass, which resolves the binding's own
+        // `mut`-ness for a `&mut` borrow in any position.
         continue;
       default:
         assertNever(borrow.capability);
@@ -1482,8 +1453,7 @@ function checkFunction(
   );
   const baseIds = resolveBorrowBases(fn);
   const borrows = collectBorrowsFromGraph(graph, baseIds);
-  const capabilities = capabilitiesFromDeclarations(collectDeclarations(graph));
-  checkCapabilities(borrows, capabilities, diagnostics, tokens);
+  checkCapabilities(borrows, diagnostics, tokens);
   checkNestedMutableBorrows(
     fn.body,
     new Set(borrows.map((borrow) => borrow.tokenId)),

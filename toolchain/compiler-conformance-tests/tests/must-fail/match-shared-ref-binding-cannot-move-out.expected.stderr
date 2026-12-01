@@ -1,0 +1,1 @@
+error[HEDGE-MOVE-002]: cannot move `*b` out of a reference

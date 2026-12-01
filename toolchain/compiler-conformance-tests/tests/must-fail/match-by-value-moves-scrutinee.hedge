@@ -1,0 +1,22 @@
+struct Boxed {
+  v: i32,
+}
+
+enum Shape {
+  Solid(Boxed),
+  Empty,
+}
+
+fn take(b: Boxed) {}
+
+fn main() {
+  let x = Shape::Solid(Boxed { v: 1 });
+  match x {
+    Shape::Solid(b) => take(b),
+    Shape::Empty => {}
+  }
+  match x {
+    Shape::Solid(c) => take(c),
+    Shape::Empty => {}
+  }
+}

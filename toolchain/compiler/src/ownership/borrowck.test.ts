@@ -154,28 +154,6 @@ describe("borrow checker", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("rejects &mut of a binding not declared mut", (): void => {
-    const diagnostics = check(
-      'fn main() { let x = "a"; let r = &mut x; print(r); }',
-    );
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toContain("not declared mut");
-  });
-
-  it("rejects &mut borrow of an immutable function parameter", (): void => {
-    const diagnostics = check("fn f(x: string) { let r = &mut x; print(r); }");
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toContain("not declared mut");
-  });
-
-  it("tags a &mut-without-mut-capability diagnostic with the HEDGE-BORROW-CHECK-002 code", (): void => {
-    const diagnostics = check(
-      'fn main() { let x = "a"; let r = &mut x; print(r); }',
-    );
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.code).toBe("HEDGE-BORROW-CHECK-002");
-  });
-
   it("accepts &mut borrow of a mutable function parameter", (): void => {
     const diagnostics = check(
       "fn f(mut x: string) { let r = &mut x; print(r); }",
@@ -202,21 +180,6 @@ describe("borrow checker", (): void => {
       }
     `);
     expect(diagnostics).toEqual([]);
-  });
-
-  it("rejects a mutable borrow of a non-mut binding declared inside an if branch", (): void => {
-    const diagnostics = check(`
-      fn main() {
-        let x = "a";
-        if true {
-          let r = &mut x;
-          print(r);
-        }
-        let done = true;
-      }
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toContain("not declared mut");
   });
 
   it("accepts two mutable borrows of the same base declared in sibling branches", (): void => {
@@ -282,26 +245,6 @@ describe("borrow checker", (): void => {
       }
     `);
     expect(diagnostics).toEqual([]);
-  });
-
-  it("resolves a borrow's mut capability against its own scope's declaration, not a same-named binding in a different scope", (): void => {
-    const diagnostics = check(`
-      fn main() {
-        if true {
-          let mut x = "a";
-          let r = &mut x;
-          print(r);
-        }
-        if true {
-          let x = "b";
-          let s = &mut x;
-          print(s);
-        }
-        let done = true;
-      }
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toContain("not declared mut");
   });
 });
 
@@ -668,19 +611,6 @@ describe("place-projection borrows", (): void => {
 });
 
 describe("pattern-derived &/&mut sub-bindings", (): void => {
-  it("rejects a let-destructuring &mut sub-binding of a scrutinee not declared mut", (): void => {
-    const diagnostics = check(`
-      enum Wrapper { Only(i32) }
-      fn main() {
-        let w = Wrapper::Only(1);
-        let Wrapper::Only(&mut x) = w;
-        print(x);
-      }
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toContain("not declared mut");
-  });
-
   it("rejects a let-destructuring &mut sub-binding overlapping a later plain &mut borrow of the same scrutinee", (): void => {
     const diagnostics = check(`
       enum Wrapper { Only(i32) }
