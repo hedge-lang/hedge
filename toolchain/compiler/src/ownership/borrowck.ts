@@ -291,7 +291,7 @@ interface Borrow {
   /** Whether this borrow's own write-capability is satisfied (see `capabilityDecision`); only consulted for a `mutable` borrow. */
   readonly capability: CapabilityDecision;
   readonly mutable: boolean;
-  /** An explicit `&`/`&mut` expression has its root `mut`-ness checked by the semantic pass; a pattern sub-binding is not a `ReferenceExpression`, so only this pass sees it. */
+  /** An explicit `&`/`&mut` expression has its root `mut`-ness checked by the semantic pass, including a pattern destructuring one; a pattern sub-binding of an owned scrutinee is not a `ReferenceExpression`, so only this pass sees it. */
   readonly origin: "expression" | "pattern";
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
@@ -1102,7 +1102,7 @@ function pushLetPatternRefBorrows(
       place: { ...refBorrow.path, baseId: baseIds.get(statement) },
       capability: capabilityDecision(scrutinee, true),
       mutable: refBorrow.mutable,
-      origin: "pattern",
+      origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
