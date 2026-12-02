@@ -133,6 +133,25 @@ describe("driver", (): void => {
     ]);
   });
 
+  it("rejects a let-pattern &mut sub-binding of a shared borrow of a non-mut binding without reporting it as not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        let W::Only(&mut x) = &w;
+        print(x);
+      }
+    `);
+    const messages = result.diagnostics.map((d) => messageOf(d));
+    expect(isNone(result.code)).toBe(true);
+    expect(messages).toContain(
+      "cannot bind `x` as `&mut` through a shared reference",
+    );
+    expect(
+      messages.filter((message) => message.includes("not declared mut")),
+    ).toEqual([]);
+  });
+
   it("reports a use-after-move error and produces no code", (): void => {
     const result = compile(`
       struct Boxed { value: i32 }
