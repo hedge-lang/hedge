@@ -2191,6 +2191,18 @@ describe("semantic analysis", (): void => {
       expect(trailing.value).toMatchObject({ kind: "PathExpression" });
     });
 
+    it("lets a let binding shadow a const declared in the same block", () => {
+      const { result } = analyzeWithTokens(
+        "fn f() -> i32 { const X: i32 = 100; let X = 7; X }",
+      );
+      expect(result.diagnostics).toEqual([]);
+      const fn = result.program.items.find((item) => item.kind === "Function");
+      assert(fn !== undefined, "expected a Function item");
+      const trailing = fn.body.trailingExpression;
+      assert(isSome(trailing), "expected a trailing expression");
+      expect(trailing.value).toMatchObject({ kind: "PathExpression" });
+    });
+
     it("rejects a const initializer referencing a name shadowed by an outer function's parameter", () => {
       const result = diagnose(
         "const X: i32 = 100; fn f(X: i32) -> i32 { const Y: i32 = X + 1; Y }",
@@ -11305,6 +11317,22 @@ describe("&mut borrow of a binding not declared mut", (): void => {
         "const LIMIT: i32 = 3; fn main() { let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
       ),
     ).toEqual([]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a const declared in the same block", (): void => {
+    expect(
+      messages(
+        "fn main() { const LIMIT: i32 = 3; let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a &mut borrow of a const declared in the same block as an unrelated let", (): void => {
+    expect(
+      messages(
+        "fn main() { const LIMIT: i32 = 3; let other = 4; let r = &mut LIMIT; print(r); print(other); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
   });
 
   it("rejects a borrow of an immutable function parameter", (): void => {

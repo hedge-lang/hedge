@@ -2561,6 +2561,16 @@ function resolveConstDecl(ctx: AnalysisContext, name: string): ConstEntry {
 }
 
 /**
+ * Whether `name` resolves to a declared const rather than an ordinary binding.
+ * A const's own name is never `bind()`-ed into `vars`, so any ordinary binding
+ * found in the same frame or a closer one is a shadowing `let`/param/function.
+ */
+function resolvesToConst(ctx: AnalysisContext, name: string): boolean {
+  const constFrameIndex = findConstFrameIndex(ctx, name);
+  return constFrameIndex >= 0 && scopeFrameIndexOf(ctx, name) < constFrameIndex;
+}
+
+/**
  * If `path` is a single-segment reference to a declared const, resolves and
  * inlines it - `none()` for anything else (a static, a function, an
  * undeclared name, a multi-segment path), so the caller falls back to
@@ -2577,14 +2587,10 @@ function analyzeConstReference(
   if (name === undefined) {
     return none();
   }
-  const constFrameIndex = findConstFrameIndex(ctx, name);
-  if (constFrameIndex < 0) {
-    return none();
-  }
-  const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
-  if (scopeFrameIndex > constFrameIndex) {
-    // A closer let/param/function shadows the const - fall back to
-    // ordinary scope resolution instead of inlining the const's value.
+  if (!resolvesToConst(ctx, name)) {
+    // Not a const, or a let/param/function in the same or a closer frame
+    // shadows it - fall back to ordinary scope resolution instead of
+    // inlining the const's value.
     return none();
   }
   const entry = resolveConstDecl(ctx, name);
@@ -12699,10 +12705,7 @@ function checkMutBorrowRootIsNotItem(
 ): void {
   const name = parserProjectionRootName(operand);
   if (name === undefined) return;
-  const constFrameIndex = findConstFrameIndex(ctx, name);
-  const isConst =
-    constFrameIndex >= 0 && scopeFrameIndexOf(ctx, name) <= constFrameIndex;
-  if (!isConst && !resolvedNameIsStatic(ctx, name)) return;
+  if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
   emitError(
     ctx,
     { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
