@@ -2608,10 +2608,10 @@ function analyzeConstReference(
 /**
  * Whether `name` resolves (innermost-first, matching `resolve()`'s own
  * search order) to a static's binding specifically, not a same-named local
- * variable shadowing it. `vars` and `staticTypes` live in the same frame, so
- * the frame where `name` is first found in `vars` has a `staticTypes` entry
- * if and only if that binding actually came from a static rather than a
- * shadowing `let`/param.
+ * variable shadowing it. A static is only ever declared at the top level,
+ * which holds no `let`/param, so a `staticTypes` entry in the frame where
+ * `name` is first found in `vars` means that binding is the static. This
+ * stops holding if a static can ever share a frame with a `let`/param.
  */
 function resolvedNameIsStatic(ctx: AnalysisContext, name: string): boolean {
   for (let i = ctx.frames.length - 1; i >= 0; i -= 1) {
