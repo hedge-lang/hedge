@@ -2203,6 +2203,25 @@ describe("semantic analysis", (): void => {
       expect(trailing.value).toMatchObject({ kind: "PathExpression" });
     });
 
+    it("rejects a repeat count naming a let that shadows a same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: i32 = 3; let N = 1; let a = [0; N]; print(N); }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "array length must be a compile-time constant expression",
+      ]);
+    });
+
+    it("rejects an array length naming a let that shadows a same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: usize = 3; let N = 1; let a: [i32; N] = [1, 2, 3]; print(a); }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "array length must be a compile-time constant expression",
+        "type mismatch: explicit annotation does not match initializer type",
+      ]);
+    });
+
     it("rejects a const initializer referencing a name shadowed by an outer function's parameter", () => {
       const result = diagnose(
         "const X: i32 = 100; fn f(X: i32) -> i32 { const Y: i32 = X + 1; Y }",

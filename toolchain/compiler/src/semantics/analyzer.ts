@@ -2444,9 +2444,8 @@ function resolveConstRef(
     emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
     return { kind: "AlreadyDiagnosed", tokenId };
   }
-  const constFrameIndex = findConstFrameIndex(ctx, name);
   const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
-  if (constFrameIndex >= 0 && scopeFrameIndex <= constFrameIndex) {
+  if (resolvesToConst(ctx, name)) {
     const entry = resolveConstDecl(ctx, name);
     return isSome(entry.value)
       ? { kind: "Ok", value: entry.value.value }
