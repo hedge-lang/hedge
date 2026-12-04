@@ -50,7 +50,8 @@ export interface BasicBlock {
   readonly statements: readonly Semantics.Statement[];
   /**
    * Set only on the block where a `Semantics.Block`'s own trailing
-   * value expression is evaluated.
+   * value expression is evaluated. A trailing `if` or bare block is lowered
+   * into blocks of its own instead, so the block it exits into has none.
    */
   readonly trailingExpression: Option<Semantics.Expression>;
   /**
@@ -735,7 +736,8 @@ function lowerExpressionStatement(
  * statements (so each block carries at most one `scopeExit`). Value-position
  * `if`/`Block` expressions (inside a `let` initializer, call argument, etc.)
  * are not lowered into the CFG structure - only statement-position control
- * flow forks the graph; a value-position `if`/`Block` stays an ordinary
+ * flow (and a scope's trailing `if`/`Block`, see `lowerTrailingExpression`)
+ * forks the graph; a value-position `if`/`Block` stays an ordinary
  * nested expression on whichever statement contains it, handled by
  * `recordConfinedStatement` instead. A new `Semantics.Statement` kind needs a
  * case in both places.
@@ -784,6 +786,39 @@ function lowerStatements(
 }
 
 /**
+ * Lower a scope's trailing expression onto the chain ending at `currentId`,
+ * returning the id of the block the scope exits from. A trailing `if` or
+ * bare block lowers exactly like a statement-position one - its own trailing
+ * values are recorded by the recursive `lowerScope`, so the join (or
+ * continuation) block carries no `trailingExpression` (storing the whole
+ * expression there would make every consumer visit its borrows a second
+ * time). Any other trailing expression stays on the current block.
+ */
+function lowerTrailingExpression(
+  scope: Semantics.Block,
+  blocks: MutableBlock[],
+  currentId: number,
+  scopeStack: ScopeStack,
+): number {
+  if (!isSome(scope.trailingExpression)) {
+    return currentId;
+  }
+  const trailing = scope.trailingExpression.value;
+  if (trailing.kind === "IfExpression") {
+    return lowerIf(trailing, blocks, currentId, scopeStack);
+  }
+  if (trailing.kind === "Block") {
+    return lowerNestedBlock(trailing, blocks, currentId, scopeStack);
+  }
+  const current = blockAt(blocks, currentId);
+  if (current.trailingExpression.kind === "None") {
+    current.trailingExpression = scope.trailingExpression;
+    recordExpressionUses(current, scopeStack, trailing);
+  }
+  return currentId;
+}
+
+/**
  * Lower one lexical scope (a `Semantics.Block`) onto the chain starting at
  * `currentId`, and close its own scope by attaching a `scopeExit` to the
  * final block in that chain. Returns that final block's id.
@@ -808,24 +843,19 @@ function lowerScope(
     scopeStack.push(new Map());
   }
   const declarations: Declaration[] = [...initialDeclarations];
-  const exitId = lowerStatements(
-    scope.statements,
+  const exitId = lowerTrailingExpression(
+    scope,
     blocks,
-    currentId,
-    declarations,
+    lowerStatements(
+      scope.statements,
+      blocks,
+      currentId,
+      declarations,
+      scopeStack,
+    ),
     scopeStack,
   );
   const exitBlock = blockAt(blocks, exitId);
-  if (exitBlock.trailingExpression.kind === "None") {
-    exitBlock.trailingExpression = scope.trailingExpression;
-    if (isSome(scope.trailingExpression)) {
-      recordExpressionUses(
-        exitBlock,
-        scopeStack,
-        scope.trailingExpression.value,
-      );
-    }
-  }
   exitBlock.scopeExit = some({
     scopeTokenId: scope.tokenId,
     declarations: [...declarations],

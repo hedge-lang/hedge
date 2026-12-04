@@ -1,0 +1,10 @@
+enum W {
+  Only(i32),
+}
+
+fn main() {
+  let w = W::Only(1);
+  if let W::Only(&mut x) = w {
+    print(x);
+  }
+}

@@ -152,6 +152,162 @@ describe("driver", (): void => {
     ).toEqual([]);
   });
 
+  it("reports a trailing if-let &mut sub-binding of an owned non-mut scrutinee as not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        if let W::Only(&mut x) = w {
+          print(x);
+        }
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      "cannot bind `x` as `&mut` because the underlying place is not mutable",
+      'Cannot borrow "w" as &mut because it is not declared mut.',
+    ]);
+  });
+
+  it("reports conflicting borrows inside a trailing if branch", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if true {
+          let a = &mut w;
+          let b = &mut w;
+          print(a);
+          print(b);
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
+  it("reports conflicting borrows inside a trailing else branch", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if false {
+          print(w);
+        } else {
+          let a = &mut w;
+          let b = &mut w;
+          print(a);
+          print(b);
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
+  it("reports conflicting borrows inside a trailing else-if branch", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if false {
+          print(w);
+        } else if true {
+          let a = &mut w;
+          let b = &mut w;
+          print(a);
+          print(b);
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
+  it("reports conflicting borrows inside a trailing if nested in another trailing if's branch", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if true {
+          if true {
+            let a = &mut w;
+            let b = &mut w;
+            print(a);
+            print(b);
+          }
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
+  it("compiles a trailing if whose branches borrow without conflict", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if true {
+          let a = &mut w;
+          print(a);
+        } else {
+          let b = &mut w;
+          print(b);
+        }
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+    expect(isNone(result.code)).toBe(false);
+  });
+
+  it("reports conflicting borrows inside a trailing bare block", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        {
+          let a = &mut w;
+          let b = &mut w;
+          print(a);
+          print(b);
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
+  it("reports conflicting borrows inside a trailing bare block nested in a trailing if branch", (): void => {
+    const result = compile(`
+      fn main() {
+        let mut w = 1;
+        if true {
+          {
+            let a = &mut w;
+            let b = &mut w;
+            print(a);
+            print(b);
+          }
+        }
+      }
+    `);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.startsWith('Conflicting borrows of "w"')),
+    ).toHaveLength(1);
+  });
+
   it("reports a use-after-move error and produces no code", (): void => {
     const result = compile(`
       struct Boxed { value: i32 }
