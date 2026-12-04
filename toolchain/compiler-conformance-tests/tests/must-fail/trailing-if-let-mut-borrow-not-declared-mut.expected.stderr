@@ -1,0 +1,2 @@
+error[HEDGE-PATTERN-007]: cannot bind `x` as `&mut` because the underlying place is not mutable
+error[HEDGE-BORROW-CHECK-002]: Cannot borrow "w" as &mut because it is not declared mut.

@@ -1,0 +1,18 @@
+[
+  {
+    "code": "HEDGE-PATTERN-007",
+    "kind": {
+      "kind": "SemCannotBindMutPlaceNotMutable",
+      "name": "x"
+    },
+    "relatedSpans": []
+  },
+  {
+    "code": "HEDGE-BORROW-CHECK-002",
+    "kind": {
+      "kind": "OwnBorrowMutNotDeclaredMut",
+      "baseName": "w"
+    },
+    "relatedSpans": []
+  }
+]

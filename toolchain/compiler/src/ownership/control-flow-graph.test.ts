@@ -129,6 +129,30 @@ describe("buildControlFlowGraph", (): void => {
     expect(graph.blocks.some((b) => b.id === joinId)).toBe(true);
   });
 
+  it("builds 4 blocks for a trailing if/else and leaves the join block without a trailing expression", (): void => {
+    const graph = mainGraph(`
+      fn main() {
+        let cond = true;
+        if cond {
+          let a = 1;
+        } else {
+          let b = 2;
+        }
+      }
+    `);
+    expect(graph.blocks).toHaveLength(4);
+    const pre = graph.blocks.find((b) => b.id === graph.entry);
+    assert(pre !== undefined, "Expected entry block");
+    expect(pre.successors).toHaveLength(2);
+    const [thenId] = pre.successors;
+    const thenBlock = graph.blocks.find((b) => b.id === thenId);
+    assert(thenBlock !== undefined, "Expected a then block");
+    const join = graph.blocks.find((b) => b.id === thenBlock.successors[0]);
+    assert(join !== undefined, "Expected a join block");
+    expect(isSome(join.trailingExpression)).toBe(false);
+    expect(scopeExitNames(join)).toEqual(["cond"]);
+  });
+
   it("records the if condition on the forking block", (): void => {
     const graph = mainGraph(`
       fn main() {
@@ -241,6 +265,24 @@ describe("buildControlFlowGraph", (): void => {
           let a = 1;
         }
         let b = 2;
+      }
+    `);
+    const scopeExits = graph.blocks.filter((b) => isSome(b.scopeExit));
+    expect(scopeExits).toHaveLength(2);
+    const inner = scopeExits.find((b) => scopeExitNames(b).includes("a"));
+    const outer = scopeExits.find((b) => scopeExitNames(b).includes("b"));
+    expect(inner).toBeDefined();
+    expect(outer).toBeDefined();
+    expect(inner?.id).not.toBe(outer?.id);
+  });
+
+  it("gives a trailing bare block its own distinct scope exit", (): void => {
+    const graph = mainGraph(`
+      fn main() {
+        let b = 2;
+        {
+          let a = 1;
+        }
       }
     `);
     const scopeExits = graph.blocks.filter((b) => isSome(b.scopeExit));

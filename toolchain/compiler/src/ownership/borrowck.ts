@@ -517,10 +517,32 @@ function walkScopeForBorrowBases(
   aliases: Map<BindingId, BindingId>,
 ): void {
   scopeStack.push(new Map<string, BindingId>());
+  walkScopeContentsForBorrowBases(scope, scopeStack, resolved, aliases);
+  scopeStack.pop();
+}
+
+/**
+ * A scope's statements, then its trailing expression: a trailing `if` is
+ * lowered into the graph like a statement-position one, so its borrows need
+ * their bases resolved the same way.
+ */
+function walkScopeContentsForBorrowBases(
+  scope: Semantics.Block,
+  scopeStack: ScopeStack,
+  resolved: Map<BorrowSite, BindingId>,
+  aliases: Map<BindingId, BindingId>,
+): void {
   for (const statement of scope.statements) {
     walkStatementForBorrowBases(statement, scopeStack, resolved, aliases);
   }
-  scopeStack.pop();
+  if (isSome(scope.trailingExpression)) {
+    walkStatementPositionExpression(
+      scope.trailingExpression.value,
+      scopeStack,
+      resolved,
+      aliases,
+    );
+  }
 }
 
 /**
@@ -543,9 +565,7 @@ function resolveBorrowBases(
       registerScopedName(scopeStack, declaration.name, declaration.id);
     }
   }
-  for (const statement of fn.body.statements) {
-    walkStatementForBorrowBases(statement, scopeStack, resolved, aliases);
-  }
+  walkScopeContentsForBorrowBases(fn.body, scopeStack, resolved, aliases);
   return resolved;
 }
 
