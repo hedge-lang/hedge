@@ -2191,6 +2191,56 @@ describe("semantic analysis", (): void => {
       expect(trailing.value).toMatchObject({ kind: "PathExpression" });
     });
 
+    it("lets a let binding shadow a const declared in the same block", () => {
+      const { result } = analyzeWithTokens(
+        "fn f() -> i32 { const X: i32 = 100; let X = 7; X }",
+      );
+      expect(result.diagnostics).toEqual([]);
+      const fn = result.program.items.find((item) => item.kind === "Function");
+      assert(fn !== undefined, "expected a Function item");
+      const trailing = fn.body.trailingExpression;
+      assert(isSome(trailing), "expected a trailing expression");
+      expect(trailing.value).toMatchObject({ kind: "PathExpression" });
+    });
+
+    it("rejects a repeat count naming a let that shadows a same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: i32 = 3; let N = 1; let a = [0; N]; print(N); }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "array length must be a compile-time constant expression",
+      ]);
+    });
+
+    it("rejects an array length naming a let that shadows a same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: usize = 3; let N = 1; let a: [i32; N] = [1, 2, 3]; print(a); }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "array length must be a compile-time constant expression",
+        "type mismatch: explicit annotation does not match initializer type",
+      ]);
+    });
+
+    it("still folds a repeat count that precedes a let shadowing the same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: i32 = 3; let a = [0; N]; let N = 1; print(a); print(N); }",
+      );
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("folds a const initializer to the same-block const, not a let shadowing it", () => {
+      const { result } = analyzeWithTokens(
+        "fn f() -> i32 { const N: i32 = 3; let N = 1; const M: i32 = N; M }",
+      );
+      expect(result.diagnostics).toEqual([]);
+      const fn = result.program.items.find((item) => item.kind === "Function");
+      assert(fn !== undefined, "expected a Function item");
+      const trailing = fn.body.trailingExpression;
+      assert(isSome(trailing), "expected a trailing expression");
+      expect(trailing.value).toMatchObject({ kind: "IntLiteral", value: "3" });
+    });
+
     it("rejects a const initializer referencing a name shadowed by an outer function's parameter", () => {
       const result = diagnose(
         "const X: i32 = 100; fn f(X: i32) -> i32 { const Y: i32 = X + 1; Y }",
@@ -11245,5 +11295,229 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
       }
     `);
     expect(result.diagnostics).toEqual([]);
+  });
+});
+
+describe("&mut borrow of a binding not declared mut", (): void => {
+  const notMut = (name: string): string =>
+    `Cannot borrow "${name}" as &mut because it is not declared mut.`;
+  const messages = (source: string): string[] =>
+    diagnose(source).diagnostics.map((d) => messageOf(d));
+
+  it("rejects a let initializer borrowing a non-mut binding exactly once", (): void => {
+    expect(
+      messages('fn main() { let x = "a"; let r = &mut x; print(r); }'),
+    ).toEqual([notMut("x")]);
+  });
+
+  it("tags the rejection with the HEDGE-BORROW-CHECK-002 code", (): void => {
+    const codes = diagnose(
+      'fn main() { let x = "a"; let r = &mut x; print(r); }',
+    ).diagnostics.map((d) => d.code);
+    expect(codes).toEqual(["HEDGE-BORROW-CHECK-002"]);
+  });
+
+  it("rejects a &mut borrow of a static", (): void => {
+    expect(
+      messages(
+        "static LIMIT: i32 = 3; fn main() { let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
+  });
+
+  it("rejects a &mut borrow of a const", (): void => {
+    expect(
+      messages(
+        "const LIMIT: i32 = 3; fn main() { let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
+  });
+
+  it("rejects a &mut borrow of a field of a static struct", (): void => {
+    expect(
+      messages(
+        "struct P { x: i32 } static ORIGIN: P = P { x: 0 }; fn main() { let r = &mut ORIGIN.x; print(r); }",
+      ),
+    ).toEqual([notMut("ORIGIN")]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a static", (): void => {
+    expect(
+      messages(
+        "static LIMIT: i32 = 3; fn main() { let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a const", (): void => {
+    expect(
+      messages(
+        "const LIMIT: i32 = 3; fn main() { let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
+  it("accepts a &mut borrow of a mut local that shadows a const declared in the same block", (): void => {
+    expect(
+      messages(
+        "fn main() { const LIMIT: i32 = 3; let mut LIMIT = 4; let r = &mut LIMIT; print(r); }",
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a &mut borrow of a const declared in the same block as an unrelated let", (): void => {
+    expect(
+      messages(
+        "fn main() { const LIMIT: i32 = 3; let other = 4; let r = &mut LIMIT; print(r); print(other); }",
+      ),
+    ).toEqual([notMut("LIMIT")]);
+  });
+
+  it("rejects a borrow of an immutable function parameter", (): void => {
+    expect(messages("fn f(x: str) { let r = &mut x; print(r); }")).toEqual([
+      notMut("x"),
+    ]);
+  });
+
+  it("rejects a borrow passed directly as a call argument", (): void => {
+    expect(
+      messages(`
+        fn poke(b: &mut i32) {}
+        fn main() { let x = 1; poke(&mut x); }
+      `),
+    ).toEqual([notMut("x")]);
+  });
+
+  it("rejects a borrow used as a match scrutinee", (): void => {
+    expect(
+      messages(`
+        enum Shape { Solid(i32), Empty }
+        fn main() {
+          let x = Shape::Solid(1);
+          match &mut x { Shape::Solid(b) => {}, Shape::Empty => {} }
+        }
+      `),
+    ).toEqual([notMut("x")]);
+  });
+
+  it("rejects a borrow of a field projection of a non-mut binding", (): void => {
+    expect(
+      messages(`
+        struct P { a: i32 }
+        fn poke(b: &mut i32) {}
+        fn main() { let p = P { a: 1 }; poke(&mut p.a); }
+      `),
+    ).toEqual([notMut("p")]);
+  });
+
+  it("rejects a borrow inside a nested if branch", (): void => {
+    expect(
+      messages(`
+        fn poke(b: &mut i32) {}
+        fn main() { let x = 1; if true { poke(&mut x); } }
+      `),
+    ).toEqual([notMut("x")]);
+  });
+
+  it("resolves mutability against the binding in scope, not a same-named one elsewhere", (): void => {
+    expect(
+      messages(`
+        fn poke(b: &mut i32) {}
+        fn main() {
+          if true { let mut x = 1; poke(&mut x); }
+          if true { let x = 2; poke(&mut x); }
+        }
+      `),
+    ).toEqual([notMut("x")]);
+  });
+
+  it("accepts a borrow of a mut binding, a mut parameter and a mut match scrutinee", (): void => {
+    expect(
+      messages(`
+        enum Shape { Solid(i32), Empty }
+        fn poke(b: &mut i32) {}
+        fn f(mut y: i32) { poke(&mut y); }
+        fn main() {
+          let mut x = 1;
+          poke(&mut x);
+          let mut s = Shape::Solid(1);
+          match &mut s { Shape::Solid(b) => {}, Shape::Empty => {} }
+        }
+      `),
+    ).toEqual([]);
+  });
+
+  it("accepts a reborrow through an immutable binding that holds a mutable reference", (): void => {
+    expect(
+      messages(`
+        struct P { a: i32 }
+        fn poke(b: &mut i32) {}
+        fn f(p: &mut P) { poke(&mut p.a); let q = &mut *p; }
+        fn main() {}
+      `),
+    ).toEqual([]);
+  });
+
+  it("leaves a borrow through a shared reference to the borrow checker", (): void => {
+    expect(
+      messages(`
+        struct P { a: i32 }
+        fn poke(b: &mut i32) {}
+        fn f(p: &P) { poke(&mut p.a); }
+        fn main() {}
+      `),
+    ).toEqual([]);
+  });
+
+  it("still accepts a shared borrow of a non-mut binding", (): void => {
+    expect(
+      messages(`
+        fn peek(b: &i32) {}
+        fn main() { let x = 1; peek(&x); let r = &x; print(r); }
+      `),
+    ).toEqual([]);
+  });
+});
+
+describe("match through a reference scrutinee", (): void => {
+  const decls = `
+    struct Boxed { v: i32 }
+    enum Shape { Solid(Boxed), Empty }
+  `;
+  const messages = (source: string): string[] =>
+    diagnose(decls + source).diagnostics.map((d) => messageOf(d));
+
+  it("accepts an exhaustive match through a shared reference parameter", (): void => {
+    expect(
+      messages(`
+        fn f(s: &Shape) { match s { Shape::Solid(b) => {}, Shape::Empty => {} } }
+      `),
+    ).toEqual([]);
+  });
+
+  it("accepts an exhaustive match through a mutable reference parameter", (): void => {
+    expect(
+      messages(`
+        fn f(s: &mut Shape) { match s { Shape::Solid(b) => {}, Shape::Empty => {} } }
+      `),
+    ).toEqual([]);
+  });
+
+  it("checks exhaustiveness through a reference instead of hitting the pattern guardrail", (): void => {
+    const found = messages(`
+      fn f(s: &Shape) { match s { Shape::Solid(b) => {} } }
+    `);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("non-exhaustive");
+  });
+
+  it("checks reachability through a reference scrutinee", (): void => {
+    const found = messages(`
+      fn f(s: &Shape) {
+        match s { _ => {}, Shape::Empty => {} }
+      }
+    `);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("unreachable");
   });
 });

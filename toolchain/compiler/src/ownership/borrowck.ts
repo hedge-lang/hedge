@@ -291,6 +291,8 @@ interface Borrow {
   /** Whether this borrow's own write-capability is satisfied (see `capabilityDecision`); only consulted for a `mutable` borrow. */
   readonly capability: CapabilityDecision;
   readonly mutable: boolean;
+  /** An explicit `&`/`&mut` expression has its root `mut`-ness checked by the semantic pass, including a pattern destructuring one; a pattern sub-binding of an owned scrutinee is not a `ReferenceExpression`, so only this pass sees it. */
+  readonly origin: "expression" | "pattern";
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
   readonly declIndex: number;
@@ -625,9 +627,9 @@ function collectMatchExpressionUses(
 /**
  * Collect the names of single-segment paths referenced in an expression.
  * Deliberately name-based, not `BindingId`-based: matching by resolved
- * binding identity is `collectDeclarations`' job for cross-scope capability
- * lookups, but a borrow's own last-use tracking only needs to know whether
- * its name is mentioned again later in the same block.
+ * binding identity is the CFG's job, but a borrow's own last-use tracking
+ * only needs to know whether its name is mentioned again later in the same
+ * block.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
 function collectUses(expression: Semantics.Expression, out: Set<string>): void {
@@ -1065,6 +1067,7 @@ function pushExplicitReferenceBorrow(
     place: { ...path, baseId: baseIds.get(statement) },
     capability: capabilityDecision(init.operand, true),
     mutable: init.mutable,
+    origin: "expression",
     blockId: block.id,
     declIndex: index,
     tokenId: init.tokenId,
@@ -1099,6 +1102,7 @@ function pushLetPatternRefBorrows(
       place: { ...refBorrow.path, baseId: baseIds.get(statement) },
       capability: capabilityDecision(scrutinee, true),
       mutable: refBorrow.mutable,
+      origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
@@ -1139,6 +1143,7 @@ function pushConditionPatternRefBorrows(
       place: { ...refBorrow.path, baseId: baseIds.get(condition) },
       capability: capabilityDecision(condition.scrutinee, true),
       mutable: refBorrow.mutable,
+      origin: "pattern",
       blockId: thenBlockId,
       declIndex: -1,
       tokenId: refBorrow.name.tokenId,
@@ -1364,6 +1369,7 @@ function checkCapabilities(
         continue;
       case "root-mut-required":
         if (
+          borrow.origin === "pattern" &&
           borrow.place.baseId !== undefined &&
           capabilities.get(borrow.place.baseId) === false
         ) {

@@ -1,0 +1,32 @@
+struct Boxed {
+  v: i32,
+}
+
+enum Shape {
+  Solid(Boxed),
+  Empty,
+}
+
+fn peek(b: &Boxed) -> i32 {
+  b.v
+}
+
+fn take(b: Boxed) -> i32 {
+  b.v
+}
+
+fn main() {
+  let x = Shape::Solid(Boxed { v: 7 });
+  match &x {
+    Shape::Solid(b) => print(peek(b)),
+    Shape::Empty => print(0),
+  }
+  match &x {
+    Shape::Solid(b) => print(peek(b) + 1),
+    Shape::Empty => print(0),
+  }
+  match x {
+    Shape::Solid(b) => print(take(b)),
+    Shape::Empty => print(0),
+  }
+}

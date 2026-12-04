@@ -1,0 +1,16 @@
+struct Boxed {
+  v: i32,
+}
+
+enum Shape {
+  Solid(Boxed),
+  Empty,
+}
+
+fn main() {
+  let x = Shape::Solid(Boxed { v: 1 });
+  match &mut x {
+    Shape::Solid(b) => print(b.v),
+    Shape::Empty => print(0),
+  }
+}

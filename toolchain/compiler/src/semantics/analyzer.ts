@@ -2444,9 +2444,8 @@ function resolveConstRef(
     emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
     return { kind: "AlreadyDiagnosed", tokenId };
   }
-  const constFrameIndex = findConstFrameIndex(ctx, name);
   const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
-  if (constFrameIndex >= 0 && scopeFrameIndex <= constFrameIndex) {
+  if (resolvesToConst(ctx, name)) {
     const entry = resolveConstDecl(ctx, name);
     return isSome(entry.value)
       ? { kind: "Ok", value: entry.value.value }
@@ -2561,6 +2560,16 @@ function resolveConstDecl(ctx: AnalysisContext, name: string): ConstEntry {
 }
 
 /**
+ * Whether `name` resolves to a declared const rather than an ordinary binding.
+ * A const's own name is never `bind()`-ed into `vars`, so any ordinary binding
+ * found in the same frame or a closer one is a shadowing `let`/param/function.
+ */
+function resolvesToConst(ctx: AnalysisContext, name: string): boolean {
+  const constFrameIndex = findConstFrameIndex(ctx, name);
+  return constFrameIndex >= 0 && scopeFrameIndexOf(ctx, name) < constFrameIndex;
+}
+
+/**
  * If `path` is a single-segment reference to a declared const, resolves and
  * inlines it - `none()` for anything else (a static, a function, an
  * undeclared name, a multi-segment path), so the caller falls back to
@@ -2577,14 +2586,10 @@ function analyzeConstReference(
   if (name === undefined) {
     return none();
   }
-  const constFrameIndex = findConstFrameIndex(ctx, name);
-  if (constFrameIndex < 0) {
-    return none();
-  }
-  const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
-  if (scopeFrameIndex > constFrameIndex) {
-    // A closer let/param/function shadows the const - fall back to
-    // ordinary scope resolution instead of inlining the const's value.
+  if (!resolvesToConst(ctx, name)) {
+    // Not a const, or a let/param/function in the same or a closer frame
+    // shadows it - fall back to ordinary scope resolution instead of
+    // inlining the const's value.
     return none();
   }
   const entry = resolveConstDecl(ctx, name);
@@ -2602,10 +2607,10 @@ function analyzeConstReference(
 /**
  * Whether `name` resolves (innermost-first, matching `resolve()`'s own
  * search order) to a static's binding specifically, not a same-named local
- * variable shadowing it. `vars` and `staticTypes` live in the same frame, so
- * the frame where `name` is first found in `vars` has a `staticTypes` entry
- * if and only if that binding actually came from a static rather than a
- * shadowing `let`/param.
+ * variable shadowing it. A static is only ever declared at the top level,
+ * which holds no `let`/param, so a `staticTypes` entry in the frame where
+ * `name` is first found in `vars` means that binding is the static. This
+ * stops holding if a static can ever share a frame with a `let`/param.
  */
 function resolvedNameIsStatic(ctx: AnalysisContext, name: string): boolean {
   for (let i = ctx.frames.length - 1; i >= 0; i -= 1) {
@@ -12671,6 +12676,72 @@ function isBorrowablePlace(expr: Parser.Expression): boolean {
   }
 }
 
+/** A `&mut` borrow needs its root binding declared `mut`, wherever the
+ * borrow appears (a `let` initializer, a call argument, a `match`
+ * scrutinee). Borrowing through a shared reference is a separate rule,
+ * reported by the borrow checker. */
+function checkMutBorrowRootDeclaredMut(
+  ctx: AnalysisContext,
+  operand: Semantics.Expression,
+  tokenId: number,
+): void {
+  const violation = placeMutabilityViolation(ctx, operand, true);
+  if (!isSome(violation) || violation.value !== "immutable-binding") return;
+  const place = rootPathName(operand);
+  if (place === undefined) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: place },
+    tokenId,
+  );
+}
+
+/** A const is inlined and a static is rewritten into an accessor call before the operand is analyzed, so the resolved operand no longer names them; the root has to be read from the parser operand. Neither has storage a `&mut` could write through, and there is no `static mut`. */
+function checkMutBorrowRootIsNotItem(
+  ctx: AnalysisContext,
+  operand: Parser.Expression,
+  tokenId: number,
+): void {
+  const name = parserProjectionRootName(operand);
+  if (name === undefined) return;
+  if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
+    tokenId,
+  );
+}
+
+function parserProjectionRootName(expr: Parser.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1 && !expr.path.absolute
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return parserProjectionRootName(expr.object);
+    default:
+      return undefined;
+  }
+}
+
+function rootPathName(expr: Semantics.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return rootPathName(expr.object);
+    case "DereferenceExpression":
+      return rootPathName(expr.operand);
+    default:
+      return undefined;
+  }
+}
+
 function analyzeReferenceExpression(
   ctx: AnalysisContext,
   expression: Parser.ReferenceExpression,
@@ -12684,6 +12755,11 @@ function analyzeReferenceExpression(
       operand,
       type: { kind: "UnitType", tokenId: expression.tokenId },
     };
+  }
+
+  if (expression.mutable) {
+    checkMutBorrowRootDeclaredMut(ctx, operand, expression.tokenId);
+    checkMutBorrowRootIsNotItem(ctx, expression.operand, expression.tokenId);
   }
 
   return {

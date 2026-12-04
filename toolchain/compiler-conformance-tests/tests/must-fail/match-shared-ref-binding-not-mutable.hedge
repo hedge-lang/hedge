@@ -1,0 +1,20 @@
+struct Boxed {
+  v: i32,
+}
+
+enum Shape {
+  Solid(Boxed),
+  Empty,
+}
+
+fn poke(b: &mut Boxed) {
+  b.v = 2;
+}
+
+fn main() {
+  let mut x = Shape::Solid(Boxed { v: 1 });
+  match &x {
+    Shape::Solid(b) => poke(b),
+    Shape::Empty => {}
+  }
+}

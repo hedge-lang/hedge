@@ -1408,8 +1408,9 @@ function walkMatchScrutinee(
  * `Uninitialized`), mirroring `walkFunction`'s own parameter seeding - a
  * pattern only ever binds a name once its scrutinee has already been
  * matched against it.
- * TODO(Hedge-238): binding mode (spec 0016's `match x`/`&x`/`&mut x`) isn't
- * tracked, so every binding reads by value even under a reference scrutinee.
+ * Binding mode (spec 0016's `match x`/`&x`/`&mut x`) needs no threading here:
+ * the analyzer already types a binding under a reference scrutinee as `&T`/
+ * `&mut T`, and a reference is always `Copy`, so it never moves the referent.
  */
 function walkMatchExpression(
   ctx: Ctx,

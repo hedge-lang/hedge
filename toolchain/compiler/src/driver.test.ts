@@ -100,6 +100,58 @@ describe("driver", (): void => {
     expect(messageOf(result.diagnostics[0])).toContain("not declared mut");
   });
 
+  it("reports a let-pattern &mut sub-binding of an explicit &mut of a non-mut binding exactly once as not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        let W::Only(&mut x) = &mut w;
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(
+      result.diagnostics
+        .map((d) => messageOf(d))
+        .filter((message) => message.includes("not declared mut")),
+    ).toEqual(['Cannot borrow "w" as &mut because it is not declared mut.']);
+  });
+
+  it("reports an owned non-mut scrutinee's &mut sub-binding as both unbindable and not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        let W::Only(&mut x) = w;
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      "cannot bind `x` as `&mut` because the underlying place is not mutable",
+      'Cannot borrow "w" as &mut because it is not declared mut.',
+    ]);
+  });
+
+  it("rejects a let-pattern &mut sub-binding of a shared borrow of a non-mut binding without reporting it as not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        let W::Only(&mut x) = &w;
+        print(x);
+      }
+    `);
+    const messages = result.diagnostics.map((d) => messageOf(d));
+    expect(isNone(result.code)).toBe(true);
+    expect(messages).toContain(
+      "cannot bind `x` as `&mut` through a shared reference",
+    );
+    expect(
+      messages.filter((message) => message.includes("not declared mut")),
+    ).toEqual([]);
+  });
+
   it("reports a use-after-move error and produces no code", (): void => {
     const result = compile(`
       struct Boxed { value: i32 }
