@@ -2222,6 +2222,25 @@ describe("semantic analysis", (): void => {
       ]);
     });
 
+    it("still folds a repeat count that precedes a let shadowing the same-block const", () => {
+      const result = diagnose(
+        "fn main() { const N: i32 = 3; let a = [0; N]; let N = 1; print(a); print(N); }",
+      );
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("folds a const initializer to the same-block const, not a let shadowing it", () => {
+      const { result } = analyzeWithTokens(
+        "fn f() -> i32 { const N: i32 = 3; let N = 1; const M: i32 = N; M }",
+      );
+      expect(result.diagnostics).toEqual([]);
+      const fn = result.program.items.find((item) => item.kind === "Function");
+      assert(fn !== undefined, "expected a Function item");
+      const trailing = fn.body.trailingExpression;
+      assert(isSome(trailing), "expected a trailing expression");
+      expect(trailing.value).toMatchObject({ kind: "IntLiteral", value: "3" });
+    });
+
     it("rejects a const initializer referencing a name shadowed by an outer function's parameter", () => {
       const result = diagnose(
         "const X: i32 = 100; fn f(X: i32) -> i32 { const Y: i32 = X + 1; Y }",
