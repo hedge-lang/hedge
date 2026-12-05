@@ -1051,8 +1051,10 @@ function collectRefBorrowsFromPattern(
  * ever makes sense against a pattern binding exactly one name - a
  * destructuring pattern combined with a `&expr` initializer (e.g.
  * matching-by-reference through a struct pattern, spec 0016's binding-mode
- * forms) is real syntax but a distinct concern from this single-binding
- * borrow, so it's conservatively skipped here rather than guessed at.
+ * forms) with several names is a distinct concern from this single-binding
+ * borrow, so it's conservatively skipped here rather than guessed at. A
+ * destructuring pattern with one name that is itself a `&`/`&mut`
+ * sub-binding is skipped too, since `pushLetPatternRefBorrows` records it.
  */
 function pushExplicitReferenceBorrow(
   borrows: Borrow[],
@@ -1081,6 +1083,12 @@ function pushExplicitReferenceBorrow(
   if (path === undefined) {
     return;
   }
+  if (collectRefBorrowsFromPattern(statement.pattern, path).length > 0) {
+    // `pushLetPatternRefBorrows` already records this `let`'s borrow, with
+    // the sub-binding's own place; keeping this one too would make the
+    // `let` conflict with itself.
+    return;
+  }
   borrows.push({
     name: declaration.name,
     bindingId: declaration.id,
@@ -1094,7 +1102,7 @@ function pushExplicitReferenceBorrow(
   });
 }
 
-/** Every `&`/`&mut` pattern sub-binding of a `let`'s own scrutinee (see `collectRefBorrowsFromPattern`), independent of `pushExplicitReferenceBorrow` above - a `let` can carry both at once in principle, though today's grammar only reaches one or the other. */
+/** Every `&`/`&mut` pattern sub-binding of a `let`'s own scrutinee (see `collectRefBorrowsFromPattern`). When a `let` has such sub-bindings, `pushExplicitReferenceBorrow` above records nothing, so the two never describe the same `let` twice. */
 function pushLetPatternRefBorrows(
   borrows: Borrow[],
   statement: Semantics.LetStatement,
