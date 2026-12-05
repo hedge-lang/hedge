@@ -1,0 +1,2 @@
+error[HEDGE-BORROW-CHECK-001]: Conflicting borrows of "w[_]": &mut at offset 82 and &mut at offset 105 are both live.
+  = note: &mut borrow here at offset 82
