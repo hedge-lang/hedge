@@ -37,7 +37,7 @@
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-boundaries": "^7.4.5",
     "jsonc-eslint-parser": "^3.3.2",
-    "knip": "^6.49.0",
+    "knip": "^6.51.1",
     "npm-run-all2": "^9.1.0",
     "prettier": "^3.10.1",
     "rimraf": "^6.1.4",
