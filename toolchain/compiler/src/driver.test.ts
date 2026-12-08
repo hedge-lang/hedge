@@ -228,6 +228,56 @@ describe("driver", (): void => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it("rejects a destructured & sub-binding of an explicit &mut while an earlier shared borrow of the binding is still live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        let W::Only(&x) = &mut w;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "w": & at offset 99 and &mut at offset 129 are both live.',
+    ]);
+  });
+
+  it("rejects a destructured &mut sub-binding while an earlier shared borrow of the binding is still live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        let W::Only(&mut x) = &mut w;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(
+      result.diagnostics.filter((d) =>
+        messageOf(d).startsWith("Conflicting borrows"),
+      ),
+    ).not.toHaveLength(0);
+  });
+
+  it("compiles a destructured & sub-binding of an explicit &mut once an earlier shared borrow of the binding is dead", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        print(before);
+        let W::Only(&x) = &mut w;
+        print(x);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("compiles a later independent &mut of the binding once the destructured &mut sub-binding is dead", (): void => {
     const result = compile(`
       enum W { Only(i32) }
