@@ -278,6 +278,54 @@ describe("driver", (): void => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it("rejects a partial destructure of an explicit &mut of a whole struct while an earlier borrow of another field is still live", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &p.b;
+        let Pair { a: &mut x, b: _ } = &mut p;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "p.b": & at offset 118 and &mut at offset 163 are both live.',
+    ]);
+  });
+
+  it("rejects a partial destructure of an explicit & of a whole struct while an earlier &mut of another field is still live", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &mut p.b;
+        let Pair { a: &x, b: _ } = &p;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "p.b": &mut at offset 118 and & at offset 163 are both live.',
+    ]);
+  });
+
+  it("compiles a partial destructure of an explicit &mut of a whole struct once an earlier borrow of another field is dead", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &p.b;
+        print(before);
+        let Pair { a: &mut x, b: _ } = &mut p;
+        print(x);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("compiles a later independent &mut of the binding once the destructured &mut sub-binding is dead", (): void => {
     const result = compile(`
       enum W { Only(i32) }
