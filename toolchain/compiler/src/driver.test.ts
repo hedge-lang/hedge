@@ -152,6 +152,194 @@ describe("driver", (): void => {
     ).toEqual([]);
   });
 
+  it("compiles a let that destructures an explicit &mut of a mut binding with a &mut sub-binding", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let W::Only(&mut x) = &mut w;
+        print(x);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+    expect(isNone(result.code)).toBe(false);
+  });
+
+  it("still rejects a later independent &mut of the binding while a destructured &mut sub-binding is live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let W::Only(&mut x) = &mut w;
+        let y = &mut w;
+        print(x);
+        print(y);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "w[_]": &mut at offset 103 and &mut at offset 132 are both live.',
+    ]);
+  });
+
+  it("still rejects a later independent &mut of the binding while a by-default-mode destructured binding is live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let W::Only(x) = &mut w;
+        let y = &mut w;
+        print(x);
+        print(y);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "w": &mut at offset 103 and &mut at offset 127 are both live.',
+    ]);
+  });
+
+  it("still rejects a destructured &mut sub-binding of an explicit &mut of a non-mut binding as not declared mut", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let w = W::Only(1);
+        let W::Only(&mut x) = &mut w;
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Cannot borrow "w" as &mut because it is not declared mut.',
+    ]);
+  });
+
+  it("compiles a shared read of the binding while a destructured & sub-binding of an explicit &mut is live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let W::Only(&x) = &mut w;
+        let y = &w;
+        print(x);
+        print(y);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("rejects a destructured & sub-binding of an explicit &mut while an earlier shared borrow of the binding is still live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        let W::Only(&x) = &mut w;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "w": & at offset 99 and &mut at offset 129 are both live.',
+    ]);
+  });
+
+  it("rejects a destructured &mut sub-binding while an earlier shared borrow of the binding is still live", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        let W::Only(&mut x) = &mut w;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(
+      result.diagnostics.filter((d) =>
+        messageOf(d).startsWith("Conflicting borrows"),
+      ),
+    ).not.toHaveLength(0);
+  });
+
+  it("compiles a destructured & sub-binding of an explicit &mut once an earlier shared borrow of the binding is dead", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let before = &w;
+        print(before);
+        let W::Only(&x) = &mut w;
+        print(x);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("rejects a partial destructure of an explicit &mut of a whole struct while an earlier borrow of another field is still live", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &p.b;
+        let Pair { a: &mut x, b: _ } = &mut p;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "p.b": & at offset 118 and &mut at offset 163 are both live.',
+    ]);
+  });
+
+  it("rejects a partial destructure of an explicit & of a whole struct while an earlier &mut of another field is still live", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &mut p.b;
+        let Pair { a: &x, b: _ } = &p;
+        print(before);
+        print(x);
+      }
+    `);
+    expect(isNone(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      'Conflicting borrows of "p.b": &mut at offset 118 and & at offset 163 are both live.',
+    ]);
+  });
+
+  it("compiles a partial destructure of an explicit &mut of a whole struct once an earlier borrow of another field is dead", (): void => {
+    const result = compile(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &p.b;
+        print(before);
+        let Pair { a: &mut x, b: _ } = &mut p;
+        print(x);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("compiles a later independent &mut of the binding once the destructured &mut sub-binding is dead", (): void => {
+    const result = compile(`
+      enum W { Only(i32) }
+      fn main() {
+        let mut w = W::Only(1);
+        let W::Only(&mut x) = &mut w;
+        print(x);
+        let y = &mut w;
+        print(y);
+      }
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("reports a trailing if-let &mut sub-binding of an owned non-mut scrutinee as not declared mut", (): void => {
     const result = compile(`
       enum W { Only(i32) }

@@ -277,6 +277,9 @@ function capabilityDecision(
   }
 }
 
+/** Not a valid identifier, so no statement can ever "use" a transient borrow and extend its extent past its own statement. */
+const TRANSIENT_BORROW_NAME = "<initializer>";
+
 /**
  * A borrow introduced by `let r = &[mut] place;`, tagged with the CFG block
  * and intra-block statement index it was declared at (see `collectBorrowsFromGraph`).
@@ -293,6 +296,8 @@ interface Borrow {
   readonly mutable: boolean;
   /** An explicit `&`/`&mut` expression has its root `mut`-ness checked by the semantic pass, including a pattern destructuring one; a pattern sub-binding of an owned scrutinee is not a `ReferenceExpression`, so only this pass sees it. */
   readonly origin: "expression" | "pattern";
+  /** A borrow held only for its own statement (a destructuring `let`'s `&`/`&mut` initializer, whose sub-bindings carry the lasting extent); it never conflicts with the sub-bindings declared by that same statement. */
+  readonly transient: boolean;
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
   readonly declIndex: number;
@@ -1051,8 +1056,14 @@ function collectRefBorrowsFromPattern(
  * ever makes sense against a pattern binding exactly one name - a
  * destructuring pattern combined with a `&expr` initializer (e.g.
  * matching-by-reference through a struct pattern, spec 0016's binding-mode
- * forms) is real syntax but a distinct concern from this single-binding
- * borrow, so it's conservatively skipped here rather than guessed at.
+ * forms) with several names is a distinct concern from this single-binding
+ * borrow, so it's conservatively skipped here rather than guessed at. A
+ * destructuring pattern with one name that is itself a `&`/`&mut`
+ * sub-binding is recorded as a transient borrow of the whole initializer
+ * place instead: it has to be exclusive (or shared) against every borrow live
+ * at this statement, even one of a field the sub-bindings don't touch, but
+ * its lasting extent belongs to the sub-bindings
+ * (`pushLetPatternRefBorrows`), not to a borrow of the whole initializer.
  */
 function pushExplicitReferenceBorrow(
   borrows: Borrow[],
@@ -1081,20 +1092,28 @@ function pushExplicitReferenceBorrow(
   if (path === undefined) {
     return;
   }
+  const subBorrows = collectRefBorrowsFromPattern(statement.pattern, path);
+  const hasRefSubBinding = subBorrows.length > 0;
+  // A mutable sub-binding checks this same scrutinee's capability itself, so
+  // the transient borrow would only repeat its report.
+  const capability: CapabilityDecision = subBorrows.some((sub) => sub.mutable)
+    ? { kind: "allowed" }
+    : capabilityDecision(init.operand, true);
   borrows.push({
-    name: declaration.name,
-    bindingId: declaration.id,
+    name: hasRefSubBinding ? TRANSIENT_BORROW_NAME : declaration.name,
+    bindingId: hasRefSubBinding ? init.tokenId : declaration.id,
     place: { ...path, baseId: baseIds.get(statement) },
-    capability: capabilityDecision(init.operand, true),
+    capability,
     mutable: init.mutable,
     origin: "expression",
+    transient: hasRefSubBinding,
     blockId: block.id,
     declIndex: index,
     tokenId: init.tokenId,
   });
 }
 
-/** Every `&`/`&mut` pattern sub-binding of a `let`'s own scrutinee (see `collectRefBorrowsFromPattern`), independent of `pushExplicitReferenceBorrow` above - a `let` can carry both at once in principle, though today's grammar only reaches one or the other. */
+/** Every `&`/`&mut` pattern sub-binding of a `let`'s own scrutinee (see `collectRefBorrowsFromPattern`). When a `let` has such sub-bindings, `pushExplicitReferenceBorrow` above records nothing, or a transient borrow of the initializer that `borrowsConflict` never checks against these. */
 function pushLetPatternRefBorrows(
   borrows: Borrow[],
   statement: Semantics.LetStatement,
@@ -1123,6 +1142,7 @@ function pushLetPatternRefBorrows(
       capability: capabilityDecision(scrutinee, true),
       mutable: refBorrow.mutable,
       origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
+      transient: false,
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
@@ -1164,6 +1184,7 @@ function pushConditionPatternRefBorrows(
       capability: capabilityDecision(condition.scrutinee, true),
       mutable: refBorrow.mutable,
       origin: "pattern",
+      transient: false,
       blockId: thenBlockId,
       declIndex: -1,
       tokenId: refBorrow.name.tokenId,
@@ -1410,6 +1431,15 @@ function checkCapabilities(
   }
 }
 
+/** A transient borrow and the sub-bindings of its own `let` describe one borrow, so they never conflict with each other. */
+function sameStatementAsTransient(a: Borrow, b: Borrow): boolean {
+  return (
+    (a.transient || b.transient) &&
+    a.blockId === b.blockId &&
+    a.declIndex === b.declIndex
+  );
+}
+
 /**
  * Whether `a` and `b` outright conflict: same base, at least one mutable,
  * their places statically overlap, and their extents are simultaneously
@@ -1425,6 +1455,9 @@ function borrowsConflict(
   reachSets: ReadonlyMap<Borrow, ReadonlySet<number>>,
 ): boolean {
   if (!samePlaceBase(a.place, b.place)) {
+    return false;
+  }
+  if (sameStatementAsTransient(a, b)) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
@@ -1466,6 +1499,32 @@ function buildConflictingBorrowsDiagnostic(
 }
 
 /**
+ * Whether a transient borrow's conflict with another borrow is already
+ * reported through a sub-binding of the same `let` that conflicts with it too,
+ * so one mistake is not reported twice.
+ */
+function reportedBySubBinding(
+  a: Borrow,
+  b: Borrow,
+  borrows: readonly Borrow[],
+  blockById: ReadonlyMap<number, BasicBlock>,
+  liveness: Liveness,
+  reachSets: ReadonlyMap<Borrow, ReadonlySet<number>>,
+): boolean {
+  if (a.transient === b.transient) {
+    return false;
+  }
+  const [transient, other] = a.transient ? [a, b] : [b, a];
+  return borrows.some(
+    (sibling) =>
+      !sibling.transient &&
+      sibling.blockId === transient.blockId &&
+      sibling.declIndex === transient.declIndex &&
+      borrowsConflict(sibling, other, blockById, liveness, reachSets),
+  );
+}
+
+/**
  * Conflicts are checked pairwise, over every borrow anywhere in the function
  * (not just its entry block - see `collectBorrowsFromGraph`), using
  * `borrowsOverlap` to combine intra-block last-use with cross-block liveness
@@ -1489,7 +1548,10 @@ function checkExclusivity(
       if (b === undefined) {
         continue;
       }
-      if (borrowsConflict(a, b, blockById, liveness, reachSets)) {
+      if (
+        borrowsConflict(a, b, blockById, liveness, reachSets) &&
+        !reportedBySubBinding(a, b, borrows, blockById, liveness, reachSets)
+      ) {
         diagnostics.push(buildConflictingBorrowsDiagnostic(a, b, tokens));
       }
     }

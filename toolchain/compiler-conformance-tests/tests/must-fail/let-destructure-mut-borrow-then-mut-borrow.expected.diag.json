@@ -1,0 +1,19 @@
+[
+  {
+    "code": "HEDGE-BORROW-CHECK-001",
+    "kind": {
+      "kind": "OwnConflictingBorrows",
+      "place": "w[_]",
+      "first": "&mut",
+      "firstOffset": "82",
+      "second": "&mut",
+      "secondOffset": "105"
+    },
+    "relatedSpans": [
+      {
+        "labelKind": "LabelBorrowHere",
+        "spanStart": 82
+      }
+    ]
+  }
+]

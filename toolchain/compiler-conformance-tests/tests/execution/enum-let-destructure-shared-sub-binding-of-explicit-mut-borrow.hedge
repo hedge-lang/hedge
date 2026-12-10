@@ -1,0 +1,9 @@
+enum Wrapper {
+  Only(i32),
+}
+
+fn main() {
+  let mut w = Wrapper::Only(7);
+  let Wrapper::Only(&x) = &mut w;
+  print(x);
+}

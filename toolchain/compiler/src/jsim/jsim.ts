@@ -478,14 +478,20 @@ function lowerDestructuringLetStatement(
   // `withRefutablePatternThrow` below nests the actual assignment inside a
   // defensive `if`.
   const predecls: JSIM.LetStatement[] = [];
+  const bindsMutRef =
+    isSome(statement.initializer) &&
+    statement.initializer.value.type.kind === "ReferenceType" &&
+    statement.initializer.value.type.mutable;
+  ctx.patternBindings.mutRef = bindsMutRef;
   const continuation = compilePatternInto(
     ctx,
     statement.pattern,
-    tempIdent,
+    bindsMutRef ? jsimFieldAccess(tempIdent, "v") : tempIdent,
     false,
     false,
     predecls,
   );
+  ctx.patternBindings.mutRef = false;
   return [
     tempDecl,
     ...predecls,
