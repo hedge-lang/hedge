@@ -34,7 +34,7 @@
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-boundaries": "^7.4.5",
     "jsonc-eslint-parser": "^3.3.2",
     "knip": "^6.51.1",
