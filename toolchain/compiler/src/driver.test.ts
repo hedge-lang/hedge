@@ -195,7 +195,7 @@ describe("driver", (): void => {
     `);
     expect(isNone(result.code)).toBe(true);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      'Conflicting borrows of "w": &mut at offset 103 and &mut at offset 127 are both live.',
+      'Conflicting borrows of "w[_]": &mut at offset 98 and &mut at offset 127 are both live.',
     ]);
   });
 

@@ -979,11 +979,49 @@ function borrowsOverlap(
   );
 }
 
+/** A top-level plain binding names the reference itself, not a place behind it, so only a destructuring pattern's own sub-bindings can borrow through one. */
+function isDestructuringPattern(pattern: Semantics.Pattern): boolean {
+  return pattern.kind !== "BindingPattern";
+}
+
 /** A `&`/`&mut` sub-binding found inside a destructuring pattern, paired with the place it borrows. */
 interface PatternRefBorrow {
   readonly name: Semantics.Identifier;
   readonly mutable: boolean;
   readonly path: PlacePath;
+}
+
+function bindingRefBorrows(
+  pattern: Semantics.BindingPattern,
+  path: PlacePath,
+  plainBorrowsMut: boolean,
+): readonly PatternRefBorrow[] {
+  if (pattern.byRef) {
+    return [{ name: pattern.name, mutable: pattern.mutable, path }];
+  }
+  return plainBorrowsMut ? [{ name: pattern.name, mutable: true, path }] : [];
+}
+
+function fieldRefBorrows(
+  field: Semantics.FieldPattern,
+  basePath: PlacePath,
+  plainBorrowsMut: boolean,
+): readonly PatternRefBorrow[] {
+  const path: PlacePath = {
+    baseName: basePath.baseName,
+    projections: [
+      ...basePath.projections,
+      { kind: "Field", name: field.name.text },
+    ],
+  };
+  if (isSome(field.pattern)) {
+    return collectRefBorrowsFromPattern(
+      field.pattern.value,
+      path,
+      plainBorrowsMut,
+    );
+  }
+  return plainBorrowsMut ? [{ name: field.name, mutable: true, path }] : [];
 }
 
 /**
@@ -993,39 +1031,37 @@ interface PatternRefBorrow {
  * tuple-index/field structure. A pattern's `byRef` sigil borrows through the
  * *scrutinee*, not through a `ReferenceExpression` initializer, so neither
  * `recordBorrowBase` nor `pushExplicitReferenceBorrow`'s single-binding
- * explicit-reference path (below) ever sees it on its own.
+ * explicit-reference path (below) ever sees it on its own. When
+ * `plainBorrowsMut` is set (the scrutinee is a `&mut` reference), a binding
+ * without a sigil, including a shorthand field, also borrows its place
+ * mutably: JSIM binds it to a cell over that place.
  */
 function collectRefBorrowsFromPattern(
   pattern: Semantics.Pattern,
   basePath: PlacePath,
+  plainBorrowsMut: boolean,
 ): readonly PatternRefBorrow[] {
   switch (pattern.kind) {
     case "BindingPattern":
-      return pattern.byRef
-        ? [{ name: pattern.name, mutable: pattern.mutable, path: basePath }]
-        : [];
+      return bindingRefBorrows(pattern, basePath, plainBorrowsMut);
     case "TupleStructPattern":
       return pattern.elements.flatMap((element) =>
-        collectRefBorrowsFromPattern(element, {
-          baseName: basePath.baseName,
-          projections: [...basePath.projections, { kind: "Index" }],
-        }),
+        collectRefBorrowsFromPattern(
+          element,
+          {
+            baseName: basePath.baseName,
+            projections: [...basePath.projections, { kind: "Index" }],
+          },
+          plainBorrowsMut,
+        ),
       );
     case "StructPattern":
       return pattern.fields.flatMap((field) =>
-        isSome(field.pattern)
-          ? collectRefBorrowsFromPattern(field.pattern.value, {
-              baseName: basePath.baseName,
-              projections: [
-                ...basePath.projections,
-                { kind: "Field", name: field.name.text },
-              ],
-            })
-          : [],
+        fieldRefBorrows(field, basePath, plainBorrowsMut),
       );
     case "OrPattern":
       return pattern.alternatives.flatMap((alt) =>
-        collectRefBorrowsFromPattern(alt, basePath),
+        collectRefBorrowsFromPattern(alt, basePath, plainBorrowsMut),
       );
     case "SlicePattern":
       // A slice pattern's positions are statically disjoint, but `Projection`
@@ -1072,14 +1108,6 @@ function pushExplicitReferenceBorrow(
   index: number,
   baseIds: ReadonlyMap<BorrowSite, BindingId>,
 ): void {
-  const declarations = declarationsOf(statement.pattern);
-  if (declarations.length !== 1) {
-    return;
-  }
-  const declaration = declarations[0];
-  if (declaration === undefined) {
-    return;
-  }
   const { initializer } = statement;
   if (!isSome(initializer)) {
     return;
@@ -1092,8 +1120,20 @@ function pushExplicitReferenceBorrow(
   if (path === undefined) {
     return;
   }
-  const subBorrows = collectRefBorrowsFromPattern(statement.pattern, path);
+  const subBorrows = collectRefBorrowsFromPattern(
+    statement.pattern,
+    path,
+    init.mutable && isDestructuringPattern(statement.pattern),
+  );
   const hasRefSubBinding = subBorrows.length > 0;
+  const declarations = declarationsOf(statement.pattern);
+  const declaration = declarations[0];
+  if (declaration === undefined) {
+    return;
+  }
+  if (declarations.length !== 1 && !hasRefSubBinding) {
+    return;
+  }
   // A mutable sub-binding checks this same scrutinee's capability itself, so
   // the transient borrow would only repeat its report.
   const capability: CapabilityDecision = subBorrows.some((sub) => sub.mutable)
@@ -1134,6 +1174,9 @@ function pushLetPatternRefBorrows(
   for (const refBorrow of collectRefBorrowsFromPattern(
     statement.pattern,
     basePath,
+    isDestructuringPattern(statement.pattern) &&
+      init.type.kind === "ReferenceType" &&
+      init.type.mutable,
   )) {
     borrows.push({
       name: refBorrow.name.text,
@@ -1176,6 +1219,7 @@ function pushConditionPatternRefBorrows(
   for (const refBorrow of collectRefBorrowsFromPattern(
     condition.pattern,
     basePath,
+    false,
   )) {
     borrows.push({
       name: refBorrow.name.text,

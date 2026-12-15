@@ -711,6 +711,63 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a &mut initializer of a multi-name destructuring let while an earlier shared borrow is live", (): void => {
+    const diagnostics = check(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let before = &p;
+        let Pair { a: &x, b: &y } = &mut p;
+        print(before);
+        print(x);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("rejects a later &mut of a field held by a shorthand sub-binding of a &mut initializer", (): void => {
+    const diagnostics = check(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let Pair { a: &x, b } = &mut p;
+        let y = &mut p.b;
+        print(x);
+        print(b);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("rejects a later &mut of a field held by an explicitly renamed plain sub-binding of a &mut initializer", (): void => {
+    const diagnostics = check(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let Pair { a: &x, b: c } = &mut p;
+        let y = &mut p.b;
+        print(x);
+        print(c);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("accepts a later &mut of a field no sub-binding of a &mut initializer holds", (): void => {
+    const diagnostics = check(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let Pair { a: &x, b: _ } = &mut p;
+        print(x);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
