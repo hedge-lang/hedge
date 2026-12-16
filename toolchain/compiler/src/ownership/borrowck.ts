@@ -984,6 +984,18 @@ function isDestructuringPattern(pattern: Semantics.Pattern): boolean {
   return pattern.kind !== "BindingPattern";
 }
 
+/** A pattern that destructures a reference value borrows through it, so the reference's own type decides what is allowed, not whether the slot holding it is `mut`. */
+function destructuresReference(
+  pattern: Semantics.Pattern,
+  initializer: Semantics.Expression,
+): boolean {
+  return (
+    isDestructuringPattern(pattern) &&
+    initializer.kind !== "ReferenceExpression" &&
+    initializer.type.kind === "ReferenceType"
+  );
+}
+
 /** A `&`/`&mut` sub-binding found inside a destructuring pattern, paired with the place it borrows. */
 interface PatternRefBorrow {
   readonly name: Semantics.Identifier;
@@ -1045,12 +1057,16 @@ function collectRefBorrowsFromPattern(
     case "BindingPattern":
       return bindingRefBorrows(pattern, basePath, plainBorrowsMut);
     case "TupleStructPattern":
-      return pattern.elements.flatMap((element) =>
+      return pattern.elements.flatMap((element, position) =>
         collectRefBorrowsFromPattern(
           element,
           {
             baseName: basePath.baseName,
-            projections: [...basePath.projections, { kind: "Index" }],
+            // A position is as statically distinct as a named field.
+            projections: [
+              ...basePath.projections,
+              { kind: "Field", name: String(position) },
+            ],
           },
           plainBorrowsMut,
         ),
@@ -1182,7 +1198,10 @@ function pushLetPatternRefBorrows(
       name: refBorrow.name.text,
       bindingId: refBorrow.name.tokenId,
       place: { ...refBorrow.path, baseId: baseIds.get(statement) },
-      capability: capabilityDecision(scrutinee, true),
+      capability: capabilityDecision(
+        scrutinee,
+        !destructuresReference(statement.pattern, init),
+      ),
       mutable: refBorrow.mutable,
       origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
       transient: false,

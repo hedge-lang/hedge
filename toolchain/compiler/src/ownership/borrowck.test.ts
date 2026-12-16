@@ -768,6 +768,57 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts two sub-bindings of different tuple-struct positions of a &mut initializer", (): void => {
+    const diagnostics = check(`
+      struct Pair(i32, i32);
+      fn main() {
+        let mut p = Pair(1, 2);
+        let Pair(a, b) = &mut p;
+        print(a);
+        print(b);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a later &mut of the whole tuple struct while a positional sub-binding is live", (): void => {
+    const diagnostics = check(`
+      struct Pair(i32, i32);
+      fn main() {
+        let mut p = Pair(1, 2);
+        let Pair(a, _) = &mut p;
+        let y = &mut p;
+        print(a);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("accepts destructuring a &mut parameter through a binding not declared mut", (): void => {
+    const diagnostics = check(`
+      enum W { Only(i32) }
+      fn f(r: &mut W) {
+        let W::Only(x) = r;
+        print(x);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a &mut sub-binding through a shared reference parameter", (): void => {
+    const diagnostics = check(`
+      enum W { Only(i32) }
+      fn f(r: &W) {
+        let W::Only(&mut x) = r;
+        print(x);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

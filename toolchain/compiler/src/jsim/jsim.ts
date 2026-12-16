@@ -317,7 +317,7 @@ function readSharedBindingThroughMutRef(
   return pattern.kind === "BindingPattern" &&
     pattern.byRef &&
     !pattern.mutable &&
-    isMutableReferenceType(initializer.type)
+    isMutableReferenceTyped(initializer)
     ? jsimFieldAccess(lowered, "v")
     : lowered;
 }

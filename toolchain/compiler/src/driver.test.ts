@@ -178,7 +178,7 @@ describe("driver", (): void => {
     `);
     expect(isNone(result.code)).toBe(true);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      'Conflicting borrows of "w[_]": &mut at offset 103 and &mut at offset 132 are both live.',
+      'Conflicting borrows of "w.0": &mut at offset 103 and &mut at offset 132 are both live.',
     ]);
   });
 
@@ -195,7 +195,7 @@ describe("driver", (): void => {
     `);
     expect(isNone(result.code)).toBe(true);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      'Conflicting borrows of "w[_]": &mut at offset 98 and &mut at offset 127 are both live.',
+      'Conflicting borrows of "w.0": &mut at offset 98 and &mut at offset 127 are both live.',
     ]);
   });
 
@@ -5112,5 +5112,23 @@ describe("dyn Trait downcasting", (): void => {
     ).toEqual([
       "cannot call `&mut self` method `downcast_mut` through a shared reference",
     ]);
+  });
+});
+
+describe("shared binding of a &mut dyn initializer", (): void => {
+  it("binds the dyn box itself so a method call on it runs", (): void => {
+    const js = emittedJs(`
+      trait T { fn draw(&self); }
+      struct S { a: i32 }
+      impl T for S {
+        fn draw(&self) { print(self.a); }
+      }
+      fn main() {
+        let mut d: dyn T = S { a: 1 };
+        let &x = &mut d;
+        x.draw();
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["1"]);
   });
 });
