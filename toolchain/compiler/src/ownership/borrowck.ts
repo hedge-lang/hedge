@@ -300,6 +300,8 @@ interface Borrow {
   readonly transient: boolean;
   /** Set on the bindings one array pattern takes through a `&mut`. Each borrows the whole array, yet they name distinct elements, so they never conflict with each other. */
   readonly siblingGroup?: number | undefined;
+  /** The destructured binding this borrow was reborrowed through; the two never conflict, one being taken out of the other. */
+  readonly derivedFrom?: BindingId | undefined;
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
   readonly declIndex: number;
@@ -376,6 +378,46 @@ function recordAlias(
   }
 }
 
+/** The place behind a reference that a destructuring `let`'s binding holds. */
+interface Origin {
+  readonly place: Place;
+  readonly siblingGroup: number | undefined;
+}
+
+/** What a borrow's base name turned out to refer to. */
+interface BaseResolution {
+  readonly baseId: BindingId;
+  /** Set when the borrow goes through a destructured binding, along with that binding's own id. */
+  readonly through?: { readonly binding: BindingId; readonly origin: Origin };
+}
+
+/** Lexical resolution state shared by the whole walk of a function body. */
+interface BaseScope {
+  readonly scopeStack: ScopeStack;
+  readonly resolved: Map<BorrowSite, BaseResolution>;
+  readonly aliases: Map<BindingId, BindingId>;
+  readonly origins: Map<BindingId, Origin>;
+}
+
+/** Rewrites a path through a destructured binding into the place it really reaches. */
+function placeFrom(
+  path: PlacePath,
+  resolution: BaseResolution | undefined,
+): Place {
+  if (resolution?.through === undefined) {
+    return { ...path, baseId: resolution?.baseId };
+  }
+  const { place } = resolution.through.origin;
+  const [first, ...rest] = path.projections;
+  return {
+    ...place,
+    projections: [
+      ...place.projections,
+      ...(first?.kind === "Deref" ? rest : path.projections),
+    ],
+  };
+}
+
 /**
  * Resolve `scrutinee`'s own base name to the `BindingId` it refers to at
  * this point, keyed by `site` (object identity). Used both for a `let`'s
@@ -388,56 +430,94 @@ function recordAlias(
 function recordScrutineeBase(
   scrutinee: Semantics.Expression,
   site: BorrowSite,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: ReadonlyMap<BindingId, BindingId>,
+  borrowsSlot: boolean,
+  scope: BaseScope,
 ): void {
   const place = placeOf(scrutinee);
   if (place === undefined) {
     return;
   }
-  const id = resolveScopedName(scopeStack, place.baseName);
-  if (id !== undefined) {
-    resolved.set(site, aliases.get(id) ?? id);
+  const id = resolveScopedName(scope.scopeStack, place.baseName);
+  if (id === undefined) {
+    return;
   }
+  const baseId = scope.aliases.get(id) ?? id;
+  // `&x` borrows the slot holding the reference, not what it points at.
+  const reachesThrough =
+    place.projections.length > 0 ||
+    (!borrowsSlot && scrutinee.type.kind === "ReferenceType");
+  const origin = reachesThrough ? scope.origins.get(baseId) : undefined;
+  scope.resolved.set(
+    site,
+    origin === undefined
+      ? { baseId }
+      : { baseId, through: { binding: baseId, origin } },
+  );
 }
 
 function recordBorrowBase(
   statement: Semantics.LetStatement,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: ReadonlyMap<BindingId, BindingId>,
+  scope: BaseScope,
 ): void {
   if (!isSome(statement.initializer)) {
     return;
   }
   const init = statement.initializer.value;
-  const scrutinee = init.kind === "ReferenceExpression" ? init.operand : init;
-  recordScrutineeBase(scrutinee, statement, scopeStack, resolved, aliases);
+  if (init.kind === "ReferenceExpression") {
+    recordScrutineeBase(init.operand, statement, true, scope);
+    return;
+  }
+  recordScrutineeBase(init, statement, false, scope);
+}
+
+/** Notes which place behind the initializer each binding of a destructuring `let` holds, so a later reborrow through the binding is checked against it. */
+function recordOrigins(
+  statement: Semantics.LetStatement,
+  scope: BaseScope,
+): void {
+  const { initializer } = statement;
+  if (!isSome(initializer) || !isDestructuringPattern(statement.pattern)) {
+    return;
+  }
+  const init = initializer.value;
+  if (init.type.kind !== "ReferenceType") {
+    return;
+  }
+  const path = placeOf(
+    init.kind === "ReferenceExpression" ? init.operand : init,
+  );
+  const resolution = scope.resolved.get(statement);
+  if (path === undefined || resolution === undefined) {
+    return;
+  }
+  for (const held of collectRefBorrowsFromPattern(
+    statement.pattern,
+    path,
+    true,
+  )) {
+    scope.origins.set(held.name.tokenId, {
+      place: placeFrom(held.path, resolution),
+      siblingGroup: siblingGroupOf(held, statement, resolution),
+    });
+  }
 }
 
 function walkStatementForBorrowBases(
   statement: Semantics.Statement,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: Map<BindingId, BindingId>,
+  scope: BaseScope,
 ): void {
   switch (statement.kind) {
     case "LetStatement": {
-      recordBorrowBase(statement, scopeStack, resolved, aliases);
+      recordBorrowBase(statement, scope);
+      recordOrigins(statement, scope);
       for (const declaration of declarationsOf(statement.pattern)) {
-        recordAlias(statement, scopeStack, declaration.id, aliases);
-        registerScopedName(scopeStack, declaration.name, declaration.id);
+        recordAlias(statement, scope.scopeStack, declaration.id, scope.aliases);
+        registerScopedName(scope.scopeStack, declaration.name, declaration.id);
       }
       return;
     }
     case "ExpressionStatement":
-      walkStatementPositionExpression(
-        statement.expression,
-        scopeStack,
-        resolved,
-        aliases,
-      );
+      walkStatementPositionExpression(statement.expression, scope);
       return;
     case "Function":
     case "FunctionSignature":
@@ -464,9 +544,7 @@ function walkStatementForBorrowBases(
  */
 function walkStatementPositionExpression(
   expression: Semantics.Expression,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: Map<BindingId, BindingId>,
+  scope: BaseScope,
 ): void {
   if (expression.kind === "IfExpression") {
     if (expression.condition.kind === "LetExpression") {
@@ -476,61 +554,43 @@ function walkStatementPositionExpression(
       recordScrutineeBase(
         expression.condition.scrutinee,
         expression.condition,
-        scopeStack,
-        resolved,
-        aliases,
+        false,
+        scope,
       );
       // Pattern bindings must resolve inside thenBranch - pushed here,
       // popped before elseBranch, so a borrow of one resolves its base
       // correctly instead of silently failing.
-      scopeStack.push(new Map<string, BindingId>());
+      scope.scopeStack.push(new Map<string, BindingId>());
       for (const declaration of declarationsOf(expression.condition.pattern)) {
-        registerScopedName(scopeStack, declaration.name, declaration.id);
+        registerScopedName(scope.scopeStack, declaration.name, declaration.id);
       }
-      walkScopeForBorrowBases(
-        expression.thenBranch,
-        scopeStack,
-        resolved,
-        aliases,
-      );
-      scopeStack.pop();
+      walkScopeForBorrowBases(expression.thenBranch, scope);
+      scope.scopeStack.pop();
     } else {
-      walkScopeForBorrowBases(
-        expression.thenBranch,
-        scopeStack,
-        resolved,
-        aliases,
-      );
+      walkScopeForBorrowBases(expression.thenBranch, scope);
     }
     if (isSome(expression.elseBranch)) {
       const elseBranch = expression.elseBranch.value;
       if (elseBranch.kind === "Block") {
-        walkScopeForBorrowBases(elseBranch, scopeStack, resolved, aliases);
+        walkScopeForBorrowBases(elseBranch, scope);
       } else {
-        walkStatementPositionExpression(
-          elseBranch,
-          scopeStack,
-          resolved,
-          aliases,
-        );
+        walkStatementPositionExpression(elseBranch, scope);
       }
     }
     return;
   }
   if (expression.kind === "Block") {
-    walkScopeForBorrowBases(expression, scopeStack, resolved, aliases);
+    walkScopeForBorrowBases(expression, scope);
   }
 }
 
 function walkScopeForBorrowBases(
-  scope: Semantics.Block,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: Map<BindingId, BindingId>,
+  block: Semantics.Block,
+  scope: BaseScope,
 ): void {
-  scopeStack.push(new Map<string, BindingId>());
-  walkScopeContentsForBorrowBases(scope, scopeStack, resolved, aliases);
-  scopeStack.pop();
+  scope.scopeStack.push(new Map<string, BindingId>());
+  walkScopeContentsForBorrowBases(block, scope);
+  scope.scopeStack.pop();
 }
 
 /**
@@ -539,21 +599,14 @@ function walkScopeForBorrowBases(
  * their bases resolved the same way.
  */
 function walkScopeContentsForBorrowBases(
-  scope: Semantics.Block,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, BindingId>,
-  aliases: Map<BindingId, BindingId>,
+  block: Semantics.Block,
+  scope: BaseScope,
 ): void {
-  for (const statement of scope.statements) {
-    walkStatementForBorrowBases(statement, scopeStack, resolved, aliases);
+  for (const statement of block.statements) {
+    walkStatementForBorrowBases(statement, scope);
   }
-  if (isSome(scope.trailingExpression)) {
-    walkStatementPositionExpression(
-      scope.trailingExpression.value,
-      scopeStack,
-      resolved,
-      aliases,
-    );
+  if (isSome(block.trailingExpression)) {
+    walkStatementPositionExpression(block.trailingExpression.value, scope);
   }
 }
 
@@ -568,17 +621,20 @@ function walkScopeContentsForBorrowBases(
  */
 function resolveBorrowBases(
   fn: Semantics.FunctionDef,
-): ReadonlyMap<BorrowSite, BindingId> {
-  const resolved = new Map<BorrowSite, BindingId>();
-  const aliases = new Map<BindingId, BindingId>();
-  const scopeStack: ScopeStack = [new Map<string, BindingId>()];
+): ReadonlyMap<BorrowSite, BaseResolution> {
+  const scope: BaseScope = {
+    scopeStack: [new Map<string, BindingId>()],
+    resolved: new Map(),
+    aliases: new Map(),
+    origins: new Map(),
+  };
   for (const param of fn.signature.params) {
     for (const declaration of declarationsOf(param.pattern)) {
-      registerScopedName(scopeStack, declaration.name, declaration.id);
+      registerScopedName(scope.scopeStack, declaration.name, declaration.id);
     }
   }
-  walkScopeContentsForBorrowBases(fn.body, scopeStack, resolved, aliases);
-  return resolved;
+  walkScopeContentsForBorrowBases(fn.body, scope);
+  return scope.resolved;
 }
 
 /**
@@ -1136,6 +1192,27 @@ function collectRefBorrowsFromPattern(
   }
 }
 
+/** What a borrow of a place inherits from the destructured binding it goes through. */
+function reborrowedThrough(
+  resolution: BaseResolution | undefined,
+): Pick<Borrow, "derivedFrom" | "siblingGroup"> {
+  return {
+    derivedFrom: resolution?.through?.binding,
+    siblingGroup: resolution?.through?.origin.siblingGroup,
+  };
+}
+
+/** The array destructuring a binding's element came from, inherited through any reborrow of it. */
+function siblingGroupOf(
+  held: PatternRefBorrow,
+  statement: Semantics.LetStatement,
+  resolution: BaseResolution | undefined,
+): number | undefined {
+  return held.wholeArray
+    ? statement.tokenId
+    : resolution?.through?.origin.siblingGroup;
+}
+
 /**
  * The single-binding `let r = &[mut] base;` borrow (unchanged from before
  * pattern-derived borrows existed). A bare `&`/`&mut` borrow initializer only
@@ -1156,7 +1233,7 @@ function pushExplicitReferenceBorrow(
   statement: Semantics.LetStatement,
   block: BasicBlock,
   index: number,
-  baseIds: ReadonlyMap<BorrowSite, BindingId>,
+  baseIds: ReadonlyMap<BorrowSite, BaseResolution>,
 ): void {
   const { initializer } = statement;
   if (!isSome(initializer)) {
@@ -1189,10 +1266,12 @@ function pushExplicitReferenceBorrow(
   const capability: CapabilityDecision = subBorrows.some((sub) => sub.mutable)
     ? { kind: "allowed" }
     : capabilityDecision(init.operand, true);
+  const resolution = baseIds.get(statement);
   borrows.push({
     name: hasRefSubBinding ? TRANSIENT_BORROW_NAME : declaration.name,
     bindingId: hasRefSubBinding ? init.tokenId : declaration.id,
-    place: { ...path, baseId: baseIds.get(statement) },
+    place: placeFrom(path, resolution),
+    ...reborrowedThrough(resolution),
     capability,
     mutable: init.mutable,
     origin: "expression",
@@ -1209,7 +1288,7 @@ function pushLetPatternRefBorrows(
   statement: Semantics.LetStatement,
   block: BasicBlock,
   index: number,
-  baseIds: ReadonlyMap<BorrowSite, BindingId>,
+  baseIds: ReadonlyMap<BorrowSite, BaseResolution>,
 ): void {
   const { initializer } = statement;
   if (!isSome(initializer)) {
@@ -1231,7 +1310,8 @@ function pushLetPatternRefBorrows(
     borrows.push({
       name: refBorrow.name.text,
       bindingId: refBorrow.name.tokenId,
-      place: { ...refBorrow.path, baseId: baseIds.get(statement) },
+      place: placeFrom(refBorrow.path, baseIds.get(statement)),
+      derivedFrom: baseIds.get(statement)?.through?.binding,
       capability: capabilityDecision(
         scrutinee,
         !destructuresReference(statement.pattern, init),
@@ -1239,7 +1319,11 @@ function pushLetPatternRefBorrows(
       mutable: refBorrow.mutable,
       origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
       transient: false,
-      siblingGroup: refBorrow.wholeArray ? statement.tokenId : undefined,
+      siblingGroup: siblingGroupOf(
+        refBorrow,
+        statement,
+        baseIds.get(statement),
+      ),
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
@@ -1260,7 +1344,7 @@ function pushConditionPatternRefBorrows(
   borrows: Borrow[],
   condition: Semantics.LetExpression,
   block: BasicBlock,
-  baseIds: ReadonlyMap<BorrowSite, BindingId>,
+  baseIds: ReadonlyMap<BorrowSite, BaseResolution>,
 ): void {
   const basePath = placeOf(condition.scrutinee);
   if (basePath === undefined) {
@@ -1278,7 +1362,8 @@ function pushConditionPatternRefBorrows(
     borrows.push({
       name: refBorrow.name.text,
       bindingId: refBorrow.name.tokenId,
-      place: { ...refBorrow.path, baseId: baseIds.get(condition) },
+      place: placeFrom(refBorrow.path, baseIds.get(condition)),
+      derivedFrom: baseIds.get(condition)?.through?.binding,
       capability: capabilityDecision(condition.scrutinee, true),
       mutable: refBorrow.mutable,
       origin: "pattern",
@@ -1299,7 +1384,7 @@ function pushConditionPatternRefBorrows(
  */
 function collectBorrowsFromGraph(
   graph: ControlFlowGraph,
-  baseIds: ReadonlyMap<BorrowSite, BindingId>,
+  baseIds: ReadonlyMap<BorrowSite, BaseResolution>,
 ): Borrow[] {
   const borrows: Borrow[] = [];
   for (const block of graph.blocks) {
@@ -1546,7 +1631,16 @@ function sameStatementAsTransient(a: Borrow, b: Borrow): boolean {
  * check's own intra-block/cross-block split.
  */
 function areSiblings(a: Borrow, b: Borrow): boolean {
-  return a.siblingGroup !== undefined && a.siblingGroup === b.siblingGroup;
+  return (
+    a.siblingGroup !== undefined &&
+    a.siblingGroup === b.siblingGroup &&
+    (a.derivedFrom ?? a.bindingId) !== (b.derivedFrom ?? b.bindingId)
+  );
+}
+
+/** Whether one borrow was taken out of the binding holding the other. */
+function isReborrowOf(a: Borrow, b: Borrow): boolean {
+  return a.derivedFrom === b.bindingId || b.derivedFrom === a.bindingId;
 }
 
 function borrowsConflict(
@@ -1559,7 +1653,11 @@ function borrowsConflict(
   if (!samePlaceBase(a.place, b.place)) {
     return false;
   }
-  if (sameStatementAsTransient(a, b) || areSiblings(a, b)) {
+  if (
+    sameStatementAsTransient(a, b) ||
+    areSiblings(a, b) ||
+    isReborrowOf(a, b)
+  ) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
