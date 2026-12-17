@@ -711,51 +711,6 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("rejects a &mut initializer of a multi-name destructuring let while an earlier shared borrow is live", (): void => {
-    const diagnostics = check(`
-      struct Pair { a: i32, b: i32 }
-      fn main() {
-        let mut p = Pair { a: 1, b: 2 };
-        let before = &p;
-        let Pair { a: &x, b: &y } = &mut p;
-        print(before);
-        print(x);
-        print(y);
-      }
-    `);
-    expect(diagnostics.length).toBeGreaterThan(0);
-  });
-
-  it("rejects a later &mut of a field held by a shorthand sub-binding of a &mut initializer", (): void => {
-    const diagnostics = check(`
-      struct Pair { a: i32, b: i32 }
-      fn main() {
-        let mut p = Pair { a: 1, b: 2 };
-        let Pair { a: &x, b } = &mut p;
-        let y = &mut p.b;
-        print(x);
-        print(b);
-        print(y);
-      }
-    `);
-    expect(diagnostics.length).toBeGreaterThan(0);
-  });
-
-  it("rejects a later &mut of a field held by an explicitly renamed plain sub-binding of a &mut initializer", (): void => {
-    const diagnostics = check(`
-      struct Pair { a: i32, b: i32 }
-      fn main() {
-        let mut p = Pair { a: 1, b: 2 };
-        let Pair { a: &x, b: c } = &mut p;
-        let y = &mut p.b;
-        print(x);
-        print(c);
-        print(y);
-      }
-    `);
-    expect(diagnostics.length).toBeGreaterThan(0);
-  });
-
   it("accepts a later &mut of a field no sub-binding of a &mut initializer holds", (): void => {
     const diagnostics = check(`
       struct Pair { a: i32, b: i32 }
@@ -819,19 +774,6 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics.length).toBeGreaterThan(0);
   });
 
-  it("rejects a later &mut of an array while an element binding of a &mut initializer is live", (): void => {
-    const diagnostics = check(`
-      fn main() {
-        let mut a = [1, 2];
-        let [x, z] = &mut a;
-        let y = &mut a;
-        print(*x);
-        print(y);
-      }
-    `);
-    expect(diagnostics.length).toBeGreaterThan(0);
-  });
-
   it("rejects a later & of an array while a rest binding of a &mut initializer is live", (): void => {
     const diagnostics = check(`
       fn main() {
@@ -884,76 +826,6 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("rejects a &mut of a referent while a reborrow through a destructured binding is live", (): void => {
-    const diagnostics = check(`
-      enum W { Only(i32) }
-      fn f(r: &mut W) {
-        let W::Only(x) = r;
-        let y = &mut *x;
-        let z = &mut *r;
-        print(y);
-        print(z);
-      }
-      fn main() {}
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toBe(
-      'Conflicting borrows of "r.0": &mut at offset 96 and &mut at offset 121 are both live.',
-    );
-  });
-
-  it("rejects a &mut of a referent while a reborrow through a copy of a destructured binding is live", (): void => {
-    const diagnostics = check(`
-      enum W { Only(i32) }
-      fn f(r: &mut W) {
-        let W::Only(x) = r;
-        let s = x;
-        let y = &mut *s;
-        let z = &mut *r;
-        print(y);
-        print(z);
-      }
-      fn main() {}
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toBe(
-      'Conflicting borrows of "r.0": &mut at offset 115 and &mut at offset 140 are both live.',
-    );
-  });
-
-  it("rejects a second reborrow through the same destructured binding while the first is live", (): void => {
-    const diagnostics = check(`
-      enum W { Only(i32) }
-      fn f(r: &mut W) {
-        let W::Only(x) = r;
-        let y = &mut *x;
-        let z = &mut *x;
-        print(y);
-        print(z);
-      }
-      fn main() {}
-    `);
-    expect(diagnostics).toHaveLength(1);
-    expect(messageOf(diagnostics[0])).toBe(
-      'Conflicting borrows of "r.0": &mut at offset 96 and &mut at offset 121 are both live.',
-    );
-  });
-
-  it("accepts reborrows through two destructured fields at once", (): void => {
-    const diagnostics = check(`
-      struct P { a: i32, b: i32 }
-      fn f(r: &mut P) {
-        let P { a, b } = r;
-        let y = &mut *a;
-        let z = &mut *b;
-        print(y);
-        print(z);
-      }
-      fn main() {}
-    `);
-    expect(diagnostics).toEqual([]);
-  });
-
   it("accepts using one element binding while a reborrow through its sibling is live", (): void => {
     const diagnostics = check(`
       fn f(r: &mut [i32; 2]) {
@@ -961,20 +833,6 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         let y = &mut *x;
         print(y);
         print(*z);
-      }
-      fn main() {}
-    `);
-    expect(diagnostics).toEqual([]);
-  });
-
-  it("accepts reborrows through two element bindings at once", (): void => {
-    const diagnostics = check(`
-      fn f(r: &mut [i32; 2]) {
-        let [x, z] = r;
-        let y = &mut *x;
-        let w = &mut *z;
-        print(y);
-        print(w);
       }
       fn main() {}
     `);

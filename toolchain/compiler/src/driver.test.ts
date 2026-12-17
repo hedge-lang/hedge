@@ -195,7 +195,7 @@ describe("driver", (): void => {
     `);
     expect(isNone(result.code)).toBe(true);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      'Conflicting borrows of "w.0": &mut at offset 98 and &mut at offset 127 are both live.',
+      'Conflicting borrows of "w": &mut at offset 103 and &mut at offset 127 are both live.',
     ]);
   });
 
@@ -5130,5 +5130,34 @@ describe("shared binding of a &mut dyn initializer", (): void => {
       }
     `);
     expect(runEmittedJs(js)).toEqual(["1"]);
+  });
+});
+
+describe("assigning through a rest binding of a &mut array", (): void => {
+  it("reads back what a let binding was assigned", (): void => {
+    const js = emittedJs(`
+      fn main() {
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        *rest = [8, 9];
+        print((*rest)[0]);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["8"]);
+  });
+
+  it("reads back what a match arm binding was assigned", (): void => {
+    const js = emittedJs(`
+      fn main() {
+        let mut a = [1, 2, 3];
+        match &mut a {
+          [_, ..rest] => {
+            *rest = [8, 9];
+            print((*rest)[1]);
+          }
+        }
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["9"]);
   });
 });

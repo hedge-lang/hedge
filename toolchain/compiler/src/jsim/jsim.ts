@@ -3860,7 +3860,8 @@ function compileSlicePatternInto(
     // Only a `&mut` rest binding's accessor cell needs a real lvalue
     // to close over (the view expression itself isn't assignable) -
     // every other rest binding can bind straight to the view.
-    if (!(el.byRef && restMutable)) {
+    const borrowsAsCell = ctx.patternBindings.mutRef && !el.byRef;
+    if (!borrowsAsCell && !(el.byRef && restMutable)) {
       const binding = bindPatternName(
         ctx,
         el.name.value,
