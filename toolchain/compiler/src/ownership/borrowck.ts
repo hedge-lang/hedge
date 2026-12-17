@@ -298,6 +298,8 @@ interface Borrow {
   readonly origin: "expression" | "pattern";
   /** A borrow held only for its own statement (a destructuring `let`'s `&`/`&mut` initializer, whose sub-bindings carry the lasting extent); it never conflicts with the sub-bindings declared by that same statement. */
   readonly transient: boolean;
+  /** Set on the bindings one array pattern takes through a `&mut`. Each borrows the whole array, yet they name distinct elements, so they never conflict with each other. */
+  readonly siblingGroup?: number | undefined;
   readonly blockId: number;
   /** Index into `block.statements` where this borrow's own `let` lands. */
   readonly declIndex: number;
@@ -351,7 +353,12 @@ function recordAlias(
   newId: BindingId,
   aliases: Map<BindingId, BindingId>,
 ): void {
-  if (!isSome(statement.initializer)) {
+  // A destructuring pattern copies no reference: its bindings borrow places
+  // behind the initializer, so they are not aliases of the whole of it.
+  if (
+    !isSome(statement.initializer) ||
+    isDestructuringPattern(statement.pattern)
+  ) {
     return;
   }
   const init = statement.initializer.value;
@@ -1001,6 +1008,7 @@ interface PatternRefBorrow {
   readonly name: Semantics.Identifier;
   readonly mutable: boolean;
   readonly path: PlacePath;
+  readonly wholeArray?: boolean;
 }
 
 function bindingRefBorrows(
@@ -1012,6 +1020,29 @@ function bindingRefBorrows(
     return [{ name: pattern.name, mutable: pattern.mutable, path }];
   }
   return plainBorrowsMut ? [{ name: pattern.name, mutable: true, path }] : [];
+}
+
+/** `Projection` cannot tell array positions apart, so every binding taken through a `&mut` array borrows the whole of it. */
+function sliceRefBorrows(
+  pattern: Semantics.SlicePattern,
+  path: PlacePath,
+): readonly PatternRefBorrow[] {
+  return pattern.elements
+    .flatMap((element) => {
+      if (element.kind !== "RestPattern") {
+        return collectRefBorrowsFromPattern(element, path, true);
+      }
+      return isSome(element.name)
+        ? [
+            {
+              name: element.name.value,
+              mutable: !element.byRef || element.mutable,
+              path,
+            },
+          ]
+        : [];
+    })
+    .map((borrow) => ({ ...borrow, path, wholeArray: true }));
 }
 
 function fieldRefBorrows(
@@ -1080,6 +1111,9 @@ function collectRefBorrowsFromPattern(
         collectRefBorrowsFromPattern(alt, basePath, plainBorrowsMut),
       );
     case "SlicePattern":
+      if (plainBorrowsMut) {
+        return sliceRefBorrows(pattern, basePath);
+      }
       // A slice pattern's positions are statically disjoint, but `Projection`
       // has no index to say so - every element would collapse to the same
       // `Index` place, which `placesOverlap` treats as always conflicting.
@@ -1205,6 +1239,7 @@ function pushLetPatternRefBorrows(
       mutable: refBorrow.mutable,
       origin: init.kind === "ReferenceExpression" ? "expression" : "pattern",
       transient: false,
+      siblingGroup: refBorrow.wholeArray ? statement.tokenId : undefined,
       blockId: block.id,
       declIndex: index,
       tokenId: refBorrow.name.tokenId,
@@ -1510,6 +1545,10 @@ function sameStatementAsTransient(a: Borrow, b: Borrow): boolean {
  * the same base can still coexist - see `borrowsOverlap` for the extent
  * check's own intra-block/cross-block split.
  */
+function areSiblings(a: Borrow, b: Borrow): boolean {
+  return a.siblingGroup !== undefined && a.siblingGroup === b.siblingGroup;
+}
+
 function borrowsConflict(
   a: Borrow,
   b: Borrow,
@@ -1520,7 +1559,7 @@ function borrowsConflict(
   if (!samePlaceBase(a.place, b.place)) {
     return false;
   }
-  if (sameStatementAsTransient(a, b)) {
+  if (sameStatementAsTransient(a, b) || areSiblings(a, b)) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
