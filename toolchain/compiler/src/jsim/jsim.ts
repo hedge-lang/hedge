@@ -308,6 +308,24 @@ function staticInitFlagName(ctx: JsimContext, name: string): string {
   return reserveTopLevelName(ctx, `__hedgeStaticInit_${name}`);
 }
 
+/** A shared `&x` binding is transparent (no cell), so binding it to a `&mut` initializer's accessor cell would leave `x` holding the cell itself. */
+function readSharedBindingThroughMutRef(
+  pattern: Semantics.Pattern,
+  initializer: Semantics.Expression,
+  lowered: JSIM.Expression,
+): JSIM.Expression {
+  return pattern.kind === "BindingPattern" &&
+    pattern.byRef &&
+    !pattern.mutable &&
+    isMutableReferenceTyped(initializer)
+    ? jsimFieldAccess(lowered, "v")
+    : lowered;
+}
+
+function isMutableReferenceType(type: Semantics.Type): boolean {
+  return type.kind === "ReferenceType" && type.mutable;
+}
+
 function isSimpleBindingPattern(pattern: Semantics.Pattern): boolean {
   return (
     pattern.kind === "BindingPattern" || pattern.kind === "WildcardPattern"
@@ -478,14 +496,19 @@ function lowerDestructuringLetStatement(
   // `withRefutablePatternThrow` below nests the actual assignment inside a
   // defensive `if`.
   const predecls: JSIM.LetStatement[] = [];
+  const bindsMutRef =
+    isSome(statement.initializer) &&
+    isMutableReferenceType(statement.initializer.value.type);
+  ctx.patternBindings.mutRef = bindsMutRef;
   const continuation = compilePatternInto(
     ctx,
     statement.pattern,
-    tempIdent,
+    bindsMutRef ? jsimFieldAccess(tempIdent, "v") : tempIdent,
     false,
     false,
     predecls,
   );
+  ctx.patternBindings.mutRef = false;
   return [
     tempDecl,
     ...predecls,
@@ -2167,7 +2190,11 @@ function parseStatement(
       // Evaluate the initializer BEFORE binding the name so that
       // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
       const value = mapSome(statement.initializer, (expr) =>
-        parseExpression(ctx, expr),
+        readSharedBindingThroughMutRef(
+          statement.pattern,
+          expr,
+          parseExpression(ctx, expr),
+        ),
       );
       const identity = simpleBindingIdentity(statement.pattern);
       const mutable = simpleBindingMutable(statement.pattern);
@@ -3833,7 +3860,8 @@ function compileSlicePatternInto(
     // Only a `&mut` rest binding's accessor cell needs a real lvalue
     // to close over (the view expression itself isn't assignable) -
     // every other rest binding can bind straight to the view.
-    if (!(el.byRef && restMutable)) {
+    const borrowsAsCell = ctx.patternBindings.mutRef && !el.byRef;
+    if (!borrowsAsCell && !(el.byRef && restMutable)) {
       const binding = bindPatternName(
         ctx,
         el.name.value,

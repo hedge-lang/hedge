@@ -1,0 +1,5 @@
+fn main() {
+  let mut n = 7;
+  let &x = &mut n;
+  print(*x);
+}

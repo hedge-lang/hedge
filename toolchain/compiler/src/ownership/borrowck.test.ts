@@ -711,6 +711,134 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts a later &mut of a field no sub-binding of a &mut initializer holds", (): void => {
+    const diagnostics = check(`
+      struct Pair { a: i32, b: i32 }
+      fn main() {
+        let mut p = Pair { a: 1, b: 2 };
+        let Pair { a: &x, b: _ } = &mut p;
+        print(x);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("accepts two sub-bindings of different tuple-struct positions of a &mut initializer", (): void => {
+    const diagnostics = check(`
+      struct Pair(i32, i32);
+      fn main() {
+        let mut p = Pair(1, 2);
+        let Pair(a, b) = &mut p;
+        print(a);
+        print(b);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a later &mut of the whole tuple struct while a positional sub-binding is live", (): void => {
+    const diagnostics = check(`
+      struct Pair(i32, i32);
+      fn main() {
+        let mut p = Pair(1, 2);
+        let Pair(a, _) = &mut p;
+        let y = &mut p;
+        print(a);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("accepts destructuring a &mut parameter through a binding not declared mut", (): void => {
+    const diagnostics = check(`
+      enum W { Only(i32) }
+      fn f(r: &mut W) {
+        let W::Only(x) = r;
+        print(x);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a &mut sub-binding through a shared reference parameter", (): void => {
+    const diagnostics = check(`
+      enum W { Only(i32) }
+      fn f(r: &W) {
+        let W::Only(&mut x) = r;
+        print(x);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("rejects a later & of an array while a rest binding of a &mut initializer is live", (): void => {
+    const diagnostics = check(`
+      fn main() {
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        let y = &a;
+        print(rest);
+        print(y);
+      }
+    `);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("accepts using several element bindings of one &mut array destructuring together", (): void => {
+    const diagnostics = check(`
+      fn main() {
+        let mut a = [1, 2];
+        let [x, z] = &mut a;
+        print(*x);
+        print(*z);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("accepts a new &mut of an array once its element bindings are dead", (): void => {
+    const diagnostics = check(`
+      fn main() {
+        let mut a = [1, 2];
+        let [x, z] = &mut a;
+        print(*x);
+        print(*z);
+        let y = &mut a;
+        print(y);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("accepts a reborrow through a binding destructured from a &mut parameter", (): void => {
+    const diagnostics = check(`
+      enum W { Only(i32) }
+      fn f(r: &mut W) {
+        let W::Only(x) = r;
+        let y = &mut *x;
+        print(y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("accepts using one element binding while a reborrow through its sibling is live", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut [i32; 2]) {
+        let [x, z] = r;
+        let y = &mut *x;
+        print(y);
+        print(*z);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
