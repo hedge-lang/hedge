@@ -2158,6 +2158,38 @@ describe("semantic analysis", (): void => {
       );
     });
 
+    it("rejects a block-local const declared before a function of the same name", () => {
+      const result = diagnose(
+        "fn f() -> i32 { const X: i32 = 1; fn X() -> i32 { 2 } 3 }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "const `X` collides with an existing function name",
+      ]);
+    });
+
+    it("rejects a block-local const declared after a function of the same name", () => {
+      const result = diagnose(
+        "fn f() -> i32 { fn X() -> i32 { 2 } const X: i32 = 1; 3 }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "const `X` collides with an existing function name",
+      ]);
+    });
+
+    it("accepts a block-local const sharing a name with a function declared outside its block", () => {
+      const result = diagnose(
+        "fn X() -> i32 { 2 } fn f() -> i32 { const X: i32 = 1; X }",
+      );
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("accepts a let shadowing a const declared in the same block", () => {
+      const result = diagnose(
+        "fn f() -> i32 { const X: i32 = 1; let X = 2; X }",
+      );
+      expect(result.diagnostics).toEqual([]);
+    });
+
     it("rejects a static declared inside a function body", () => {
       const result = parse(tokenize("fn f() { static X: i32 = 0; }").tokens);
       expect(result.program).toEqual(none());
