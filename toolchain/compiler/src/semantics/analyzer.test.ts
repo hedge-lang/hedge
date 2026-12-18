@@ -5788,6 +5788,68 @@ describe("dyn Trait as a type", (): void => {
     expect(paramType.traitId).toBe(traitIdOf(result, "Draw"));
   });
 
+  it.each([
+    {
+      order: "before",
+      source: "trait Draw {} struct Holder { shape: dyn Draw }",
+    },
+    {
+      order: "after",
+      source: "struct Holder { shape: dyn Draw } trait Draw {}",
+    },
+  ])(
+    "resolves a top-level struct field typed dyn Draw when the trait is declared $order it",
+    ({ source }) => {
+      const result = diagnose(source);
+      expect(result.diagnostics).toEqual([]);
+      const holder = result.program.items.find(
+        (item) => item.kind === "Struct",
+      );
+      assert(holder?.kind === "Struct", "expected a Struct item");
+      assert(
+        holder.body.kind === "NamedFields",
+        "expected a struct with named fields",
+      );
+      const fieldType = holder.body.fields[0]?.type;
+      assert(fieldType?.kind === "DynType", "expected a DynType field");
+      expect(fieldType.traitId).toBe(traitIdOf(result, "Draw"));
+    },
+  );
+
+  it.each([
+    {
+      order: "before",
+      source: "trait Draw {} enum Shape { Boxed(dyn Draw), Empty }",
+    },
+    {
+      order: "after",
+      source: "enum Shape { Boxed(dyn Draw), Empty } trait Draw {}",
+    },
+  ])(
+    "resolves a top-level enum variant carrying dyn Draw when the trait is declared $order it",
+    ({ source }) => {
+      const result = diagnose(source);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it("rejects a top-level struct field typed dyn of a trait that is not object-safe", (): void => {
+    const result = diagnose(
+      "trait Combine { fn combine(&self, other: Self); } struct Holder { shape: dyn Combine }",
+    );
+    expect(result.diagnostics).toHaveLength(1);
+    assert(result.diagnostics[0] !== undefined, "Expected a diagnostic");
+    expect(result.diagnostics[0].code).toBe("HEDGE-TRAIT-008");
+    expect(messageOf(result.diagnostics[0])).toBe(
+      "trait `Combine` cannot be made into a `dyn` object: method `combine` takes `Self` as a non-receiver argument",
+    );
+  });
+
+  it("rejects a top-level enum variant carrying dyn of a trait that does not exist, once", (): void => {
+    const result = diagnose("enum Shape { Boxed(dyn Missing) }");
+    expectUnknownTrait(result.diagnostics, "Missing");
+  });
+
   function expectNotATrait(
     diagnostics: AnalysisResult["diagnostics"],
     name: string,

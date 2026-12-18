@@ -2822,6 +2822,14 @@ function registerTypeDecls(
   ctx: AnalysisContext,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): void {
+  registerTypeNames(ctx, items);
+  registerTypeBodies(ctx, items);
+}
+
+function registerTypeNames(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): void {
   const frame = currentFrame(ctx);
   for (const item of items) {
     if (item.kind === "Struct") {
@@ -2832,6 +2840,13 @@ function registerTypeDecls(
       declareTraitName(ctx, frame, item);
     }
   }
+}
+
+function registerTypeBodies(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): void {
+  const frame = currentFrame(ctx);
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
   // they share a name.
@@ -16515,10 +16530,13 @@ export function analyze(
     dropBoundsUnsatisfiedTable: new Set(),
     selfContextStack: [],
   };
-  // Before functions, so a signature can name any declared type.
-  registerTypeDecls(ctx, program.items);
+  // Before functions, so a signature can name any declared type. The bodies
+  // wait for the trait registry: a field or variant typed `dyn Trait` reads
+  // the trait's object-safety from it.
+  registerTypeNames(ctx, program.items);
   const allItems = collectAllItems(program.items, 0);
   registerTraits(ctx, allItems);
+  registerTypeBodies(ctx, program.items);
   registerImpls(ctx, allItems);
   buildMethodIndex(ctx, allItems);
   const topLevelFunctionNames = new Set<string>();
