@@ -6834,6 +6834,56 @@ describe("generic struct/enum instantiation identity", (): void => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  const defaultedReturnCases: readonly {
+    readonly name: string;
+    readonly type: string;
+    readonly trait: string;
+    readonly fn: string;
+    readonly typeFirst: boolean;
+  }[] = [
+    {
+      name: "a struct declared before the trait",
+      type: "struct Marker<T = i32>(T);",
+      trait: "trait Make { fn make(&self) -> Marker; }",
+      fn: "fn f<M: Make>(m: M) -> Marker<i32> { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "a struct declared after the trait",
+      type: "struct Marker<T = i32>(T);",
+      trait: "trait Make { fn make(&self) -> Marker; }",
+      fn: "fn f<M: Make>(m: M) -> Marker<i32> { m.make() }",
+      typeFirst: false,
+    },
+    {
+      name: "an enum declared before the trait",
+      type: "enum Slot<T = i32> { Full(T), Empty }",
+      trait: "trait Make { fn make(&self) -> Slot; }",
+      fn: "fn f<M: Make>(m: M) -> Slot<i32> { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "an enum declared after the trait",
+      type: "enum Slot<T = i32> { Full(T), Empty }",
+      trait: "trait Make { fn make(&self) -> Slot; }",
+      fn: "fn f<M: Make>(m: M) -> Slot<i32> { m.make() }",
+      typeFirst: false,
+    },
+  ];
+
+  it.each(defaultedReturnCases)(
+    "materializes an omitted default in a trait method's return type naming $name",
+    ({ type, trait, fn, typeFirst }): void => {
+      const declarations = typeFirst ? [type, trait] : [trait, type];
+      const result = diagnose(`
+        ${declarations.join("\n")}
+        ${fn}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
   it("compares nested generic instantiations structurally", (): void => {
     const result = diagnose(`
       struct Wrapper<T> { value: T }

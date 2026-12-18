@@ -2863,6 +2863,45 @@ function registerTypeBodies(
   }
 }
 
+/** Writes each struct and enum's own generic defaults onto its name-only
+ * placeholder, so a trait method signature resolved before the bodies pass
+ * materializes an omitted trailing argument (`Marker` for `Marker<T = i32>`)
+ * the same way a later reference does. The bodies pass replaces the
+ * placeholder with the full declaration. */
+function registerTypeDefaults(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): void {
+  const frame = currentFrame(ctx);
+  for (const item of items) {
+    if (item.kind === "Struct") {
+      const placeholder = frame.types.get(item.name.text);
+      if (placeholder?.name.tokenId !== item.name.tokenId) continue;
+      frame.types.set(item.name.text, {
+        ...placeholder,
+        genericParamDefaults: resolveDeclaredDefaults(ctx, item.generics),
+      });
+    } else if (item.kind === "Enum") {
+      const placeholder = frame.enums.get(item.name.text);
+      if (placeholder?.name.tokenId !== item.name.tokenId) continue;
+      frame.enums.set(item.name.text, {
+        ...placeholder,
+        genericParamDefaults: resolveDeclaredDefaults(ctx, item.generics),
+      });
+    }
+  }
+}
+
+function resolveDeclaredDefaults(
+  ctx: AnalysisContext,
+  generics: readonly Parser.GenericParam[],
+): ReadonlyMap<string, Semantics.Type> {
+  pushGenericParams(ctx, generics);
+  const defaults = resolveGenericParamDefaults(ctx, generics);
+  popGenericParams(ctx);
+  return defaults;
+}
+
 /** Every `type Name;` (no value) declared directly in an item list - a
  * trait's own required associated types. Shared with `providedAssociatedTypes`
  * below, which instead wants the `some(value)` half of the same filter. */
@@ -16534,6 +16573,7 @@ export function analyze(
   // wait for the trait registry: a field or variant typed `dyn Trait` reads
   // the trait's object-safety from it.
   registerTypeNames(ctx, program.items);
+  registerTypeDefaults(ctx, program.items);
   const allItems = collectAllItems(program.items, 0);
   registerTraits(ctx, allItems);
   registerTypeBodies(ctx, program.items);
