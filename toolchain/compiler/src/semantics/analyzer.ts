@@ -5950,9 +5950,14 @@ function registerConstsAndStatics(
     items.filter((item) => item.kind === "Const").map((item) => item.name.text),
   );
 
+  // A block-local function is only bound into scope as the statement walk
+  // reaches it, after this registration, so `currentScope` cannot be what
+  // detects a same-block function name.
+  const functionNamesInFrame = new Set(items.flatMap(declaredFunctionName));
+
   for (const item of items) {
     if (item.kind === "Const") {
-      registerConst(ctx, item);
+      registerConst(ctx, functionNamesInFrame, item);
     } else if (item.kind === "Static") {
       registerStatic(ctx, constNamesInFrame, item);
     }
@@ -5967,7 +5972,22 @@ function registerConstsAndStatics(
   }
 }
 
-function registerConst(ctx: AnalysisContext, item: Parser.ConstDecl): void {
+function declaredFunctionName(item: Parser.Item): readonly string[] {
+  switch (item.kind) {
+    case "Function":
+      return [item.signature.name.text];
+    case "FunctionSignature":
+      return [item.name.text];
+    default:
+      return [];
+  }
+}
+
+function registerConst(
+  ctx: AnalysisContext,
+  functionNamesInFrame: ReadonlySet<string>,
+  item: Parser.ConstDecl,
+): void {
   const frame = currentFrame(ctx);
   const constFrame = frame.constDecls;
   const staticFrame = frame.staticTypes;
@@ -5989,7 +6009,11 @@ function registerConst(ctx: AnalysisContext, item: Parser.ConstDecl): void {
     // here for a name that's actually a static, so a static processed
     // earlier in this same loop (and thus already `bind()`-ed into
     // `currentScope`) doesn't produce a second, mislabeled diagnostic.
-    if (!staticFrame.has(item.name.text) && currentScope.has(item.name.text)) {
+    if (
+      !staticFrame.has(item.name.text) &&
+      (currentScope.has(item.name.text) ||
+        functionNamesInFrame.has(item.name.text))
+    ) {
       // A reference to this name would be ambiguous: `analyzeExpression`
       // always tries `analyzeConstReference` first (see its
       // "PathExpression" case), so `X()` against a same-named function

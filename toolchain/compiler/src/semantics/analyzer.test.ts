@@ -2123,15 +2123,27 @@ describe("semantic analysis", (): void => {
   });
 
   describe("function-local const and static", () => {
-    it("accepts a const declared inside a function body, with no diagnostics", () => {
-      const result = diagnose("fn f() -> i32 { const N: i32 = 3; N }");
-      expect(result.diagnostics).toEqual([]);
-    });
-
-    it("resolves a function-local const that forward-references another local const", () => {
-      const result = diagnose(
-        "fn f() -> i32 { const B: i32 = A + 1; const A: i32 = 1; B }",
-      );
+    it.each([
+      {
+        description: "a const declared inside a function body",
+        source: "fn f() -> i32 { const N: i32 = 3; N }",
+      },
+      {
+        description:
+          "a function-local const that forward-references another local const",
+        source: "fn f() -> i32 { const B: i32 = A + 1; const A: i32 = 1; B }",
+      },
+      {
+        description:
+          "a block-local const sharing a name with a function declared outside its block",
+        source: "fn X() -> i32 { 2 } fn f() -> i32 { const X: i32 = 1; X }",
+      },
+      {
+        description: "a let shadowing a const declared in the same block",
+        source: "fn f() -> i32 { const X: i32 = 1; let X = 2; X }",
+      },
+    ])("accepts $description with no diagnostics", ({ source }) => {
+      const result = diagnose(source);
       expect(result.diagnostics).toEqual([]);
     });
 
@@ -2156,6 +2168,24 @@ describe("semantic analysis", (): void => {
       expect(messageOf(result.diagnostics[0])).toContain(
         "defined more than once",
       );
+    });
+
+    it("rejects a block-local const declared before a function of the same name", () => {
+      const result = diagnose(
+        "fn f() -> i32 { const X: i32 = 1; fn X() -> i32 { 2 } 3 }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "const `X` collides with an existing function name",
+      ]);
+    });
+
+    it("rejects a block-local const declared after a function of the same name", () => {
+      const result = diagnose(
+        "fn f() -> i32 { fn X() -> i32 { 2 } const X: i32 = 1; 3 }",
+      );
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+        "const `X` collides with an existing function name",
+      ]);
     });
 
     it("rejects a static declared inside a function body", () => {
