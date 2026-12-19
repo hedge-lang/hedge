@@ -2942,6 +2942,18 @@ describe("dyn Trait runtime", (): void => {
     expect(runEmittedJs(js)).toEqual(["7"]);
   });
 
+  it("stores a concrete value in a top-level struct field typed dyn and dispatches through the field", (): void => {
+    const js = emittedJs(`
+      ${draw}
+      struct Holder { shape: dyn Draw }
+      fn main() {
+        let h = Holder { shape: Circle { r: 3 } };
+        print(h.shape.draw());
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["3"]);
+  });
+
   it("threads a witness for a trait-provided method's own bounded generic parameter through dyn dispatch", (): void => {
     const js = emittedJs(`
       trait C { fn c_val(&self) -> i32; }
