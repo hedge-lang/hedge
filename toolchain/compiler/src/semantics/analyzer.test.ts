@@ -6856,6 +6856,20 @@ describe("generic struct/enum instantiation identity", (): void => {
       typeFirst: false,
     },
     {
+      name: "a struct whose default names a later defaulted struct, bare on both sides",
+      type: "struct Outer<T = Inner>(T); struct Inner<U = i32>(U);",
+      trait: "trait Make { fn make(&self) -> Outer; }",
+      fn: "fn f<M: Make>(m: M) -> Outer { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "a struct whose default is a dyn trait, bare on both sides",
+      type: "trait Draw { fn d(&self); } struct Holder<T = dyn Draw>(T);",
+      trait: "trait Make { fn make(&self) -> Holder; }",
+      fn: "fn f<M: Make>(m: M) -> Holder { m.make() }",
+      typeFirst: true,
+    },
+    {
       name: "an enum declared before the trait",
       type: "enum Slot<T = i32> { Full(T), Empty }",
       trait: "trait Make { fn make(&self) -> Slot; }",
