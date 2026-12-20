@@ -6898,6 +6898,26 @@ describe("generic struct/enum instantiation identity", (): void => {
     },
   );
 
+  it.each([
+    { kind: "struct", type: "struct Marker<T = i32>(T);", name: "Marker" },
+    {
+      kind: "enum",
+      type: "enum Marker<T = i32> { Full(T), Empty }",
+      name: "Marker",
+    },
+  ])(
+    "accepts a supertrait argument naming a defaulted $kind that omits its default",
+    ({ type, name }): void => {
+      const result = diagnose(`
+        ${type}
+        trait Base<T> {}
+        trait Child: Base<${name}> {}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
   it("compares nested generic instantiations structurally", (): void => {
     const result = diagnose(`
       struct Wrapper<T> { value: T }

@@ -5093,6 +5093,9 @@ function refreshTraitTypes(
 ): void {
   for (const { item, scope } of allItems) {
     if (item.kind !== "Trait") continue;
+    validateTraitBoundNames(ctx, item.supertraits, (name) =>
+      resolveTraitIdentity(name, scope),
+    );
     const traitId = scopedTypeName(item.name.tokenId, item.name.text);
     const existing = ctx.traitRegistry.get(traitId);
     if (existing === undefined) continue;
@@ -5138,11 +5141,6 @@ function registerTraits(
       notObjectSafe: ownSelfArgMethod(item),
     });
     traitItems.push({ item, scope });
-  }
-  for (const { item, scope } of traitItems) {
-    validateTraitBoundNames(ctx, item.supertraits, (name) =>
-      resolveTraitIdentity(name, scope),
-    );
   }
   // A third pass, once every trait name is registered, resolves each method's
   // real signature (quietly - `analyzeTraitDecl` re-resolves and owns the
