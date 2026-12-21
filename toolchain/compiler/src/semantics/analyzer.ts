@@ -2822,6 +2822,14 @@ function registerTypeDecls(
   ctx: AnalysisContext,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): void {
+  registerTypeNames(ctx, items);
+  registerTypeBodies(ctx, items);
+}
+
+function registerTypeNames(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): void {
   const frame = currentFrame(ctx);
   for (const item of items) {
     if (item.kind === "Struct") {
@@ -2832,6 +2840,13 @@ function registerTypeDecls(
       declareTraitName(ctx, frame, item);
     }
   }
+}
+
+function registerTypeBodies(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): void {
+  const frame = currentFrame(ctx);
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
   // they share a name.
@@ -5038,6 +5053,72 @@ function resolveSupertraitArgs(
   return result;
 }
 
+/** Resolves the types a trait caches outside its method signatures: its
+ * generic defaults and its supertrait arguments. */
+function resolveTraitHeaderTypes(
+  ctx: AnalysisContext,
+  item: Parser.TraitDecl,
+  scope: StructuralScope,
+): {
+  readonly genericParamDefaults: ReadonlyMap<string, Semantics.Type>;
+  readonly supertraitArgs: ReadonlyMap<string, readonly Semantics.Type[]>;
+} {
+  const decl = buildTraitDecl(item);
+  pushGenericParams(ctx, item.generics, item.whereClause);
+  // A default naming `Self` (`trait Add<Rhs = Self>`) needs this trait's
+  // own abstract Self pushed to resolve to the symbolic `NamedType{Self}`
+  // placeholder `resolveTraitMethodsQuiet` already produces for method
+  // signatures - without it, `resolveSelfNamedType` sees no SelfContext at
+  // all and silently degrades to the `UnitType` error-recovery placeholder.
+  pushSelfContext(ctx, {
+    kind: "Trait",
+    traitName: decl.traitId,
+    associatedTypes: decl.associatedTypes,
+  });
+  const genericParamDefaults = resolveGenericParamDefaults(ctx, item.generics);
+  popSelfContext(ctx);
+  const supertraitArgs = resolveSupertraitArgs(ctx, item, scope);
+  popGenericParams(ctx);
+  return { genericParamDefaults, supertraitArgs };
+}
+
+/** Re-resolves every trait's cached types once the struct and enum bodies
+ * exist. `registerTraits` has to run first (a `dyn Trait` field reads the
+ * registry), so it resolved against name-only placeholders: an omitted
+ * generic default (`Marker` for `Marker<T = i32>`) was missing from the cache
+ * and a `dyn Trait` default was not yet resolvable. */
+function refreshTraitTypes(
+  ctx: AnalysisContext,
+  allItems: readonly DepthedItem[],
+): void {
+  const traitItems = allItems.flatMap(({ item, scope }) =>
+    item.kind === "Trait" ? [{ item, scope }] : [],
+  );
+  // A method bound can name a later trait, so every header (a trait's own
+  // defaults) must be final before any method signature reads one.
+  for (const { item, scope } of traitItems) {
+    validateTraitBoundNames(ctx, item.supertraits, (name) =>
+      resolveTraitIdentity(name, scope),
+    );
+    const traitId = scopedTypeName(item.name.tokenId, item.name.text);
+    const existing = ctx.traitRegistry.get(traitId);
+    if (existing === undefined) continue;
+    ctx.traitRegistry.set(traitId, {
+      ...existing,
+      ...resolveTraitHeaderTypes(ctx, item, scope),
+    });
+  }
+  for (const { item, scope } of traitItems) {
+    const traitId = scopedTypeName(item.name.tokenId, item.name.text);
+    const existing = ctx.traitRegistry.get(traitId);
+    if (existing === undefined) continue;
+    ctx.traitRegistry.set(traitId, {
+      ...existing,
+      methods: resolveTraitMethodsQuiet(ctx, item, traitId, scope),
+    });
+  }
+}
+
 /**
  * Registers every `trait`'s own name and supertraits into `ctx.traitRegistry`
  * first, then validates every supertrait reference in a second pass over
@@ -5055,24 +5136,11 @@ function registerTraits(
   for (const { item, scope } of allItems) {
     if (item.kind !== "Trait") continue;
     const decl = buildTraitDecl(item);
-    pushGenericParams(ctx, item.generics, item.whereClause);
-    // A default naming `Self` (`trait Add<Rhs = Self>`) needs this trait's
-    // own abstract Self pushed to resolve to the symbolic `NamedType{Self}`
-    // placeholder `resolveTraitMethodsQuiet` already produces for method
-    // signatures - without it, `resolveSelfNamedType` sees no SelfContext at
-    // all and silently degrades to the `UnitType` error-recovery placeholder.
-    pushSelfContext(ctx, {
-      kind: "Trait",
-      traitName: decl.traitId,
-      associatedTypes: decl.associatedTypes,
-    });
-    const genericParamDefaults = resolveGenericParamDefaults(
+    const { genericParamDefaults, supertraitArgs } = resolveTraitHeaderTypes(
       ctx,
-      item.generics,
+      item,
+      scope,
     );
-    popSelfContext(ctx);
-    const supertraitArgs = resolveSupertraitArgs(ctx, item, scope);
-    popGenericParams(ctx);
     ctx.traitRegistry.set(decl.traitId, {
       supertraits: decl.supertraits.map((name) =>
         resolveTraitIdentity(name, scope),
@@ -5085,11 +5153,6 @@ function registerTraits(
       notObjectSafe: ownSelfArgMethod(item),
     });
     traitItems.push({ item, scope });
-  }
-  for (const { item, scope } of traitItems) {
-    validateTraitBoundNames(ctx, item.supertraits, (name) =>
-      resolveTraitIdentity(name, scope),
-    );
   }
   // A third pass, once every trait name is registered, resolves each method's
   // real signature (quietly - `analyzeTraitDecl` re-resolves and owns the
@@ -16515,10 +16578,14 @@ export function analyze(
     dropBoundsUnsatisfiedTable: new Set(),
     selfContextStack: [],
   };
-  // Before functions, so a signature can name any declared type.
-  registerTypeDecls(ctx, program.items);
+  // Before functions, so a signature can name any declared type. The bodies
+  // wait for the trait registry: a field or variant typed `dyn Trait` reads
+  // the trait's object-safety from it.
+  registerTypeNames(ctx, program.items);
   const allItems = collectAllItems(program.items, 0);
   registerTraits(ctx, allItems);
+  registerTypeBodies(ctx, program.items);
+  refreshTraitTypes(ctx, allItems);
   registerImpls(ctx, allItems);
   buildMethodIndex(ctx, allItems);
   const topLevelFunctionNames = new Set<string>();

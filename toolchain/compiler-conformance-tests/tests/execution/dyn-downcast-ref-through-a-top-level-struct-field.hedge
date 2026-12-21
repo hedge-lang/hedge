@@ -1,0 +1,25 @@
+trait Draw {
+  fn draw(&self) -> i32;
+}
+
+struct Circle {
+  r: i32,
+}
+
+impl Draw for Circle {
+  fn draw(&self) -> i32 {
+    self.r
+  }
+}
+
+struct Holder {
+  shape: dyn Draw,
+}
+
+fn main() {
+  let h = Holder { shape: Circle { r: 5 } };
+  match h.shape.downcast_ref::<Circle>() {
+    Option::Some(c) => print(c.r),
+    Option::None => print(0 - 1),
+  }
+}

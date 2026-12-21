@@ -1775,6 +1775,27 @@ describe("generic witness codegen", (): void => {
     expect(runEmittedJs(js)).toEqual(["3"]);
   });
 
+  it.each([
+    { spelling: "omitted", impl: "impl Convert for P" },
+    { spelling: "explicit", impl: "impl Convert<Marker<i32>> for P" },
+  ])(
+    "forwards the witness through a trait method whose bound names a later trait with a defaulted argument, impl spelled $spelling",
+    ({ impl }): void => {
+      const js = emittedJs(`
+        struct Marker<T = i32>(T);
+        trait Use { fn call<C: Convert>(&self, c: &C) -> i32; }
+        trait Convert<U = Marker> { fn conv(&self) -> i32; }
+        struct P { n: i32 }
+        struct Q { n: i32 }
+        ${impl} { fn conv(&self) -> i32 { self.n } }
+        impl Use for Q { fn call<C: Convert>(&self, c: &C) -> i32 { c.conv() } }
+        fn f<M: Use, C: Convert>(m: &M, c: &C) -> i32 { m.call(c) }
+        fn main() { let q = Q { n: 1 }; let p = P { n: 7 }; print(f(&q, &p)); }
+      `);
+      expect(runEmittedJs(js)).toEqual(["7"]);
+    },
+  );
+
   it("forwards the matching instantiation's own witness when a type parameter is bound twice to the same parameterized trait", (): void => {
     const js = emittedJs(`
       trait Tag<T> { fn tag(&self) -> str; }
@@ -2940,6 +2961,18 @@ describe("dyn Trait runtime", (): void => {
     expect(js).toContain("witness: __witness_Draw_Circle");
     expect(js).toContain(".witness.draw(");
     expect(runEmittedJs(js)).toEqual(["7"]);
+  });
+
+  it("stores a concrete value in a top-level struct field typed dyn and dispatches through the field", (): void => {
+    const js = emittedJs(`
+      ${draw}
+      struct Holder { shape: dyn Draw }
+      fn main() {
+        let h = Holder { shape: Circle { r: 3 } };
+        print(h.shape.draw());
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["3"]);
   });
 
   it("threads a witness for a trait-provided method's own bounded generic parameter through dyn dispatch", (): void => {

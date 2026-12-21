@@ -5788,6 +5788,68 @@ describe("dyn Trait as a type", (): void => {
     expect(paramType.traitId).toBe(traitIdOf(result, "Draw"));
   });
 
+  it.each([
+    {
+      order: "before",
+      source: "trait Draw {} struct Holder { shape: dyn Draw }",
+    },
+    {
+      order: "after",
+      source: "struct Holder { shape: dyn Draw } trait Draw {}",
+    },
+  ])(
+    "resolves a top-level struct field typed dyn Draw when the trait is declared $order it",
+    ({ source }) => {
+      const result = diagnose(source);
+      expect(result.diagnostics).toEqual([]);
+      const holder = result.program.items.find(
+        (item) => item.kind === "Struct",
+      );
+      assert(holder?.kind === "Struct", "expected a Struct item");
+      assert(
+        holder.body.kind === "NamedFields",
+        "expected a struct with named fields",
+      );
+      const fieldType = holder.body.fields[0]?.type;
+      assert(fieldType?.kind === "DynType", "expected a DynType field");
+      expect(fieldType.traitId).toBe(traitIdOf(result, "Draw"));
+    },
+  );
+
+  it.each([
+    {
+      order: "before",
+      source: "trait Draw {} enum Shape { Boxed(dyn Draw), Empty }",
+    },
+    {
+      order: "after",
+      source: "enum Shape { Boxed(dyn Draw), Empty } trait Draw {}",
+    },
+  ])(
+    "resolves a top-level enum variant carrying dyn Draw when the trait is declared $order it",
+    ({ source }) => {
+      const result = diagnose(source);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it("rejects a top-level struct field typed dyn of a trait that is not object-safe", (): void => {
+    const result = diagnose(
+      "trait Combine { fn combine(&self, other: Self); } struct Holder { shape: dyn Combine }",
+    );
+    expect(result.diagnostics).toHaveLength(1);
+    assert(result.diagnostics[0] !== undefined, "Expected a diagnostic");
+    expect(result.diagnostics[0].code).toBe("HEDGE-TRAIT-008");
+    expect(messageOf(result.diagnostics[0])).toBe(
+      "trait `Combine` cannot be made into a `dyn` object: method `combine` takes `Self` as a non-receiver argument",
+    );
+  });
+
+  it("rejects a top-level enum variant carrying dyn of a trait that does not exist, once", (): void => {
+    const result = diagnose("enum Shape { Boxed(dyn Missing) }");
+    expectUnknownTrait(result.diagnostics, "Missing");
+  });
+
   function expectNotATrait(
     diagnostics: AnalysisResult["diagnostics"],
     name: string,
@@ -6771,6 +6833,90 @@ describe("generic struct/enum instantiation identity", (): void => {
     `);
     expect(result.diagnostics).toEqual([]);
   });
+
+  const defaultedReturnCases: readonly {
+    readonly name: string;
+    readonly type: string;
+    readonly trait: string;
+    readonly fn: string;
+    readonly typeFirst: boolean;
+  }[] = [
+    {
+      name: "a struct declared before the trait",
+      type: "struct Marker<T = i32>(T);",
+      trait: "trait Make { fn make(&self) -> Marker; }",
+      fn: "fn f<M: Make>(m: M) -> Marker<i32> { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "a struct declared after the trait",
+      type: "struct Marker<T = i32>(T);",
+      trait: "trait Make { fn make(&self) -> Marker; }",
+      fn: "fn f<M: Make>(m: M) -> Marker<i32> { m.make() }",
+      typeFirst: false,
+    },
+    {
+      name: "a struct whose default names a later defaulted struct, bare on both sides",
+      type: "struct Outer<T = Inner>(T); struct Inner<U = i32>(U);",
+      trait: "trait Make { fn make(&self) -> Outer; }",
+      fn: "fn f<M: Make>(m: M) -> Outer { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "a struct whose default is a dyn trait, bare on both sides",
+      type: "trait Draw { fn d(&self); } struct Holder<T = dyn Draw>(T);",
+      trait: "trait Make { fn make(&self) -> Holder; }",
+      fn: "fn f<M: Make>(m: M) -> Holder { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "an enum declared before the trait",
+      type: "enum Slot<T = i32> { Full(T), Empty }",
+      trait: "trait Make { fn make(&self) -> Slot; }",
+      fn: "fn f<M: Make>(m: M) -> Slot<i32> { m.make() }",
+      typeFirst: true,
+    },
+    {
+      name: "an enum declared after the trait",
+      type: "enum Slot<T = i32> { Full(T), Empty }",
+      trait: "trait Make { fn make(&self) -> Slot; }",
+      fn: "fn f<M: Make>(m: M) -> Slot<i32> { m.make() }",
+      typeFirst: false,
+    },
+  ];
+
+  it.each(defaultedReturnCases)(
+    "materializes an omitted default in a trait method's return type naming $name",
+    ({ type, trait, fn, typeFirst }): void => {
+      const declarations = typeFirst ? [type, trait] : [trait, type];
+      const result = diagnose(`
+        ${declarations.join("\n")}
+        ${fn}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    { kind: "struct", type: "struct Marker<T = i32>(T);", name: "Marker" },
+    {
+      kind: "enum",
+      type: "enum Marker<T = i32> { Full(T), Empty }",
+      name: "Marker",
+    },
+  ])(
+    "accepts a supertrait argument naming a defaulted $kind that omits its default",
+    ({ type, name }): void => {
+      const result = diagnose(`
+        ${type}
+        trait Base<T> {}
+        trait Child: Base<${name}> {}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
 
   it("compares nested generic instantiations structurally", (): void => {
     const result = diagnose(`
