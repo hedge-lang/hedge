@@ -6991,6 +6991,16 @@ describe("generic struct/enum instantiation identity", (): void => {
       name: "a default consuming another whose own default is fully explicit",
       types: "struct A<T = B>(T); struct B<U = A<i32>>(U);",
     },
+    {
+      name: "a struct reference supplying the parameter whose default names the owner",
+      types:
+        "struct A<T = B<i32, i32>>(T); struct B<U, V = A, W = i32>(U, V, W);",
+    },
+    {
+      name: "an enum reference supplying the parameter whose default names the owner",
+      types:
+        "struct A<T = E<i32, i32>>(T); enum E<U, V = A, W = i32> { Full(U, V, W), Empty }",
+    },
   ])(
     "accepts defaults that only name each other with their arguments supplied ($name)",
     ({ types }): void => {
@@ -7016,6 +7026,17 @@ describe("generic struct/enum instantiation identity", (): void => {
     {
       name: "a cycle reached through another type's explicit argument",
       types: "struct A<T = Wrap<B>>(T); struct Wrap<X>(X); struct B<U = A>(U);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a reference omitting the one parameter whose default names the owner",
+      types: "struct A<T = B<i32>>(T); struct B<U, V = A>(U, V);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a reference omitting only the trailing parameter whose default names the owner",
+      types:
+        "struct A<T = B<i32, i32>>(T); struct B<U, V = i32, W = A>(U, V, W);",
       message: "the generic parameter defaults of `A` form a cycle through `B`",
     },
     {

@@ -2850,8 +2850,8 @@ function registerTypeBodies(
   // Defaults first, in dependency order, so every field and variant below
   // reads each type's final defaults; the bodies themselves keep source
   // order, since a field's own prerequisites are not default dependencies.
-  for (const item of orderByDefaultDependencies(ctx, items)) {
-    if (isRegisteredTypeDecl(ctx, item)) installGenericParamDefaults(ctx, item);
+  for (const slot of orderDefaultSlots(ctx, items)) {
+    installGenericParamDefault(ctx, slot);
   }
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
@@ -2871,58 +2871,105 @@ function registerTypeBodies(
 
 type DefaultedTypeDecl = Parser.StructDecl | Parser.EnumDecl;
 
-/** Replaces `item`'s name-only placeholder in the current frame with one
- * that already carries its resolved generic defaults. */
-function installGenericParamDefaults(
+/** One generic parameter's default, the unit the default ordering works in:
+ * a reference that supplies some arguments reads only the defaults of the
+ * parameters it omits, so a declaration's other defaults are not
+ * dependencies. */
+interface DefaultSlot {
+  readonly declaration: DefaultedTypeDecl;
+  readonly name: string;
+  readonly position: number;
+  readonly defaultType: Parser.Type;
+}
+
+interface DefaultSlotScope {
+  readonly slotsByName: ReadonlyMap<string, readonly DefaultSlot[]>;
+  readonly own: ReadonlySet<string>;
+}
+
+function defaultSlotsOf(
+  declaration: DefaultedTypeDecl,
+): readonly DefaultSlot[] {
+  const slots: DefaultSlot[] = [];
+  let position = 0;
+  for (const param of declaration.generics) {
+    if (param.kind !== "TypeParam") continue;
+    if (isSome(param.default)) {
+      slots.push({
+        declaration,
+        name: param.name.text,
+        position,
+        defaultType: param.default.value,
+      });
+    }
+    position += 1;
+  }
+  return slots;
+}
+
+/** Resolves one default and adds it to its declaration's placeholder in the
+ * current frame, so a default that names the declaration reads it. */
+function installGenericParamDefault(
   ctx: AnalysisContext,
-  item: DefaultedTypeDecl,
+  slot: DefaultSlot,
 ): void {
   const frame = currentFrame(ctx);
-  pushGenericParams(ctx, item.generics);
-  const genericParamDefaults = resolveGenericParamDefaults(ctx, item.generics);
+  const { declaration } = slot;
+  pushGenericParams(ctx, declaration.generics);
+  const resolved = resolveSlice1Type(
+    ctx,
+    slot.defaultType,
+    slot.defaultType.tokenId,
+  );
   popGenericParams(ctx);
-  if (item.kind === "Struct") {
-    const placeholder = frame.types.get(item.name.text);
+  const entry: readonly [string, Semantics.Type] = [slot.name, resolved];
+  if (declaration.kind === "Struct") {
+    const placeholder = frame.types.get(declaration.name.text);
     if (placeholder !== undefined) {
-      frame.types.set(item.name.text, { ...placeholder, genericParamDefaults });
+      frame.types.set(declaration.name.text, {
+        ...placeholder,
+        genericParamDefaults: new Map([
+          ...placeholder.genericParamDefaults,
+          entry,
+        ]),
+      });
     }
     return;
   }
-  const placeholder = frame.enums.get(item.name.text);
+  const placeholder = frame.enums.get(declaration.name.text);
   if (placeholder !== undefined) {
-    frame.enums.set(item.name.text, { ...placeholder, genericParamDefaults });
+    frame.enums.set(declaration.name.text, {
+      ...placeholder,
+      genericParamDefaults: new Map([
+        ...placeholder.genericParamDefaults,
+        entry,
+      ]),
+    });
   }
 }
 
-/** The other declarations in `byName` whose own defaults `item`'s generic
- * defaults consume, in first-mention order. A reference that supplies every
- * argument reads none of the named declaration's defaults, so it is not a
- * dependency, though its arguments are still searched. */
-function defaultDependencies(
-  item: DefaultedTypeDecl,
-  byName: ReadonlyMap<string, DefaultedTypeDecl>,
-): readonly DefaultedTypeDecl[] {
-  const own = new Set(genericParamNames(item.generics));
-  const consumed = new Set<DefaultedTypeDecl>();
-  for (const param of item.generics) {
-    if (param.kind === "TypeParam" && isSome(param.default)) {
-      collectConsumedDefaults(param.default.value, { byName, own }, consumed);
-    }
-  }
+/** The defaults, of other declarations or this one, that `slot`'s default
+ * reads, in first-mention order. A reference supplying every argument reads
+ * none of the named declaration's defaults, so it is not a dependency,
+ * though its arguments are still searched. */
+function defaultSlotDependencies(
+  slot: DefaultSlot,
+  slotsByName: ReadonlyMap<string, readonly DefaultSlot[]>,
+): readonly DefaultSlot[] {
+  const own = new Set(genericParamNames(slot.declaration.generics));
+  const consumed = new Set<DefaultSlot>();
+  collectConsumedDefaults(slot.defaultType, { slotsByName, own }, consumed);
   return [...consumed];
 }
 
 function collectConsumedDefaults(
   type: Parser.Type,
-  scope: {
-    readonly byName: ReadonlyMap<string, DefaultedTypeDecl>;
-    readonly own: ReadonlySet<string>;
-  },
-  consumed: Set<DefaultedTypeDecl>,
+  scope: DefaultSlotScope,
+  consumed: Set<DefaultSlot>,
 ): void {
   switch (type.kind) {
     case "NamedType":
-      recordConsumedDefault(type, scope, consumed);
+      recordConsumedDefaults(type, scope, consumed);
       for (const arg of type.typeArguments) {
         collectConsumedDefaults(arg, scope, consumed);
       }
@@ -2945,72 +2992,67 @@ function collectConsumedDefaults(
   }
 }
 
-/** Adds the declaration `type` names when it omits trailing arguments, so
- * that declaration's own defaults are read. */
-function recordConsumedDefault(
+/** Adds the defaults of the parameters `type` omits from the declaration it
+ * names. */
+function recordConsumedDefaults(
   type: Parser.NamedType,
-  scope: {
-    readonly byName: ReadonlyMap<string, DefaultedTypeDecl>;
-    readonly own: ReadonlySet<string>;
-  },
-  consumed: Set<DefaultedTypeDecl>,
+  scope: DefaultSlotScope,
+  consumed: Set<DefaultSlot>,
 ): void {
   const name =
     type.path.segments.length === 1 ? type.path.segments[0] : undefined;
   if (name === undefined || scope.own.has(name)) return;
-  const declaration = scope.byName.get(name);
-  if (
-    declaration !== undefined &&
-    type.typeArguments.length < genericParamNames(declaration.generics).length
-  ) {
-    consumed.add(declaration);
+  for (const slot of scope.slotsByName.get(name) ?? []) {
+    if (slot.position >= type.typeArguments.length) consumed.add(slot);
   }
 }
 
-/** Items in the order their bodies must resolve: a struct or enum after
- * every declaration its generic defaults name, so a default reads the
- * named declaration's own final defaults instead of its name-only
- * placeholder (`Outer<T = Inner>` with `Inner<U = i32>` declared later).
- * Everything else keeps source order. A default that leads back to its own
- * declaration is reported once, on the declaration the cycle re-enters. */
-function orderByDefaultDependencies(
+/** Every generic default of the structs and enums in `items`, ordered after
+ * each default it reads, so a default resolves against the named
+ * declaration's own final defaults instead of its name-only placeholder
+ * (`Outer<T = Inner>` with `Inner<U = i32>` declared later). A default that
+ * leads back to itself is reported once, on the declaration the cycle
+ * re-enters. */
+function orderDefaultSlots(
   ctx: AnalysisContext,
   items: readonly (Parser.Item | Parser.Statement)[],
-): readonly (Parser.Item | Parser.Statement)[] {
-  const byName = new Map<string, DefaultedTypeDecl>();
+): readonly DefaultSlot[] {
+  const slotsByName = new Map<string, readonly DefaultSlot[]>();
   for (const item of items) {
-    if (isRegisteredTypeDecl(ctx, item)) byName.set(item.name.text, item);
-  }
-  const ordered: (Parser.Item | Parser.Statement)[] = [];
-  const placed = new Set<Parser.Item | Parser.Statement>();
-  const inProgress = new Set<DefaultedTypeDecl>();
-  const place = (item: Parser.Item | Parser.Statement): void => {
-    if (placed.has(item)) return;
-    placed.add(item);
-    if (!isRegisteredTypeDecl(ctx, item)) {
-      ordered.push(item);
-      return;
+    if (isRegisteredTypeDecl(ctx, item)) {
+      slotsByName.set(item.name.text, defaultSlotsOf(item));
     }
-    inProgress.add(item);
-    for (const dependency of defaultDependencies(item, byName)) {
-      if (inProgress.has(dependency)) {
+  }
+  const ordered: DefaultSlot[] = [];
+  const placed = new Set<DefaultSlot>();
+  const inProgress = new Set<DefaultSlot>();
+  const reported = new Set<DefaultedTypeDecl>();
+  const place = (slot: DefaultSlot): void => {
+    if (placed.has(slot)) return;
+    placed.add(slot);
+    inProgress.add(slot);
+    for (const dependency of defaultSlotDependencies(slot, slotsByName)) {
+      if (!inProgress.has(dependency)) {
+        place(dependency);
+      } else if (!reported.has(dependency.declaration)) {
+        reported.add(dependency.declaration);
         emitError(
           ctx,
           {
             kind: "SemGenericDefaultCycle",
-            typeName: dependency.name.text,
-            throughName: item.name.text,
+            typeName: dependency.declaration.name.text,
+            throughName: slot.declaration.name.text,
           },
-          dependency.name.tokenId,
+          dependency.declaration.name.tokenId,
         );
-      } else {
-        place(dependency);
       }
     }
-    inProgress.delete(item);
-    ordered.push(item);
+    inProgress.delete(slot);
+    ordered.push(slot);
   };
-  for (const item of items) place(item);
+  for (const slots of slotsByName.values()) {
+    for (const slot of slots) place(slot);
+  }
   return ordered;
 }
 
