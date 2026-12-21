@@ -2894,23 +2894,77 @@ function installGenericParamDefaults(
   }
 }
 
-/** The other declarations in `byName` that `item`'s generic defaults
- * mention, in first-mention order. */
+/** The other declarations in `byName` whose own defaults `item`'s generic
+ * defaults consume, in first-mention order. A reference that supplies every
+ * argument reads none of the named declaration's defaults, so it is not a
+ * dependency, though its arguments are still searched. */
 function defaultDependencies(
   item: DefaultedTypeDecl,
   byName: ReadonlyMap<string, DefaultedTypeDecl>,
 ): readonly DefaultedTypeDecl[] {
   const own = new Set(genericParamNames(item.generics));
-  const mentioned = new Set<string>();
+  const consumed = new Set<DefaultedTypeDecl>();
   for (const param of item.generics) {
     if (param.kind === "TypeParam" && isSome(param.default)) {
-      collectNamedTypeMentions(param.default.value, mentioned);
+      collectConsumedDefaults(param.default.value, { byName, own }, consumed);
     }
   }
-  return [...mentioned].flatMap((name) => {
-    const dependency = own.has(name) ? undefined : byName.get(name);
-    return dependency === undefined ? [] : [dependency];
-  });
+  return [...consumed];
+}
+
+function collectConsumedDefaults(
+  type: Parser.Type,
+  scope: {
+    readonly byName: ReadonlyMap<string, DefaultedTypeDecl>;
+    readonly own: ReadonlySet<string>;
+  },
+  consumed: Set<DefaultedTypeDecl>,
+): void {
+  switch (type.kind) {
+    case "NamedType":
+      recordConsumedDefault(type, scope, consumed);
+      for (const arg of type.typeArguments) {
+        collectConsumedDefaults(arg, scope, consumed);
+      }
+      return;
+    case "ReferenceType":
+      collectConsumedDefaults(type.referent, scope, consumed);
+      return;
+    case "ArrayType":
+      collectConsumedDefaults(type.elementType, scope, consumed);
+      return;
+    case "UnitType":
+      return;
+    case "DynType":
+      for (const arg of type.bound.typeArguments) {
+        collectConsumedDefaults(arg, scope, consumed);
+      }
+      return;
+    default:
+      assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
+}
+
+/** Adds the declaration `type` names when it omits trailing arguments, so
+ * that declaration's own defaults are read. */
+function recordConsumedDefault(
+  type: Parser.NamedType,
+  scope: {
+    readonly byName: ReadonlyMap<string, DefaultedTypeDecl>;
+    readonly own: ReadonlySet<string>;
+  },
+  consumed: Set<DefaultedTypeDecl>,
+): void {
+  const name =
+    type.path.segments.length === 1 ? type.path.segments[0] : undefined;
+  if (name === undefined || scope.own.has(name)) return;
+  const declaration = scope.byName.get(name);
+  if (
+    declaration !== undefined &&
+    type.typeArguments.length < genericParamNames(declaration.generics).length
+  ) {
+    consumed.add(declaration);
+  }
 }
 
 /** Items in the order their bodies must resolve: a struct or enum after

@@ -6980,6 +6980,30 @@ describe("generic struct/enum instantiation identity", (): void => {
 
   it.each([
     {
+      name: "two structs whose defaults name each other with explicit arguments",
+      types: "struct A<T = B<i32>>(T); struct B<U = A<i32>>(U);",
+    },
+    {
+      name: "a struct whose default names itself with an explicit argument",
+      types: "struct A<T = A<i32>>(T);",
+    },
+    {
+      name: "a default consuming another whose own default is fully explicit",
+      types: "struct A<T = B>(T); struct B<U = A<i32>>(U);",
+    },
+  ])(
+    "accepts defaults that only name each other with their arguments supplied ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
       name: "two structs whose defaults name each other",
       types: "struct A<T = B>(T); struct B<U = A>(U);",
       message: "the generic parameter defaults of `A` form a cycle through `B`",
@@ -6988,6 +7012,11 @@ describe("generic struct/enum instantiation identity", (): void => {
       name: "a struct whose default names itself",
       types: "struct A<T = A>(T);",
       message: "the generic parameter defaults of `A` form a cycle through `A`",
+    },
+    {
+      name: "a cycle reached through another type's explicit argument",
+      types: "struct A<T = Wrap<B>>(T); struct Wrap<X>(X); struct B<U = A>(U);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
     },
     {
       name: "a struct and an enum whose defaults name each other",
