@@ -6958,6 +6958,28 @@ describe("generic struct/enum instantiation identity", (): void => {
 
   it.each([
     {
+      name: "a struct field",
+      types:
+        "struct A<T = B>(T); struct C<V = i32>(V); struct B<U = i32> { value: U, other: C }",
+    },
+    {
+      name: "an enum variant field",
+      types:
+        "struct A<T = B>(T); struct C<V = i32>(V); enum B<U = i32> { Full(U, C), Empty }",
+    },
+  ])(
+    "accepts a field omitting a default when an earlier default reorders its owner ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
       name: "two structs whose defaults name each other",
       types: "struct A<T = B>(T); struct B<U = A>(U);",
       message: "the generic parameter defaults of `A` form a cycle through `B`",

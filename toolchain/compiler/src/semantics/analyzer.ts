@@ -2847,10 +2847,16 @@ function registerTypeBodies(
   items: readonly (Parser.Item | Parser.Statement)[],
 ): void {
   const frame = currentFrame(ctx);
+  // Defaults first, in dependency order, so every field and variant below
+  // reads each type's final defaults; the bodies themselves keep source
+  // order, since a field's own prerequisites are not default dependencies.
+  for (const item of orderByDefaultDependencies(ctx, items)) {
+    if (isRegisteredTypeDecl(ctx, item)) installGenericParamDefaults(ctx, item);
+  }
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
   // they share a name.
-  for (const item of orderByDefaultDependencies(ctx, items)) {
+  for (const item of items) {
     if (item.kind === "Struct") {
       if (frame.types.get(item.name.text)?.name.tokenId === item.name.tokenId) {
         frame.types.set(item.name.text, analyzeStruct(ctx, item));
@@ -2864,6 +2870,29 @@ function registerTypeBodies(
 }
 
 type DefaultedTypeDecl = Parser.StructDecl | Parser.EnumDecl;
+
+/** Replaces `item`'s name-only placeholder in the current frame with one
+ * that already carries its resolved generic defaults. */
+function installGenericParamDefaults(
+  ctx: AnalysisContext,
+  item: DefaultedTypeDecl,
+): void {
+  const frame = currentFrame(ctx);
+  pushGenericParams(ctx, item.generics);
+  const genericParamDefaults = resolveGenericParamDefaults(ctx, item.generics);
+  popGenericParams(ctx);
+  if (item.kind === "Struct") {
+    const placeholder = frame.types.get(item.name.text);
+    if (placeholder !== undefined) {
+      frame.types.set(item.name.text, { ...placeholder, genericParamDefaults });
+    }
+    return;
+  }
+  const placeholder = frame.enums.get(item.name.text);
+  if (placeholder !== undefined) {
+    frame.enums.set(item.name.text, { ...placeholder, genericParamDefaults });
+  }
+}
 
 /** The other declarations in `byName` that `item`'s generic defaults
  * mention, in first-mention order. */
