@@ -380,6 +380,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot infer type of generic parameter \`${kind.paramName}\` without an explicit type annotation or turbofish`;
     case "SemGenericDefaultForwardReference":
       return `generic parameter \`${kind.paramName}\`'s default references \`${kind.referencedName}\`, which is not declared earlier in this parameter list`;
+    case "SemGenericDefaultCycle":
+      return `the generic parameter defaults of \`${kind.typeName}\` form a cycle through \`${kind.throughName}\``;
     case "SemCannotDereferenceNonReference":
       return "cannot dereference a non-reference type";
     case "SemCannotIndexNonArray":

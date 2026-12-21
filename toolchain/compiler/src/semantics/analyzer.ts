@@ -2850,7 +2850,7 @@ function registerTypeBodies(
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
   // they share a name.
-  for (const item of items) {
+  for (const item of orderByDefaultDependencies(ctx, items)) {
     if (item.kind === "Struct") {
       if (frame.types.get(item.name.text)?.name.tokenId === item.name.tokenId) {
         frame.types.set(item.name.text, analyzeStruct(ctx, item));
@@ -2861,6 +2861,91 @@ function registerTypeBodies(
       }
     }
   }
+}
+
+type DefaultedTypeDecl = Parser.StructDecl | Parser.EnumDecl;
+
+/** The other declarations in `byName` that `item`'s generic defaults
+ * mention, in first-mention order. */
+function defaultDependencies(
+  item: DefaultedTypeDecl,
+  byName: ReadonlyMap<string, DefaultedTypeDecl>,
+): readonly DefaultedTypeDecl[] {
+  const own = new Set(genericParamNames(item.generics));
+  const mentioned = new Set<string>();
+  for (const param of item.generics) {
+    if (param.kind === "TypeParam" && isSome(param.default)) {
+      collectNamedTypeMentions(param.default.value, mentioned);
+    }
+  }
+  return [...mentioned].flatMap((name) => {
+    const dependency = own.has(name) ? undefined : byName.get(name);
+    return dependency === undefined ? [] : [dependency];
+  });
+}
+
+/** Items in the order their bodies must resolve: a struct or enum after
+ * every declaration its generic defaults name, so a default reads the
+ * named declaration's own final defaults instead of its name-only
+ * placeholder (`Outer<T = Inner>` with `Inner<U = i32>` declared later).
+ * Everything else keeps source order. A default that leads back to its own
+ * declaration is reported once, on the declaration the cycle re-enters. */
+function orderByDefaultDependencies(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): readonly (Parser.Item | Parser.Statement)[] {
+  const byName = new Map<string, DefaultedTypeDecl>();
+  for (const item of items) {
+    if (isRegisteredTypeDecl(ctx, item)) byName.set(item.name.text, item);
+  }
+  const ordered: (Parser.Item | Parser.Statement)[] = [];
+  const placed = new Set<Parser.Item | Parser.Statement>();
+  const inProgress = new Set<DefaultedTypeDecl>();
+  const place = (item: Parser.Item | Parser.Statement): void => {
+    if (placed.has(item)) return;
+    placed.add(item);
+    if (!isRegisteredTypeDecl(ctx, item)) {
+      ordered.push(item);
+      return;
+    }
+    inProgress.add(item);
+    for (const dependency of defaultDependencies(item, byName)) {
+      if (inProgress.has(dependency)) {
+        emitError(
+          ctx,
+          {
+            kind: "SemGenericDefaultCycle",
+            typeName: dependency.name.text,
+            throughName: item.name.text,
+          },
+          dependency.name.tokenId,
+        );
+      } else {
+        place(dependency);
+      }
+    }
+    inProgress.delete(item);
+    ordered.push(item);
+  };
+  for (const item of items) place(item);
+  return ordered;
+}
+
+/** Whether `item` is the struct or enum that won its name's duplicate
+ * check in the current frame, which is the only declaration whose body is
+ * ever resolved. */
+function isRegisteredTypeDecl(
+  ctx: AnalysisContext,
+  item: Parser.Item | Parser.Statement,
+): item is DefaultedTypeDecl {
+  const frame = currentFrame(ctx);
+  if (item.kind === "Struct") {
+    return frame.types.get(item.name.text)?.name.tokenId === item.name.tokenId;
+  }
+  if (item.kind === "Enum") {
+    return frame.enums.get(item.name.text)?.name.tokenId === item.name.tokenId;
+  }
+  return false;
 }
 
 /** Every `type Name;` (no value) declared directly in an item list - a

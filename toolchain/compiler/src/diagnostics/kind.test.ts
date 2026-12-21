@@ -250,6 +250,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
     paramName: "T",
     referencedName: "U",
   },
+  { kind: "SemGenericDefaultCycle", typeName: "A", throughName: "B" },
   { kind: "SemCannotDereferenceNonReference" },
   { kind: "SemCannotIndexNonArray", found: "i32" },
   { kind: "SemFieldAccessOnNonStruct" },
