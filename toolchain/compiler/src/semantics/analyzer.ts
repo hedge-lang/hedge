@@ -5091,8 +5091,12 @@ function refreshTraitTypes(
   ctx: AnalysisContext,
   allItems: readonly DepthedItem[],
 ): void {
-  for (const { item, scope } of allItems) {
-    if (item.kind !== "Trait") continue;
+  const traitItems = allItems.flatMap(({ item, scope }) =>
+    item.kind === "Trait" ? [{ item, scope }] : [],
+  );
+  // A method bound can name a later trait, so every header (a trait's own
+  // defaults) must be final before any method signature reads one.
+  for (const { item, scope } of traitItems) {
     validateTraitBoundNames(ctx, item.supertraits, (name) =>
       resolveTraitIdentity(name, scope),
     );
@@ -5102,6 +5106,14 @@ function refreshTraitTypes(
     ctx.traitRegistry.set(traitId, {
       ...existing,
       ...resolveTraitHeaderTypes(ctx, item, scope),
+    });
+  }
+  for (const { item, scope } of traitItems) {
+    const traitId = scopedTypeName(item.name.tokenId, item.name.text);
+    const existing = ctx.traitRegistry.get(traitId);
+    if (existing === undefined) continue;
+    ctx.traitRegistry.set(traitId, {
+      ...existing,
       methods: resolveTraitMethodsQuiet(ctx, item, traitId, scope),
     });
   }
