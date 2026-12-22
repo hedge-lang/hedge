@@ -23,6 +23,39 @@ function check(source: string): readonly Diagnostic[] {
   return checkBorrows(analysis.program, tokens);
 }
 
+interface ConflictSide {
+  readonly borrow: "&" | "&mut";
+  /** Where the borrow's reported token starts, found by searching the source. */
+  readonly at: string;
+  readonly occurrence?: "last";
+}
+
+interface ExpectedConflict {
+  readonly place: string;
+  readonly first: ConflictSide;
+  readonly second: ConflictSide;
+}
+
+interface OverlapRow {
+  readonly name: string;
+  readonly body: string;
+  readonly conflicts: readonly ExpectedConflict[];
+}
+
+function offsetOfSide(source: string, side: ConflictSide): number {
+  const offset =
+    side.occurrence === "last"
+      ? source.lastIndexOf(side.at)
+      : source.indexOf(side.at);
+  assert(offset >= 0, `"${side.at}" is not in the source`);
+  return offset;
+}
+
+function conflictMessage(source: string, conflict: ExpectedConflict): string {
+  const { place, first, second } = conflict;
+  return `Conflicting borrows of "${place}": ${first.borrow} at offset ${String(offsetOfSide(source, first))} and ${second.borrow} at offset ${String(offsetOfSide(source, second))} are both live.`;
+}
+
 describe("borrow checker", (): void => {
   it("accepts a single live mutable borrow", (): void => {
     const diagnostics = check(
@@ -838,6 +871,238 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     `);
     expect(diagnostics).toEqual([]);
   });
+
+  const overlapRows: readonly OverlapRow[] = [
+    {
+      name: "a shared borrow taken before destructuring with explicit & sub-bindings",
+      body: `
+        let mut p = P { a: 1, b: 2 };
+        let s = &p;
+        let P { a: &x, b: &y } = &mut p;
+        print(s);
+        print(x);
+        print(y);
+      `,
+      conflicts: [
+        {
+          place: "p",
+          first: { borrow: "&", at: "&p;" },
+          second: { borrow: "&mut", at: "&mut p;" },
+        },
+      ],
+    },
+    {
+      name: "a plain &mut of a field an implicit sub-binding holds",
+      body: `
+        let mut p = P { a: 1, b: 2 };
+        let P { a: &x, b } = &mut p;
+        let y = &mut p.b;
+        print(x);
+        print(b);
+        print(y);
+      `,
+      conflicts: [
+        {
+          place: "p.b",
+          first: { borrow: "&mut", at: "b }" },
+          second: { borrow: "&mut", at: "&mut p.b" },
+        },
+      ],
+    },
+    {
+      name: "a shared borrow of an array whose elements are bound",
+      body: `
+        let mut a = [1, 2];
+        let [x, z] = &mut a;
+        let y = &a;
+        print(x);
+        print(y);
+        print(z);
+      `,
+      conflicts: [
+        {
+          place: "a[0]",
+          first: { borrow: "&mut", at: "x, z]" },
+          second: { borrow: "&", at: "&a;" },
+        },
+        {
+          place: "a[1]",
+          first: { borrow: "&mut", at: "z]" },
+          second: { borrow: "&", at: "&a;" },
+        },
+      ],
+    },
+  ];
+
+  it.each(overlapRows)(
+    "rejects a borrow overlapping the sub-bindings of a &mut destructuring ($name)",
+    ({ body, conflicts }): void => {
+      const source = `
+        struct P { a: i32, b: i32 }
+        fn main() { ${body} }
+      `;
+      expect(check(source).map((d) => messageOf(d))).toEqual(
+        conflicts.map((conflict) => conflictMessage(source, conflict)),
+      );
+    },
+  );
+
+  it.each([
+    {
+      name: "two fields of a struct",
+      params: "r: &mut P",
+      pattern: "let P { a, b } = r;",
+      first: "&mut *a",
+      second: "&mut *b",
+    },
+    {
+      name: "two elements of an array",
+      params: "r: &mut [i32; 2]",
+      pattern: "let [a, b] = r;",
+      first: "&mut *a",
+      second: "&mut *b",
+    },
+    {
+      name: "two fields of a nested struct",
+      params: "r: &mut Q",
+      pattern: "let Q { p: P { a, b }, c } = r;",
+      first: "&mut *a",
+      second: "&mut *b",
+    },
+    {
+      name: "a field of a nested struct and a sibling of the outer one",
+      params: "r: &mut Q",
+      pattern: "let Q { p: P { a, .. }, c } = r;",
+      first: "&mut *a",
+      second: "&mut *c",
+    },
+    {
+      name: "a destructured field and a different field named through the reference",
+      params: "r: &mut P",
+      pattern: "let P { a, .. } = r;",
+      first: "&mut *a",
+      second: "&mut r.b",
+    },
+    {
+      name: "a destructured field and a different field named through an explicit dereference",
+      params: "r: &mut P",
+      pattern: "let P { a, .. } = r;",
+      first: "&mut *a",
+      second: "&mut (*r).b",
+    },
+  ])(
+    "accepts live reborrows of different places destructured from a &mut parameter ($name)",
+    ({ params, pattern, first, second }): void => {
+      const diagnostics = check(`
+        struct P { a: i32, b: i32 }
+        struct Q { p: P, c: i32 }
+        fn f(${params}) {
+          ${pattern}
+          let y = ${first};
+          let z = ${second};
+          print(y);
+          print(z);
+        }
+        fn main() {}
+      `);
+      expect(diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "a field twice",
+      params: "r: &mut P",
+      pattern: "let P { a, b } = r;",
+      second: "&mut *a",
+      place: "r.a",
+    },
+    {
+      name: "an element twice",
+      params: "r: &mut [i32; 2]",
+      pattern: "let [a, b] = r;",
+      second: "&mut *a",
+      place: "r[0]",
+    },
+    {
+      name: "a field of a nested struct twice",
+      params: "r: &mut Q",
+      pattern: "let Q { p: P { a, b }, c } = r;",
+      second: "&mut *a",
+      place: "r.p.a",
+    },
+    {
+      name: "a destructured field and the same field named through the reference",
+      params: "r: &mut P",
+      pattern: "let P { a, .. } = r;",
+      second: "&mut r.a",
+      place: "r.a",
+    },
+  ])(
+    "rejects live reborrows of the same place destructured from a &mut parameter once ($name)",
+    ({ params, pattern, second, place }): void => {
+      const source = `
+        struct P { a: i32, b: i32 }
+        struct Q { p: P, c: i32 }
+        fn f(${params}) {
+          ${pattern}
+          let y = &mut *a;
+          let z = ${second};
+          print(y);
+          print(z);
+        }
+        fn main() {}
+      `;
+      expect(check(source).map((d) => messageOf(d))).toEqual([
+        conflictMessage(source, {
+          place,
+          first: { borrow: "&mut", at: "&mut *a" },
+          second: { borrow: "&mut", at: second, occurrence: "last" },
+        }),
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      name: "explicit sub-bindings of an element and a rest",
+      source: `
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [&first, ..&mut rest] = a;
+          print(first);
+          print(rest);
+        }
+      `,
+    },
+    {
+      name: "implicit sub-bindings of the first and last elements around a rest",
+      source: `
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [x, .., z] = &mut a;
+          print(*x);
+          print(*z);
+        }
+      `,
+    },
+    {
+      name: "implicit sub-bindings of an element before a named rest",
+      source: `
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [x, ..rest] = &mut a;
+          print(*x);
+          print(rest);
+        }
+      `,
+    },
+  ])(
+    "accepts disjoint positions of one array held at once ($name)",
+    ({ source }): void => {
+      expect(check(source)).toEqual([]);
+    },
+  );
 
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
