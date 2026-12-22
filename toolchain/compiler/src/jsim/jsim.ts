@@ -3872,33 +3872,22 @@ function compileSlicePatternInto(
       );
       return (rest) => [binding, ...rest];
     }
-    const viewTempName = reserveLocalName(ctx, "restView");
-    const viewDecl: JSIM.LetStatement = {
-      kind: "LetStatement",
-      name: viewTempName,
-      // Reached only for a `&mut` rest binding (see the branch above)
-      // - its accessor cell's setter reassigns this temp, so it must
-      // be a real JS `let`, not `const`.
-      mutable: true,
-      value: some(viewExpr),
-      docComment: none(),
-      span: resolveSpan(ctx.tokens, el.tokenId, el.tokenId),
-      dispose: false,
-    };
-    const viewIdent: JSIM.Expression = {
-      kind: "Identifier",
-      value: viewTempName,
-      type: none(),
-    };
-    const binding = bindPatternName(
+    // Assigning a whole array through the cell must write into the sliced
+    // source, which a cell over a temporary holding the view would not.
+    const binding = declarePatternBinding(
       ctx,
       el.name.value,
-      viewIdent,
-      restMutable,
-      el.byRef,
+      {
+        value: {
+          kind: "ArraySliceCellExpression",
+          view: viewExpr,
+          length: restLength,
+        },
+        mutable: false,
+      },
       predecls,
     );
-    return (rest) => [viewDecl, binding, ...rest];
+    return (rest) => [binding, ...rest];
   });
   return composeContinuations(continuations);
 }
@@ -4109,20 +4098,35 @@ function bindPatternName(
   byRef: boolean,
   predecls: JSIM.LetStatement[] | undefined,
 ): JSIM.Statement {
-  const emittedName = bindLocalName(ctx, name.text);
-  recordEmittedName(ctx, name.tokenId, emittedName);
   const borrowsMut = ctx.patternBindings.mutRef && !byRef;
   const boundValue: JSIM.Expression =
     (byRef && mutable) || borrowsMut
       ? { kind: "RefCellExpression", place: valueExpr }
       : valueExpr;
+  return declarePatternBinding(
+    ctx,
+    name,
+    { value: boundValue, mutable: !byRef && !borrowsMut && mutable },
+    predecls,
+  );
+}
+
+/** Declares `name` holding `binding.value`, either inline or as an assignment to a pre-declared `let` (see `compilePatternInto`'s `predecls`). */
+function declarePatternBinding(
+  ctx: JsimContext,
+  name: Semantics.Identifier,
+  binding: { readonly value: JSIM.Expression; readonly mutable: boolean },
+  predecls: JSIM.LetStatement[] | undefined,
+): JSIM.Statement {
+  const emittedName = bindLocalName(ctx, name.text);
+  recordEmittedName(ctx, name.tokenId, emittedName);
   const span = resolveSpan(ctx.tokens, name.tokenId, name.tokenId);
   if (predecls === undefined) {
     return {
       kind: "LetStatement",
       name: emittedName,
-      mutable: !byRef && !borrowsMut && mutable,
-      value: some(boundValue),
+      mutable: binding.mutable,
+      value: some(binding.value),
       docComment: none(),
       span,
       dispose: false,
@@ -4141,7 +4145,7 @@ function bindPatternName(
     kind: "AssignExpression",
     operator: "Assign",
     lhs: { kind: "Identifier", value: emittedName, type: none() },
-    rhs: boundValue,
+    rhs: binding.value,
     numericKind: none(),
     span: none(),
   };

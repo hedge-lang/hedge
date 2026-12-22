@@ -6,6 +6,7 @@ import type {
   AssignOperator,
   ArrayExpression,
   ArrayRepeatExpression,
+  ArraySliceCellExpression,
   ArraySliceViewExpression,
   ArrowFunctionExpression,
   BinaryExpression,
@@ -133,6 +134,7 @@ type PrecKey =
   | "ArrayExpression"
   | "ArrayRepeatExpression"
   | "ArraySliceViewExpression"
+  | "ArraySliceCellExpression"
   | "DisposableOrNullExpression"
   | "RangeExpression"
   | "StructExpression"
@@ -624,6 +626,13 @@ function capturedArrayIndexPlace(
   return `((_arr, _i) => { if (${ARRAY_INDEX_OUT_OF_RANGE_CONDITION}) { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; } return ${body}; })(${object}, ${index})`;
 }
 
+function emitArraySliceCellExpression(
+  expression: ArraySliceCellExpression,
+): string {
+  const view = emitExpression(expression.view);
+  return `((_view) => ({ get v() { return _view; }, set v(nv) { for (let _i = 0; _i < ${String(expression.length)}; _i++) _view[_i] = nv[_i]; } }))(${view})`;
+}
+
 function emitRefCellExpression(expression: RefCellExpression): string {
   const place = expression.place;
   const captured = capturedArrayIndexPlace(
@@ -714,6 +723,8 @@ function emitExpression(expression: Expression): string {
       return emitArrayRepeatExpression(expression);
     case "ArraySliceViewExpression":
       return emitArraySliceViewExpression(expression);
+    case "ArraySliceCellExpression":
+      return emitArraySliceCellExpression(expression);
     case "DisposableOrNullExpression":
       return `${DISPOSABLE_OR_NULL_HELPER_NAME}(${emitExpression(expression.value)})`;
     case "StructExpression":
@@ -852,6 +863,7 @@ function emitStatement(statement: Statement): string {
     case "ArrayExpression":
     case "ArrayRepeatExpression":
     case "ArraySliceViewExpression":
+    case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
     case "RangeExpression":
     case "StructExpression":
@@ -1074,6 +1086,7 @@ function emitItem(item: Item): string {
     case "ArrayExpression":
     case "ArrayRepeatExpression":
     case "ArraySliceViewExpression":
+    case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
     case "RangeExpression":
     case "StructExpression":

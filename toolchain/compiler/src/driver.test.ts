@@ -5193,4 +5193,114 @@ describe("assigning through a rest binding of a &mut array", (): void => {
     `);
     expect(runEmittedJs(js)).toEqual(["9"]);
   });
+
+  it.each([
+    {
+      name: "an implicit rest binding of a let",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of a &mut initializer",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..&mut rest] = &mut a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of an owned array",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..&mut rest] = a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an implicit rest binding of a match arm",
+      body: `
+        let mut a = [1, 2, 3];
+        match &mut a {
+          [_, ..rest] => { *rest = [8, 9]; }
+        }
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of a match arm",
+      body: `
+        let mut a = [1, 2, 3];
+        match a {
+          [_, ..&mut rest] => { *rest = [8, 9]; }
+        }
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "a rest binding between a first and a last element",
+      body: `
+        let mut a = [1, 2, 3, 4];
+        let [_, ..mid, _] = &mut a;
+        *mid = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]); print(a[3]);
+      `,
+      expected: ["1", "8", "9", "4"],
+    },
+    {
+      name: "a rest binding of a non-numeric array",
+      body: `
+        let mut a = ["a", "b", "c"];
+        let [_, ..rest] = &mut a;
+        *rest = ["x", "y"];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["a", "x", "y"],
+    },
+  ])(
+    "writes an assignment through a rest binding to the source array ($name)",
+    ({ body, expected }): void => {
+      const js = emittedJs(`fn main() { ${body} }`);
+      expect(runEmittedJs(js)).toEqual(expected);
+    },
+  );
+
+  it("writes an assignment through a rest binding of a &mut parameter to the caller's array", (): void => {
+    const js = emittedJs(`
+      fn f(r: &mut [i32; 3]) {
+        let [_, ..rest] = r;
+        *rest = [8, 9];
+      }
+      fn main() {
+        let mut a = [1, 2, 3];
+        f(&mut a);
+        print(a[1]);
+        print(a[2]);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["8", "9"]);
+  });
+
+  it("still writes an element of a rest binding to the source array", (): void => {
+    const js = emittedJs(`
+      fn main() {
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        rest[0] = 7;
+        print(a[1]);
+        print(a[2]);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["7", "3"]);
+  });
 });
