@@ -795,17 +795,84 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("rejects a &mut sub-binding through a shared reference parameter", (): void => {
+  it.each([
+    {
+      name: "a variant payload",
+      params: "r: &mut W",
+      pattern: "let W::Only(&mut x) = r;",
+      uses: "print(x);",
+    },
+    {
+      name: "two struct fields",
+      params: "r: &mut P",
+      pattern: "let P { a: &mut x, b: &mut y } = r;",
+      uses: "print(x); print(y);",
+    },
+    {
+      name: "two array elements",
+      params: "r: &mut [i32; 2]",
+      pattern: "let [&mut x, &mut y] = r;",
+      uses: "print(x); print(y);",
+    },
+  ])(
+    "accepts a &mut sub-binding of a &mut parameter not declared mut ($name)",
+    ({ params, pattern, uses }): void => {
+      const diagnostics = check(`
+        enum W { Only(i32) }
+        struct P { a: i32, b: i32 }
+        fn f(${params}) {
+          ${pattern}
+          ${uses}
+        }
+        fn main() {}
+      `);
+      expect(diagnostics).toEqual([]);
+    },
+  );
+
+  it("accepts a &mut sub-binding of a local &mut reference not declared mut", (): void => {
     const diagnostics = check(`
       enum W { Only(i32) }
-      fn f(r: &W) {
+      fn main() {
+        let mut w = W::Only(1);
+        let r = &mut w;
         let W::Only(&mut x) = r;
         print(x);
       }
-      fn main() {}
     `);
-    expect(diagnostics.length).toBeGreaterThan(0);
+    expect(diagnostics).toEqual([]);
   });
+
+  it.each([
+    {
+      name: "a variant payload",
+      param: "r: &W",
+      pattern: "let W::Only(&mut x) = r;",
+      place: "r.0",
+    },
+    {
+      name: "a struct field",
+      param: "r: &P",
+      pattern: "let P { a: &mut x, b } = r;",
+      place: "r.a",
+    },
+  ])(
+    "rejects a &mut sub-binding through a shared reference parameter as behind a shared reference ($name)",
+    ({ param, pattern, place }): void => {
+      const diagnostics = check(`
+        enum W { Only(i32) }
+        struct P { a: i32, b: i32 }
+        fn f(${param}) {
+          ${pattern}
+          print(x);
+        }
+        fn main() {}
+      `);
+      expect(diagnostics.map((d) => messageOf(d))).toEqual([
+        `cannot borrow \`${place}\` as mutable because \`r\` is a shared reference.`,
+      ]);
+    },
+  );
 
   it("rejects a later & of an array while a rest binding of a &mut initializer is live", (): void => {
     const diagnostics = check(`

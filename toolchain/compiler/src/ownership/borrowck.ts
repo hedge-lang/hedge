@@ -1283,15 +1283,25 @@ function patternScrutinee(
   }
   const { type } = initializer;
   const reference = type.kind === "ReferenceType" ? type : undefined;
+  const throughReference = reference !== undefined && !isReference;
   return {
-    referent:
-      reference !== undefined && !isReference
-        ? projectedPath(path, { kind: "Deref" })
-        : path,
+    referent: throughReference ? projectedPath(path, { kind: "Deref" }) : path,
     implicitMutable: reference?.mutable,
-    capability: capabilityDecision(expression, true),
+    capability: throughReference
+      ? referenceCapability(reference.mutable, path)
+      : capabilityDecision(expression, true),
     origin: isReference ? "expression" : "pattern",
   };
+}
+
+/** Writing through a reference-typed place is decided by that reference's own kind, not by whether the binding holding it is declared `mut`. */
+function referenceCapability(
+  mutable: boolean,
+  path: PlacePath,
+): CapabilityDecision {
+  return mutable
+    ? { kind: "allowed" }
+    : { kind: "blocked", through: describePlace(path) };
 }
 
 interface BorrowLocation {
