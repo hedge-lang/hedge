@@ -3035,10 +3035,12 @@ function orderDefaultSlots(
     });
   }
   const slotsFor = (name: string): readonly DefaultSlot[] =>
-    slotsOfResolvedName(name, {
-      struct: { found: lookupStruct(ctx, name), declared: structs },
-      enum: { found: lookupEnum(ctx, name), declared: enums },
-    });
+    isSome(namedTypeToPrimitive(name))
+      ? []
+      : slotsOfResolvedName(name, {
+          struct: { found: lookupStruct(ctx, name), declared: structs },
+          enum: { found: lookupEnum(ctx, name), declared: enums },
+        });
   const ordered: DefaultSlot[] = [];
   const placed = new Set<DefaultSlot>();
   const inProgress = new Set<DefaultSlot>();
@@ -3071,7 +3073,8 @@ function orderDefaultSlots(
 }
 
 /** The defaults of the declaration `name` resolves to, which is a struct
- * before an enum exactly as `resolveNamedType` picks one. A name resolving to
+ * before an enum exactly as `resolveNamedType` picks one (a primitive name
+ * is settled before either, by the caller). A name resolving to
  * a declaration of an enclosing scope has no slots here. */
 function slotsOfResolvedName(
   name: string,

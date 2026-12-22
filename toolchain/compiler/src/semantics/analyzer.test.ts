@@ -7022,6 +7022,30 @@ describe("generic struct/enum instantiation identity", (): void => {
 
   it.each([
     {
+      name: "a struct",
+      types: "struct A<T = i32>(T); struct i32<U = A>(U);",
+    },
+    {
+      name: "a struct defaulting to its own name",
+      types: "struct i32<T = i32>(T);",
+    },
+    {
+      name: "an enum",
+      types: "struct A<T = bool>(T); enum bool<U = A> { V(U) }",
+    },
+  ])(
+    "accepts a default naming a primitive beside a declaration of the same name ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
       name: "two structs whose defaults name each other",
       types: "struct A<T = B>(T); struct B<U = A>(U);",
       message: "the generic parameter defaults of `A` form a cycle through `B`",
