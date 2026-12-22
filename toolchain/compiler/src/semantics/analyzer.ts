@@ -3085,10 +3085,9 @@ function slotsOfResolvedName(
 ): readonly DefaultSlot[] {
   const { found, declared } =
     candidates.struct.found !== undefined ? candidates.struct : candidates.enum;
+  if (found === undefined) return [];
   const entry = declared.get(name);
-  return found !== undefined &&
-    entry !== undefined &&
-    entry.declaration.name.tokenId === found.name.tokenId
+  return entry?.declaration.name.tokenId === found.name.tokenId
     ? entry.slots
     : [];
 }
