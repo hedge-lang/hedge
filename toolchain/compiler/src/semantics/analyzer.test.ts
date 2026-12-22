@@ -6863,6 +6863,13 @@ describe("generic struct/enum instantiation identity", (): void => {
       typeFirst: true,
     },
     {
+      name: "a struct whose default names a later defaulted struct, against its full spelling",
+      type: "struct Outer<T = Inner>(T); struct Inner<U = i32>(U);",
+      trait: "trait Make { fn make(&self) -> Outer; }",
+      fn: "fn f<M: Make>(m: M) -> Outer<Inner<i32>> { m.make() }",
+      typeFirst: true,
+    },
+    {
       name: "a struct whose default is a dyn trait, bare on both sides",
       type: "trait Draw { fn d(&self); } struct Holder<T = dyn Draw>(T);",
       trait: "trait Make { fn make(&self) -> Holder; }",
@@ -6895,6 +6902,199 @@ describe("generic struct/enum instantiation identity", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "a default naming a later defaulted struct",
+      types: "struct Outer<T = Inner>(T); struct Inner<U = i32>(U);",
+      bare: "Outer",
+      full: "Outer<Inner<i32>>",
+    },
+    {
+      name: "a default naming an earlier defaulted struct",
+      types: "struct Inner<U = i32>(U); struct Outer<T = Inner>(T);",
+      bare: "Outer",
+      full: "Outer<Inner<i32>>",
+    },
+    {
+      name: "a chain of three defaults declared outermost first",
+      types: "struct A<T = B>(T); struct B<U = C>(U); struct C<V = i32>(V);",
+      bare: "A",
+      full: "A<B<C<i32>>>",
+    },
+    {
+      name: "a chain of three defaults declared innermost first",
+      types: "struct C<V = i32>(V); struct B<U = C>(U); struct A<T = B>(T);",
+      bare: "A",
+      full: "A<B<C<i32>>>",
+    },
+    {
+      name: "a chain of three defaults declared middle first",
+      types: "struct B<U = C>(U); struct A<T = B>(T); struct C<V = i32>(V);",
+      bare: "A",
+      full: "A<B<C<i32>>>",
+    },
+    {
+      name: "an enum default naming a later defaulted struct",
+      types:
+        "enum Slot<T = Inner> { Full(T), Empty } struct Inner<U = i32>(U);",
+      bare: "Slot",
+      full: "Slot<Inner<i32>>",
+    },
+  ])(
+    "accepts a bare type as its fully spelled-out instantiation in a function signature ($name)",
+    ({ types, bare, full }): void => {
+      const result = diagnose(`
+        ${types}
+        fn widen(x: ${bare}) -> ${full} { x }
+        fn narrow(x: ${full}) -> ${bare} { x }
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "a struct field",
+      types:
+        "struct A<T = B>(T); struct C<V = i32>(V); struct B<U = i32> { value: U, other: C }",
+    },
+    {
+      name: "an enum variant field",
+      types:
+        "struct A<T = B>(T); struct C<V = i32>(V); enum B<U = i32> { Full(U, C), Empty }",
+    },
+  ])(
+    "accepts a field omitting a default when an earlier default reorders its owner ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "two structs whose defaults name each other with explicit arguments",
+      types: "struct A<T = B<i32>>(T); struct B<U = A<i32>>(U);",
+    },
+    {
+      name: "a struct whose default names itself with an explicit argument",
+      types: "struct A<T = A<i32>>(T);",
+    },
+    {
+      name: "a default consuming another whose own default is fully explicit",
+      types: "struct A<T = B>(T); struct B<U = A<i32>>(U);",
+    },
+    {
+      name: "a struct reference supplying the parameter whose default names the owner",
+      types:
+        "struct A<T = B<i32, i32>>(T); struct B<U, V = A, W = i32>(U, V, W);",
+    },
+    {
+      name: "an enum reference supplying the parameter whose default names the owner",
+      types:
+        "struct A<T = E<i32, i32>>(T); enum E<U, V = A, W = i32> { Full(U, V, W), Empty }",
+    },
+    {
+      name: "an enum default naming a name whose struct resolves first",
+      types: "struct A<T = i32>(T); enum A<U = A> { V(U) }",
+    },
+    {
+      name: "an enum declared before the struct that resolves first",
+      types: "enum A<U = A> { V(U) } struct A<T = i32>(T);",
+    },
+  ])(
+    "accepts defaults that only name each other with their arguments supplied ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "a struct",
+      types: "struct A<T = i32>(T); struct i32<U = A>(U);",
+    },
+    {
+      name: "a struct defaulting to its own name",
+      types: "struct i32<T = i32>(T);",
+    },
+    {
+      name: "an enum",
+      types: "struct A<T = bool>(T); enum bool<U = A> { V(U) }",
+    },
+  ])(
+    "accepts a default naming a primitive beside a declaration of the same name ($name)",
+    ({ types }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      name: "two structs whose defaults name each other",
+      types: "struct A<T = B>(T); struct B<U = A>(U);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a struct whose default names itself",
+      types: "struct A<T = A>(T);",
+      message: "the generic parameter defaults of `A` form a cycle through `A`",
+    },
+    {
+      name: "a cycle reached through another type's explicit argument",
+      types: "struct A<T = Wrap<B>>(T); struct Wrap<X>(X); struct B<U = A>(U);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a reference omitting the one parameter whose default names the owner",
+      types: "struct A<T = B<i32>>(T); struct B<U, V = A>(U, V);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a reference omitting only the trailing parameter whose default names the owner",
+      types:
+        "struct A<T = B<i32, i32>>(T); struct B<U, V = i32, W = A>(U, V, W);",
+      message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a struct default naming itself while an enum shares its name",
+      types: "struct A<T = A>(T); enum A { V }",
+      message: "the generic parameter defaults of `A` form a cycle through `A`",
+    },
+    {
+      name: "a struct default naming itself while a later enum with defaults shares its name",
+      types: "struct A<T = A>(T); enum A<U = i32> { V(U) }",
+      message: "the generic parameter defaults of `A` form a cycle through `A`",
+    },
+    {
+      name: "a struct and an enum whose defaults name each other",
+      types: "struct A<T = E>(T); enum E<U = A> { V(U) }",
+      message: "the generic parameter defaults of `A` form a cycle through `E`",
+    },
+  ])(
+    "rejects a cycle of generic defaults once ($name)",
+    ({ types, message }): void => {
+      const result = diagnose(`
+        ${types}
+        fn main() { print(0); }
+      `);
+      expect(result.diagnostics).toHaveLength(1);
+      expect(messageOf(result.diagnostics[0])).toBe(message);
     },
   );
 

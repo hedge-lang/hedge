@@ -470,6 +470,11 @@ export type DiagnosticKind =
       readonly paramName: string;
       readonly referencedName: string;
     }
+  | {
+      readonly kind: "SemGenericDefaultCycle";
+      readonly typeName: string;
+      readonly throughName: string;
+    }
   | { readonly kind: "SemCannotDereferenceNonReference" }
   | { readonly kind: "SemCannotIndexNonArray"; readonly found: string }
   | { readonly kind: "SemFieldAccessOnNonStruct" }
@@ -849,6 +854,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemCannotInferEmptyArrayElementType", "HEDGE-TYPE-006"],
   ["SemCannotInferGenericParam", "HEDGE-TYPE-006"],
   ["SemGenericDefaultForwardReference", "HEDGE-TYPE-015"],
+  ["SemGenericDefaultCycle", "HEDGE-TYPE-015"],
   ["SemCannotDereferenceNonReference", "HEDGE-TYPE-007"],
   ["SemCannotIndexNonArray", "HEDGE-TYPE-007"],
   ["SemFieldAccessOnNonStruct", "HEDGE-TYPE-007"],

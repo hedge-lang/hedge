@@ -2847,6 +2847,12 @@ function registerTypeBodies(
   items: readonly (Parser.Item | Parser.Statement)[],
 ): void {
   const frame = currentFrame(ctx);
+  // Defaults first, in dependency order, so every field and variant below
+  // reads each type's final defaults; the bodies themselves keep source
+  // order, since a field's own prerequisites are not default dependencies.
+  for (const slot of orderDefaultSlots(ctx, items)) {
+    installGenericParamDefault(ctx, slot);
+  }
   // A declaration that lost the duplicate check is skipped rather than
   // overwriting the one that won it; `tokenId` distinguishes them, since
   // they share a name.
@@ -2861,6 +2867,251 @@ function registerTypeBodies(
       }
     }
   }
+}
+
+type DefaultedTypeDecl = Parser.StructDecl | Parser.EnumDecl;
+
+/** One generic parameter's default, the unit the default ordering works in:
+ * a reference that supplies some arguments reads only the defaults of the
+ * parameters it omits, so a declaration's other defaults are not
+ * dependencies. */
+interface DefaultSlot {
+  readonly declaration: DefaultedTypeDecl;
+  readonly name: string;
+  readonly position: number;
+  readonly defaultType: Parser.Type;
+}
+
+interface DefaultSlotScope {
+  readonly slotsFor: (name: string) => readonly DefaultSlot[];
+  readonly own: ReadonlySet<string>;
+}
+
+interface DeclaredSlots {
+  readonly declaration: DefaultedTypeDecl;
+  readonly slots: readonly DefaultSlot[];
+}
+
+function defaultSlotsOf(
+  declaration: DefaultedTypeDecl,
+): readonly DefaultSlot[] {
+  const slots: DefaultSlot[] = [];
+  let position = 0;
+  for (const param of declaration.generics) {
+    if (param.kind !== "TypeParam") continue;
+    if (isSome(param.default)) {
+      slots.push({
+        declaration,
+        name: param.name.text,
+        position,
+        defaultType: param.default.value,
+      });
+    }
+    position += 1;
+  }
+  return slots;
+}
+
+/** Resolves one default and adds it to its declaration's placeholder in the
+ * current frame, so a default that names the declaration reads it. */
+function installGenericParamDefault(
+  ctx: AnalysisContext,
+  slot: DefaultSlot,
+): void {
+  const frame = currentFrame(ctx);
+  const { declaration } = slot;
+  pushGenericParams(ctx, declaration.generics);
+  const resolved = resolveSlice1Type(
+    ctx,
+    slot.defaultType,
+    slot.defaultType.tokenId,
+  );
+  popGenericParams(ctx);
+  const entry: readonly [string, Semantics.Type] = [slot.name, resolved];
+  if (declaration.kind === "Struct") {
+    const placeholder = frame.types.get(declaration.name.text);
+    if (placeholder !== undefined) {
+      frame.types.set(declaration.name.text, {
+        ...placeholder,
+        genericParamDefaults: new Map([
+          ...placeholder.genericParamDefaults,
+          entry,
+        ]),
+      });
+    }
+    return;
+  }
+  const placeholder = frame.enums.get(declaration.name.text);
+  if (placeholder !== undefined) {
+    frame.enums.set(declaration.name.text, {
+      ...placeholder,
+      genericParamDefaults: new Map([
+        ...placeholder.genericParamDefaults,
+        entry,
+      ]),
+    });
+  }
+}
+
+/** The defaults, of other declarations or this one, that `slot`'s default
+ * reads, in first-mention order. A reference supplying every argument reads
+ * none of the named declaration's defaults, so it is not a dependency,
+ * though its arguments are still searched. */
+function defaultSlotDependencies(
+  slot: DefaultSlot,
+  slotsFor: (name: string) => readonly DefaultSlot[],
+): readonly DefaultSlot[] {
+  const own = new Set(genericParamNames(slot.declaration.generics));
+  const consumed = new Set<DefaultSlot>();
+  collectConsumedDefaults(slot.defaultType, { slotsFor, own }, consumed);
+  return [...consumed];
+}
+
+function collectConsumedDefaults(
+  type: Parser.Type,
+  scope: DefaultSlotScope,
+  consumed: Set<DefaultSlot>,
+): void {
+  switch (type.kind) {
+    case "NamedType":
+      recordConsumedDefaults(type, scope, consumed);
+      for (const arg of type.typeArguments) {
+        collectConsumedDefaults(arg, scope, consumed);
+      }
+      return;
+    case "ReferenceType":
+      collectConsumedDefaults(type.referent, scope, consumed);
+      return;
+    case "ArrayType":
+      collectConsumedDefaults(type.elementType, scope, consumed);
+      return;
+    case "UnitType":
+      return;
+    case "DynType":
+      for (const arg of type.bound.typeArguments) {
+        collectConsumedDefaults(arg, scope, consumed);
+      }
+      return;
+    default:
+      assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
+}
+
+/** Adds the defaults of the parameters `type` omits from the declaration it
+ * names. */
+function recordConsumedDefaults(
+  type: Parser.NamedType,
+  scope: DefaultSlotScope,
+  consumed: Set<DefaultSlot>,
+): void {
+  const name =
+    type.path.segments.length === 1 ? type.path.segments[0] : undefined;
+  if (name === undefined || scope.own.has(name)) return;
+  for (const slot of scope.slotsFor(name)) {
+    if (slot.position >= type.typeArguments.length) consumed.add(slot);
+  }
+}
+
+/** Every generic default of the structs and enums in `items`, ordered after
+ * each default it reads, so a default resolves against the named
+ * declaration's own final defaults instead of its name-only placeholder
+ * (`Outer<T = Inner>` with `Inner<U = i32>` declared later). A default that
+ * leads back to itself is reported once, on the declaration the cycle
+ * re-enters. */
+function orderDefaultSlots(
+  ctx: AnalysisContext,
+  items: readonly (Parser.Item | Parser.Statement)[],
+): readonly DefaultSlot[] {
+  const structs = new Map<string, DeclaredSlots>();
+  const enums = new Map<string, DeclaredSlots>();
+  const roots: DefaultSlot[] = [];
+  for (const item of items) {
+    if (!isRegisteredTypeDecl(ctx, item)) continue;
+    const slots = defaultSlotsOf(item);
+    roots.push(...slots);
+    (item.kind === "Struct" ? structs : enums).set(item.name.text, {
+      declaration: item,
+      slots,
+    });
+  }
+  const slotsFor = (name: string): readonly DefaultSlot[] =>
+    isSome(namedTypeToPrimitive(name))
+      ? []
+      : slotsOfResolvedName(name, {
+          struct: { found: lookupStruct(ctx, name), declared: structs },
+          enum: { found: lookupEnum(ctx, name), declared: enums },
+        });
+  const ordered: DefaultSlot[] = [];
+  const placed = new Set<DefaultSlot>();
+  const inProgress = new Set<DefaultSlot>();
+  const reported = new Set<DefaultedTypeDecl>();
+  const place = (slot: DefaultSlot): void => {
+    if (placed.has(slot)) return;
+    placed.add(slot);
+    inProgress.add(slot);
+    for (const dependency of defaultSlotDependencies(slot, slotsFor)) {
+      if (!inProgress.has(dependency)) {
+        place(dependency);
+      } else if (!reported.has(dependency.declaration)) {
+        reported.add(dependency.declaration);
+        emitError(
+          ctx,
+          {
+            kind: "SemGenericDefaultCycle",
+            typeName: dependency.declaration.name.text,
+            throughName: slot.declaration.name.text,
+          },
+          dependency.declaration.name.tokenId,
+        );
+      }
+    }
+    inProgress.delete(slot);
+    ordered.push(slot);
+  };
+  for (const slot of roots) place(slot);
+  return ordered;
+}
+
+/** The defaults of the declaration `name` resolves to, which is a struct
+ * before an enum exactly as `resolveNamedType` picks one (a primitive name
+ * is settled before either, by the caller). A name resolving to
+ * a declaration of an enclosing scope has no slots here. */
+function slotsOfResolvedName(
+  name: string,
+  candidates: {
+    readonly struct: ResolvedCandidate;
+    readonly enum: ResolvedCandidate;
+  },
+): readonly DefaultSlot[] {
+  const { found, declared } =
+    candidates.struct.found !== undefined ? candidates.struct : candidates.enum;
+  if (found === undefined) return [];
+  const entry = declared.get(name);
+  return entry?.declaration.name.tokenId === found.name.tokenId
+    ? entry.slots
+    : [];
+}
+
+interface ResolvedCandidate {
+  readonly found: Semantics.StructDecl | Semantics.EnumDecl | undefined;
+  readonly declared: ReadonlyMap<string, DeclaredSlots>;
+}
+
+/** Whether `item` is the struct or enum that won its name's duplicate
+ * check in the current frame, which is the only declaration whose body is
+ * ever resolved. */
+function isRegisteredTypeDecl(
+  ctx: AnalysisContext,
+  item: Parser.Item | Parser.Statement,
+): item is DefaultedTypeDecl {
+  const frame = currentFrame(ctx);
+  if (item.kind === "Struct") {
+    return frame.types.get(item.name.text)?.name.tokenId === item.name.tokenId;
+  }
+  if (item.kind === "Enum") {
+    return frame.enums.get(item.name.text)?.name.tokenId === item.name.tokenId;
+  }
+  return false;
 }
 
 /** Every `type Name;` (no value) declared directly in an item list - a
