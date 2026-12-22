@@ -7001,6 +7001,14 @@ describe("generic struct/enum instantiation identity", (): void => {
       types:
         "struct A<T = E<i32, i32>>(T); enum E<U, V = A, W = i32> { Full(U, V, W), Empty }",
     },
+    {
+      name: "an enum default naming a name whose struct resolves first",
+      types: "struct A<T = i32>(T); enum A<U = A> { V(U) }",
+    },
+    {
+      name: "an enum declared before the struct that resolves first",
+      types: "enum A<U = A> { V(U) } struct A<T = i32>(T);",
+    },
   ])(
     "accepts defaults that only name each other with their arguments supplied ($name)",
     ({ types }): void => {
@@ -7038,6 +7046,16 @@ describe("generic struct/enum instantiation identity", (): void => {
       types:
         "struct A<T = B<i32, i32>>(T); struct B<U, V = i32, W = A>(U, V, W);",
       message: "the generic parameter defaults of `A` form a cycle through `B`",
+    },
+    {
+      name: "a struct default naming itself while an enum shares its name",
+      types: "struct A<T = A>(T); enum A { V }",
+      message: "the generic parameter defaults of `A` form a cycle through `A`",
+    },
+    {
+      name: "a struct default naming itself while a later enum with defaults shares its name",
+      types: "struct A<T = A>(T); enum A<U = i32> { V(U) }",
+      message: "the generic parameter defaults of `A` form a cycle through `A`",
     },
     {
       name: "a struct and an enum whose defaults name each other",

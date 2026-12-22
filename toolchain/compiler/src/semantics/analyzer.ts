@@ -2883,8 +2883,13 @@ interface DefaultSlot {
 }
 
 interface DefaultSlotScope {
-  readonly slotsByName: ReadonlyMap<string, readonly DefaultSlot[]>;
+  readonly slotsFor: (name: string) => readonly DefaultSlot[];
   readonly own: ReadonlySet<string>;
+}
+
+interface DeclaredSlots {
+  readonly declaration: DefaultedTypeDecl;
+  readonly slots: readonly DefaultSlot[];
 }
 
 function defaultSlotsOf(
@@ -2954,11 +2959,11 @@ function installGenericParamDefault(
  * though its arguments are still searched. */
 function defaultSlotDependencies(
   slot: DefaultSlot,
-  slotsByName: ReadonlyMap<string, readonly DefaultSlot[]>,
+  slotsFor: (name: string) => readonly DefaultSlot[],
 ): readonly DefaultSlot[] {
   const own = new Set(genericParamNames(slot.declaration.generics));
   const consumed = new Set<DefaultSlot>();
-  collectConsumedDefaults(slot.defaultType, { slotsByName, own }, consumed);
+  collectConsumedDefaults(slot.defaultType, { slotsFor, own }, consumed);
   return [...consumed];
 }
 
@@ -3002,7 +3007,7 @@ function recordConsumedDefaults(
   const name =
     type.path.segments.length === 1 ? type.path.segments[0] : undefined;
   if (name === undefined || scope.own.has(name)) return;
-  for (const slot of scope.slotsByName.get(name) ?? []) {
+  for (const slot of scope.slotsFor(name)) {
     if (slot.position >= type.typeArguments.length) consumed.add(slot);
   }
 }
@@ -3017,12 +3022,23 @@ function orderDefaultSlots(
   ctx: AnalysisContext,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): readonly DefaultSlot[] {
-  const slotsByName = new Map<string, readonly DefaultSlot[]>();
+  const structs = new Map<string, DeclaredSlots>();
+  const enums = new Map<string, DeclaredSlots>();
+  const roots: DefaultSlot[] = [];
   for (const item of items) {
-    if (isRegisteredTypeDecl(ctx, item)) {
-      slotsByName.set(item.name.text, defaultSlotsOf(item));
-    }
+    if (!isRegisteredTypeDecl(ctx, item)) continue;
+    const slots = defaultSlotsOf(item);
+    roots.push(...slots);
+    (item.kind === "Struct" ? structs : enums).set(item.name.text, {
+      declaration: item,
+      slots,
+    });
   }
+  const slotsFor = (name: string): readonly DefaultSlot[] =>
+    slotsOfResolvedName(name, {
+      struct: { found: lookupStruct(ctx, name), declared: structs },
+      enum: { found: lookupEnum(ctx, name), declared: enums },
+    });
   const ordered: DefaultSlot[] = [];
   const placed = new Set<DefaultSlot>();
   const inProgress = new Set<DefaultSlot>();
@@ -3031,7 +3047,7 @@ function orderDefaultSlots(
     if (placed.has(slot)) return;
     placed.add(slot);
     inProgress.add(slot);
-    for (const dependency of defaultSlotDependencies(slot, slotsByName)) {
+    for (const dependency of defaultSlotDependencies(slot, slotsFor)) {
       if (!inProgress.has(dependency)) {
         place(dependency);
       } else if (!reported.has(dependency.declaration)) {
@@ -3050,10 +3066,33 @@ function orderDefaultSlots(
     inProgress.delete(slot);
     ordered.push(slot);
   };
-  for (const slots of slotsByName.values()) {
-    for (const slot of slots) place(slot);
-  }
+  for (const slot of roots) place(slot);
   return ordered;
+}
+
+/** The defaults of the declaration `name` resolves to, which is a struct
+ * before an enum exactly as `resolveNamedType` picks one. A name resolving to
+ * a declaration of an enclosing scope has no slots here. */
+function slotsOfResolvedName(
+  name: string,
+  candidates: {
+    readonly struct: ResolvedCandidate;
+    readonly enum: ResolvedCandidate;
+  },
+): readonly DefaultSlot[] {
+  const { found, declared } =
+    candidates.struct.found !== undefined ? candidates.struct : candidates.enum;
+  const entry = declared.get(name);
+  return found !== undefined &&
+    entry !== undefined &&
+    entry.declaration.name.tokenId === found.name.tokenId
+    ? entry.slots
+    : [];
+}
+
+interface ResolvedCandidate {
+  readonly found: Semantics.StructDecl | Semantics.EnumDecl | undefined;
+  readonly declared: ReadonlyMap<string, DeclaredSlots>;
 }
 
 /** Whether `item` is the struct or enum that won its name's duplicate
