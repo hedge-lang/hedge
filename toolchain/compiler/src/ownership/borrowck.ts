@@ -203,7 +203,15 @@ function arrayStepRelation(a: Projection, b: Projection): StepRelation {
   if (spanA[1] <= spanB[0] || spanB[1] <= spanA[0]) {
     return "disjoint";
   }
-  return a.kind === "Element" && b.kind === "Element" ? "same" : "overlap";
+  if (a.kind === "Element" && b.kind === "Element") {
+    return "same";
+  }
+  return a.kind === "Range" &&
+    b.kind === "Range" &&
+    spanA[0] === spanB[0] &&
+    spanA[1] === spanB[1]
+    ? "same"
+    : "overlap";
 }
 
 function stepRelation(a: Projection, b: Projection): StepRelation {

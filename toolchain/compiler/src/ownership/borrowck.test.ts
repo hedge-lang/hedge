@@ -1164,6 +1164,29 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         }
       `,
     },
+    {
+      name: "two elements destructured from a rest binding of a &mut parameter",
+      source: `
+        fn f(r: &mut [i32; 3]) {
+          let [_, ..rest] = r;
+          let [a, b] = rest;
+          print(*a);
+          print(*b);
+        }
+      `,
+    },
+    {
+      name: "two elements destructured from a rest binding of a local &mut",
+      source: `
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [_, ..rest] = &mut a;
+          let [x, y] = rest;
+          print(*x);
+          print(*y);
+        }
+      `,
+    },
   ])(
     "accepts disjoint positions of one array held at once ($name)",
     ({ source }): void => {
