@@ -977,6 +977,24 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
       ],
     },
     {
+      name: "a plain &mut of a field a reborrow of a sub-binding holds",
+      body: `
+        let mut p = P { a: 1, b: 2 };
+        let P { a, .. } = &mut p;
+        let y = &mut *a;
+        let z = &mut p.a;
+        print(y);
+        print(z);
+      `,
+      conflicts: [
+        {
+          place: "p.a",
+          first: { borrow: "&mut", at: "&mut *a" },
+          second: { borrow: "&mut", at: "&mut p.a" },
+        },
+      ],
+    },
+    {
       name: "a shared borrow of an array whose elements are bound",
       body: `
         let mut a = [1, 2];

@@ -450,6 +450,37 @@ function placeFrom(
   return { place: { ...path, baseId: base?.id }, through: undefined };
 }
 
+/**
+ * A binding destructured out of a borrow of a place (`let P { a, .. } = &mut p;`)
+ * leads to that field of the place, so a reborrow through it is compared
+ * against `p.a`. A plain binding of the whole borrow is excluded for the
+ * reason on `AliasTarget`.
+ */
+function recordBorrowedPlaceAliases(
+  statement: Semantics.LetStatement,
+  operand: Semantics.Expression,
+  scopeStack: ScopeStack,
+  aliases: Map<BindingId, AliasTarget>,
+): void {
+  const place = placeOf(operand);
+  const id =
+    place === undefined
+      ? undefined
+      : resolveScopedName(scopeStack, place.baseName);
+  if (place === undefined || id === undefined || aliases.has(id)) {
+    return;
+  }
+  for (const site of patternBindingSites(statement.pattern, place)) {
+    if (site.path.projections.length > place.projections.length) {
+      aliases.set(site.name.tokenId, {
+        id,
+        baseName: place.baseName,
+        prefix: site.path.projections,
+      });
+    }
+  }
+}
+
 function recordAliases(
   statement: Semantics.LetStatement,
   scopeStack: ScopeStack,
@@ -459,6 +490,10 @@ function recordAliases(
     return;
   }
   const init = statement.initializer.value;
+  if (init.kind === "ReferenceExpression") {
+    recordBorrowedPlaceAliases(statement, init.operand, scopeStack, aliases);
+    return;
+  }
   if (init.kind !== "PathExpression" || init.type.kind !== "ReferenceType") {
     return;
   }
