@@ -4100,7 +4100,7 @@ function bindPatternName(
 ): JSIM.Statement {
   const borrowsMut = ctx.patternBindings.mutRef && !byRef;
   const boundValue: JSIM.Expression =
-    (byRef && mutable) || borrowsMut
+    ((byRef && mutable) || borrowsMut) && !isMutableDynReference(name.type)
       ? { kind: "RefCellExpression", place: valueExpr }
       : valueExpr;
   return declarePatternBinding(
@@ -4758,6 +4758,14 @@ function parseAssignStatement(
       ),
     ),
   };
+}
+
+function isMutableDynReference(type: Semantics.Type): boolean {
+  return (
+    type.kind === "ReferenceType" &&
+    type.mutable &&
+    type.referent.kind === "DynType"
+  );
 }
 
 /** A `&mut dyn` is the `dyn` box itself (see `parseMutableReferenceExpression`),

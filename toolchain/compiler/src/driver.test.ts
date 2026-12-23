@@ -5166,6 +5166,130 @@ describe("shared binding of a &mut dyn initializer", (): void => {
   });
 });
 
+describe("a dyn binding destructured out of a &mut", (): void => {
+  const PRELUDE = `
+    trait T { fn draw(&self); }
+    struct S { a: i32 }
+    impl T for S {
+      fn draw(&self) { print(self.a); }
+    }
+    struct H { d: dyn T }
+    enum W { Only(dyn T) }
+  `;
+
+  it.each([
+    {
+      name: "an array element of a let",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        let [x] = &mut xs;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "two array elements of a let",
+      body: `
+        let mut xs: [dyn T; 2] = [S { a: 1 }, S { a: 2 }];
+        let [x, y] = &mut xs;
+        x.draw();
+        y.draw();
+      `,
+      expected: ["1", "2"],
+    },
+    {
+      name: "a struct field of a let",
+      body: `
+        let mut h = H { d: S { a: 1 } };
+        let H { d } = &mut h;
+        d.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "a variant payload of a let",
+      body: `
+        let mut w = W::Only(S { a: 1 });
+        let W::Only(x) = &mut w;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "an explicit &mut element of a let",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        let [&mut x] = &mut xs;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "an array element of a match arm",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        match &mut xs {
+          [x] => x.draw(),
+        }
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "a variant payload of a match arm",
+      body: `
+        let mut w = W::Only(S { a: 1 });
+        match &mut w {
+          W::Only(x) => x.draw(),
+        }
+      `,
+      expected: ["1"],
+    },
+  ])(
+    "runs a method call on the binding ($name)",
+    ({ body, expected }): void => {
+      const js = emittedJs(`${PRELUDE} fn main() { ${body} }`);
+      expect(runEmittedJs(js)).toEqual(expected);
+    },
+  );
+
+  it("runs a method call on a binding destructured from a &mut parameter", (): void => {
+    const js = emittedJs(`${PRELUDE}
+      fn f(r: &mut [dyn T; 1]) {
+        let [x] = r;
+        x.draw();
+      }
+      fn main() {
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        f(&mut xs);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["1"]);
+  });
+
+  it.each([
+    {
+      name: "an implicit element of a shared reference",
+      pattern: "let [x] = &xs;",
+    },
+    {
+      name: "an explicit & element of a &mut",
+      pattern: "let [&x] = &mut xs;",
+    },
+  ])(
+    "still runs a method call on a shared binding ($name)",
+    ({ pattern }): void => {
+      const js = emittedJs(`${PRELUDE}
+        fn main() {
+          let mut xs: [dyn T; 1] = [S { a: 1 }];
+          ${pattern}
+          x.draw();
+        }
+      `);
+      expect(runEmittedJs(js)).toEqual(["1"]);
+    },
+  );
+});
+
 describe("assigning through a rest binding of a &mut array", (): void => {
   it("reads back what a let binding was assigned", (): void => {
     const js = emittedJs(`
