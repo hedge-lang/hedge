@@ -16,7 +16,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import { parseSync } from "oxc-parser";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const COQDIR = join(REPO_ROOT, "formal", "coq");
@@ -29,61 +29,98 @@ const CONFORMANCE_INDEX = join(
 );
 
 // ---------------------------------------------------------------------------
-// Parse proofRefs out of conformance-index.ts via the TS compiler API. Each
+// Parse proofRefs out of conformance-index.ts via oxc-parser. Each
 // conformance rule is an object literal with sibling `id` and `proofRefs`
 // properties, so scoping the lookup to one object literal's own properties
 // (rather than a regex spanning multiple rules) can't cross rule boundaries.
 // ---------------------------------------------------------------------------
-function findProperty(
-  obj: ts.ObjectLiteralExpression,
-  name: string,
-): ts.PropertyAssignment | undefined {
+interface AstNode {
+  readonly type?: unknown;
+  readonly properties?: unknown;
+  readonly elements?: unknown;
+  readonly computed?: unknown;
+  readonly key?: unknown;
+  readonly value?: unknown;
+  readonly name?: unknown;
+  readonly [field: string]: unknown;
+}
+
+function isRecord(value: unknown): value is AstNode {
+  return typeof value === "object" && value !== null;
+}
+
+function stringLiteral(node: unknown): string | undefined {
+  return isRecord(node) &&
+    node.type === "Literal" &&
+    typeof node.value === "string"
+    ? node.value
+    : undefined;
+}
+
+function findProperty(obj: AstNode, name: string): unknown {
+  if (!Array.isArray(obj.properties)) {
+    return undefined;
+  }
   for (const prop of obj.properties) {
     if (
-      ts.isPropertyAssignment(prop) &&
-      ts.isIdentifier(prop.name) &&
-      prop.name.text === name
+      isRecord(prop) &&
+      prop.type === "Property" &&
+      !prop.computed &&
+      isRecord(prop.key) &&
+      prop.key.type === "Identifier" &&
+      prop.key.name === name
     ) {
-      return prop;
+      return prop.value;
     }
   }
   return undefined;
+}
+
+function proofRefsOfRule(
+  obj: AstNode,
+): readonly [string, string[]] | undefined {
+  const id = stringLiteral(findProperty(obj, "id"));
+  const refsNode = findProperty(obj, "proofRefs");
+  if (id === undefined || !isRecord(refsNode)) {
+    return undefined;
+  }
+  if (
+    refsNode.type !== "ArrayExpression" ||
+    !Array.isArray(refsNode.elements)
+  ) {
+    return undefined;
+  }
+  const refs = refsNode.elements.flatMap((el: unknown) => {
+    const text = stringLiteral(el);
+    return text === undefined ? [] : [text];
+  });
+  return refs.length > 0 ? [id, refs] : undefined;
 }
 
 export function extractProofRefs(
   source: string,
   fileName: string = "conformance-index.ts",
 ): Map<string, string[]> {
-  const sourceFile = ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-  );
   const result = new Map<string, string[]>();
 
-  function visit(node: ts.Node): void {
-    if (ts.isObjectLiteralExpression(node)) {
-      const idProp = findProperty(node, "id");
-      const proofRefsProp = findProperty(node, "proofRefs");
-      if (
-        idProp !== undefined &&
-        ts.isStringLiteral(idProp.initializer) &&
-        proofRefsProp !== undefined &&
-        ts.isArrayLiteralExpression(proofRefsProp.initializer)
-      ) {
-        const refs = proofRefsProp.initializer.elements
-          .filter(ts.isStringLiteral)
-          .map((el) => el.text);
-        if (refs.length > 0) {
-          result.set(idProp.initializer.text, refs);
-        }
+  function visit(node: unknown): void {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (!isRecord(node)) {
+      return;
+    }
+    if (node.type === "ObjectExpression") {
+      const entry = proofRefsOfRule(node);
+      if (entry !== undefined) {
+        result.set(entry[0], entry[1]);
       }
     }
-    ts.forEachChild(node, visit);
+    Object.values(node).forEach(visit);
   }
 
-  visit(sourceFile);
+  visit(parseSync(fileName, source).program);
   return result;
 }
 
