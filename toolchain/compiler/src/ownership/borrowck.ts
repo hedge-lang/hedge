@@ -366,8 +366,8 @@ interface Borrow {
   readonly declIndex: number;
   /** The token ID of the reference, used for diagnostics. */
   readonly tokenId: number;
-  /** The reference binding this borrow was taken through (`&mut *a` where `a` was destructured out of `r`), which it never conflicts with: it reborrows what that binding already holds. */
-  readonly through: BindingId | undefined;
+  /** The reference bindings this borrow was taken through (`&mut *c` where `c` copies `a`, destructured out of `r`), which it never conflicts with: it reborrows what each already holds. */
+  readonly through: readonly BindingId[];
 }
 
 /** Lexical scope stack for resolving a borrow's base name to the `BindingId` it refers to at that point; innermost frame wins (mirrors `move-check.ts`'s own `resolve`/`registerBinding`). */
@@ -415,6 +415,8 @@ interface AliasTarget {
   readonly id: BindingId;
   readonly baseName: string;
   readonly prefix: readonly Projection[];
+  /** The bindings this reference derives from, itself included: a copy's reborrow is still a reborrow of what the binding it was copied from holds. */
+  readonly holders: readonly BindingId[];
 }
 
 /** A borrow's root binding, plus the alias it dereferences to when that root is a reference binding. */
@@ -431,7 +433,7 @@ interface ResolvedBase {
 function placeFrom(
   path: PlacePath,
   base: ResolvedBase | undefined,
-): { readonly place: Place; readonly through: BindingId | undefined } {
+): { readonly place: Place; readonly through: readonly BindingId[] } {
   const alias = base?.alias;
   if (
     base !== undefined &&
@@ -444,10 +446,10 @@ function placeFrom(
         projections: [...alias.prefix, ...path.projections.slice(1)],
         baseId: alias.id,
       },
-      through: base.id,
+      through: alias.holders,
     };
   }
-  return { place: { ...path, baseId: base?.id }, through: undefined };
+  return { place: { ...path, baseId: base?.id }, through: [] };
 }
 
 /**
@@ -476,6 +478,7 @@ function recordBorrowedPlaceAliases(
         id,
         baseName: place.baseName,
         prefix: site.path.projections,
+        holders: [site.name.tokenId],
       });
     }
   }
@@ -510,6 +513,7 @@ function recordAliases(
     id,
     baseName: name,
     prefix: [{ kind: "Deref" }],
+    holders: [],
   };
   for (const site of patternBindingSites(statement.pattern, {
     baseName: name,
@@ -518,6 +522,7 @@ function recordAliases(
     aliases.set(site.name.tokenId, {
       ...source,
       prefix: [...source.prefix, ...site.path.projections],
+      holders: [...source.holders, site.name.tokenId],
     });
   }
 }
@@ -1788,7 +1793,7 @@ function borrowsConflict(
   if (sameStatementAsTransient(a, b)) {
     return false;
   }
-  if (a.through === b.bindingId || b.through === a.bindingId) {
+  if (a.through.includes(b.bindingId) || b.through.includes(a.bindingId)) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
