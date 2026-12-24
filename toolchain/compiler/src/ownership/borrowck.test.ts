@@ -1319,6 +1319,19 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         }
       `,
     },
+    {
+      name: "a reborrow through an element of an explicit reborrow of a rest binding and a later element of the source",
+      source: `
+        fn f(r: &mut [i32; 3]) {
+          let [_, ..rest] = r;
+          let [b, _] = &mut *rest;
+          let y = &mut *b;
+          let [_, _, c] = r;
+          print(*y);
+          print(*c);
+        }
+      `,
+    },
   ])(
     "accepts disjoint positions of one array held at once ($name)",
     ({ source }): void => {
@@ -1341,6 +1354,27 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
       conflictMessage(source, {
         place: "r[1]",
         first: { borrow: "&mut", at: "b, _] = rest" },
+        second: { borrow: "&mut", at: "c, _] = r" },
+      }),
+    ]);
+  });
+
+  it("rejects a reborrow through an element of an explicit reborrow of a rest binding overlapping the same source element", (): void => {
+    const source = `
+      fn f(r: &mut [i32; 3]) {
+        let [_, ..rest] = r;
+        let [b, _] = &mut *rest;
+        let y = &mut *b;
+        let [_, c, _] = r;
+        print(*y);
+        print(*c);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r[1]",
+        first: { borrow: "&mut", at: "&mut *b" },
         second: { borrow: "&mut", at: "c, _] = r" },
       }),
     ]);

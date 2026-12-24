@@ -534,7 +534,10 @@ function recordBorrowedPlaceAliases(
       aliases.set(site.name.tokenId, {
         id: source?.id ?? operandId,
         baseName: place.baseName,
-        prefix: site.path.projections,
+        prefix: joinProjections(
+          place.projections,
+          site.path.projections.slice(place.projections.length),
+        ),
         holders: [...(source?.holders ?? []), site.name.tokenId],
       });
     }
