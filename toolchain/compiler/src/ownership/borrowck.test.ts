@@ -1282,12 +1282,69 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         }
       `,
     },
+    {
+      name: "an element of a rest binding and a later element of the source",
+      source: `
+        fn f(r: &mut [i32; 3]) {
+          let [_, ..rest] = r;
+          let [b, _] = rest;
+          let [_, _, c] = r;
+          print(*b);
+          print(*c);
+        }
+      `,
+    },
+    {
+      name: "an element of a rest binding and an earlier element of the source",
+      source: `
+        fn f(r: &mut [i32; 3]) {
+          let [_, ..rest] = r;
+          let [_, b] = rest;
+          let [a, _, _] = r;
+          print(*b);
+          print(*a);
+        }
+      `,
+    },
+    {
+      name: "an element of a rest of a rest and an element before it",
+      source: `
+        fn f(r: &mut [i32; 4]) {
+          let [_, ..mid] = r;
+          let [_, ..inner] = mid;
+          let [x, _] = inner;
+          let [_, y, _, _] = r;
+          print(*x);
+          print(*y);
+        }
+      `,
+    },
   ])(
     "accepts disjoint positions of one array held at once ($name)",
     ({ source }): void => {
       expect(check(source)).toEqual([]);
     },
   );
+
+  it("rejects an element of a rest binding overlapping the same element of the source", (): void => {
+    const source = `
+      fn f(r: &mut [i32; 3]) {
+        let [_, ..rest] = r;
+        let [b, _] = rest;
+        let [_, c, _] = r;
+        print(*b);
+        print(*c);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r[1]",
+        first: { borrow: "&mut", at: "b, _] = rest" },
+        second: { borrow: "&mut", at: "c, _] = r" },
+      }),
+    ]);
+  });
 
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");

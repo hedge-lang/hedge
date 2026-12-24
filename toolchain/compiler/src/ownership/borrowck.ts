@@ -419,6 +419,43 @@ interface AliasTarget {
   readonly holders: readonly BindingId[];
 }
 
+/**
+ * `head` followed by `tail`, with a trailing `Range` of `head` folded into the
+ * first step of `tail`: an `Element` or `Range` of a rest binding is a position
+ * of the array it was sliced from, so it must be comparable with the source's
+ * own positions rather than stop at the whole range.
+ */
+function joinProjections(
+  head: readonly Projection[],
+  tail: readonly Projection[],
+): readonly Projection[] {
+  const last = head.at(-1);
+  const first = tail[0];
+  if (last?.kind !== "Range" || first === undefined) {
+    return [...head, ...tail];
+  }
+  const rest = tail.slice(1);
+  if (first.kind === "Element") {
+    return [
+      ...head.slice(0, -1),
+      { kind: "Element", position: last.start + first.position },
+      ...rest,
+    ];
+  }
+  if (first.kind === "Range") {
+    return [
+      ...head.slice(0, -1),
+      {
+        kind: "Range",
+        start: last.start + first.start,
+        end: last.start + first.end,
+      },
+      ...rest,
+    ];
+  }
+  return [...head, ...tail];
+}
+
 /** A borrow's root binding, plus the alias it dereferences to when that root is a reference binding. */
 interface ResolvedBase {
   readonly id: BindingId;
@@ -443,7 +480,7 @@ function placeFrom(
     return {
       place: {
         baseName: alias.baseName,
-        projections: [...alias.prefix, ...path.projections.slice(1)],
+        projections: joinProjections(alias.prefix, path.projections.slice(1)),
         baseId: alias.id,
       },
       through: alias.holders,
@@ -462,7 +499,7 @@ function placeThroughAlias(
   }
   return {
     baseName: alias.baseName,
-    projections: [...alias.prefix, ...path.projections.slice(1)],
+    projections: joinProjections(alias.prefix, path.projections.slice(1)),
   };
 }
 
@@ -541,7 +578,7 @@ function recordAliases(
   })) {
     aliases.set(site.name.tokenId, {
       ...source,
-      prefix: [...source.prefix, ...site.path.projections],
+      prefix: joinProjections(source.prefix, site.path.projections),
       holders: [...source.holders, site.name.tokenId],
     });
   }
