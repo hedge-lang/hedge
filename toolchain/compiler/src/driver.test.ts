@@ -5415,6 +5415,36 @@ describe("assigning through a rest binding of a &mut array", (): void => {
     expect(runEmittedJs(js)).toEqual(["8", "9"]);
   });
 
+  it.each([
+    {
+      name: "a shorter array",
+      value: "[8]",
+      message: "type mismatch: expected `[i32; 2]`, found `[i32; 1]`",
+    },
+    {
+      name: "a longer array",
+      value: "[8, 9, 7]",
+      message: "type mismatch: expected `[i32; 2]`, found `[i32; 3]`",
+    },
+    {
+      name: "an array of another element type",
+      value: "[true, false]",
+      message: "array element type mismatch: expected `i32`, found `bool`",
+    },
+  ])(
+    "rejects assigning $name through a rest binding",
+    ({ value, message }): void => {
+      const result = compile(`
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [_, ..rest] = &mut a;
+          *rest = ${value};
+        }
+      `);
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([message]);
+    },
+  );
+
   it("still writes an element of a rest binding to the source array", (): void => {
     const js = emittedJs(`
       fn main() {
