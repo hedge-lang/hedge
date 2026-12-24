@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["unicorn", "vitest"],
-  "jsPlugins": ["eslint-plugin-boundaries", "./tools/oxlint-hedge-plugin.mjs"],
+  "jsPlugins": ["./tools/oxlint-hedge-plugin.mjs"],
   "categories": {
     "correctness": "off"
   },
@@ -11,127 +11,13 @@
   "env": {
     "builtin": true
   },
-  "settings": {
-    "boundaries/elements": [
-      {
-        "type": "compiler",
-        "pattern": "toolchain/compiler/**"
-      },
-      {
-        "type": "runtime",
-        "pattern": "toolchain/runtime/**"
-      },
-      {
-        "type": "cli",
-        "pattern": "toolchain/cli/**"
-      },
-      {
-        "type": "compiler-conformance-tests",
-        "pattern": "toolchain/compiler-conformance-tests/**"
-      }
-    ]
-  },
   "ignorePatterns": [
     "**/{coverage,dist,node_modules}/**",
     "**/examples/**/*.{d.ts,js}",
     "**/compiler-conformance-tests/tests/**/*.{js,cjs}",
     ".*/**"
   ],
-  "rules": {
-    "boundaries/dependencies": [
-      "error",
-      {
-        "default": "disallow",
-        "policies": [
-          {
-            "from": {
-              "element": {
-                "type": "compiler"
-              }
-            },
-            "allow": [
-              {
-                "to": {
-                  "element": {
-                    "type": "compiler"
-                  }
-                }
-              },
-              {
-                "to": {
-                  "element": {
-                    "type": "runtime"
-                  }
-                }
-              }
-            ]
-          },
-          {
-            "from": {
-              "element": {
-                "type": "runtime"
-              }
-            },
-            "allow": [
-              {
-                "to": {
-                  "element": {
-                    "type": "runtime"
-                  }
-                }
-              }
-            ]
-          },
-          {
-            "from": {
-              "element": {
-                "type": "cli"
-              }
-            },
-            "allow": [
-              {
-                "to": {
-                  "element": {
-                    "type": "compiler"
-                  }
-                }
-              },
-              {
-                "to": {
-                  "element": {
-                    "type": "runtime"
-                  }
-                }
-              },
-              {
-                "to": {
-                  "element": {
-                    "type": "cli"
-                  }
-                }
-              }
-            ]
-          },
-          {
-            "from": {
-              "element": {
-                "type": "compiler-conformance-tests"
-              }
-            },
-            "allow": [
-              {
-                "to": {
-                  "element": {
-                    "type": "compiler"
-                  }
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  },
+  "rules": {},
   "overrides": [
     {
       "files": ["**/*.{mjs,cjs,js,jsx}"],

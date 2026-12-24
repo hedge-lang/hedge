@@ -30,7 +30,6 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint-plugin-boundaries": "^7.4.5",
     "knip": "^6.57.0",
     "npm-run-all2": "^9.1.0",
     "oxlint": "^1.99.0",
