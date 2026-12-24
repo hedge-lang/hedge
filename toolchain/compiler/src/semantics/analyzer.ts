@@ -10102,7 +10102,7 @@ function arithmeticOperandResolves(
 }
 
 /** The same-type-or-record tail of `checkArithmeticOrBitwiseOperands`, split
- * out purely to keep that function's own branch count under the ESLint
+ * out purely to keep that function's own branch count under the lint
  * complexity cap - see its own doc comment for what each branch means. A
  * single leading guard clause (rather than testing `isLeftTypeValid`/
  * `isRightTypeValid` separately in each of the two branches below) keeps

@@ -208,7 +208,7 @@ interface LeadingReceiverResult {
 /**
  * Consumes a leading receiver, if present, along with the comma that must
  * separate it from any following `Param`. Split out of `parseParams` to keep
- * that function under ESLint's complexity ceiling.
+ * that function under the lint complexity ceiling.
  */
 function parseLeadingReceiver(
   tokens: readonly Token[],
