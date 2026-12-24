@@ -602,6 +602,35 @@ function walkStatementForBorrowBases(
   }
 }
 
+function walkIfLetThenBranch(
+  condition: Semantics.LetExpression,
+  thenBranch: Semantics.Block,
+  scopeStack: ScopeStack,
+  resolved: Map<BorrowSite, ResolvedBase>,
+  aliases: Map<BindingId, AliasTarget>,
+): void {
+  // The condition's own scrutinee base is recorded against the
+  // `LetExpression` itself - needed when its pattern carries a
+  // `&`/`&mut` sub-binding (see `collectRefBorrowsFromPattern`).
+  const { scrutinee } = condition;
+  recordScrutineeBase(
+    scrutinee.kind === "ReferenceExpression" ? scrutinee.operand : scrutinee,
+    condition,
+    scopeStack,
+    resolved,
+    aliases,
+  );
+  // Pattern bindings must resolve inside thenBranch - pushed here,
+  // popped before elseBranch, so a borrow of one resolves its base
+  // correctly instead of silently failing.
+  scopeStack.push(new Map<string, BindingId>());
+  for (const declaration of declarationsOf(condition.pattern)) {
+    registerScopedName(scopeStack, declaration.name, declaration.id);
+  }
+  walkScopeForBorrowBases(thenBranch, scopeStack, resolved, aliases);
+  scopeStack.pop();
+}
+
 /**
  * Only statement-position `if`/nested `{ }` introduce lexical scope that
  * `collectBorrowsFromGraph`'s own CFG-block scan can see (see
@@ -616,33 +645,13 @@ function walkStatementPositionExpression(
 ): void {
   if (expression.kind === "IfExpression") {
     if (expression.condition.kind === "LetExpression") {
-      // The condition's own scrutinee base is recorded against the
-      // `LetExpression` itself - needed when its pattern carries a
-      // `&`/`&mut` sub-binding (see `collectRefBorrowsFromPattern`).
-      const { scrutinee } = expression.condition;
-      recordScrutineeBase(
-        scrutinee.kind === "ReferenceExpression"
-          ? scrutinee.operand
-          : scrutinee,
+      walkIfLetThenBranch(
         expression.condition,
-        scopeStack,
-        resolved,
-        aliases,
-      );
-      // Pattern bindings must resolve inside thenBranch - pushed here,
-      // popped before elseBranch, so a borrow of one resolves its base
-      // correctly instead of silently failing.
-      scopeStack.push(new Map<string, BindingId>());
-      for (const declaration of declarationsOf(expression.condition.pattern)) {
-        registerScopedName(scopeStack, declaration.name, declaration.id);
-      }
-      walkScopeForBorrowBases(
         expression.thenBranch,
         scopeStack,
         resolved,
         aliases,
       );
-      scopeStack.pop();
     } else {
       walkScopeForBorrowBases(
         expression.thenBranch,
