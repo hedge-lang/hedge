@@ -1,3 +1,5 @@
+import path from "node:path";
+
 const MUTATED_ROOTS = /^(ast|node|expr|stmt)$/;
 
 function annotated(param) {
@@ -54,6 +56,58 @@ export default {
           FunctionExpression: check,
           TSDeclareFunction: check,
           TSEmptyBodyFunctionExpression: check,
+        };
+      },
+    },
+    "package-boundaries": {
+      meta: { schema: [{ type: "object" }] },
+      create(context) {
+        const { packages, allow } = context.options[0];
+        const toPosix = (p) => p.split(path.sep).join("/");
+        const packageOfPath = (file) => {
+          const match = /(?:^|\/)toolchain\/([^/]+)\//.exec(toPosix(file));
+          return match !== null && match[1] in packages ? match[1] : undefined;
+        };
+        const packageOfSpecifier = (specifier, dir) => {
+          if (specifier.startsWith(".")) {
+            return packageOfPath(path.resolve(dir, specifier) + "/");
+          }
+          return Object.keys(packages).find(
+            (name) =>
+              specifier === packages[name] ||
+              specifier.startsWith(packages[name] + "/"),
+          );
+        };
+        const from = packageOfPath(context.filename);
+        if (from === undefined) {
+          return {};
+        }
+        const dir = path.dirname(context.filename);
+        const check = (source) => {
+          if (typeof source?.value !== "string") {
+            return;
+          }
+          const to = packageOfSpecifier(source.value, dir);
+          if (to !== undefined && to !== from && !allow[from].includes(to)) {
+            context.report({
+              node: source,
+              message: `toolchain/${from} must not depend on toolchain/${to}.`,
+            });
+          }
+        };
+        return {
+          ImportDeclaration: (node) => check(node.source),
+          ExportAllDeclaration: (node) => check(node.source),
+          ExportNamedDeclaration: (node) => check(node.source),
+          ImportExpression: (node) => check(node.source),
+          CallExpression(node) {
+            if (
+              node.callee.type === "Identifier" &&
+              node.callee.name === "require"
+            ) {
+              check(node.arguments[0]);
+            }
+          },
         };
       },
     },
