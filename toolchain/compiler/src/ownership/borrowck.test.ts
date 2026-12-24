@@ -976,6 +976,46 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it("rejects a plain &mut of a field a reborrow of a sub-binding destructured through another sub-binding holds", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      struct Q { p: P }
+      fn f(r: &mut Q) {
+        let Q { p } = r;
+        let P { a, .. } = &mut *p;
+        let y = &mut *a;
+        let z = &mut r.p.a;
+        print(*y);
+        print(*z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r.p.a",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut r.p.a" },
+      }),
+    ]);
+  });
+
+  it("accepts a reborrow through a sub-binding destructured through another sub-binding while a disjoint field is borrowed", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      struct Q { p: P }
+      fn f(r: &mut Q) {
+        let Q { p } = r;
+        let P { a, .. } = &mut *p;
+        let y = &mut *a;
+        let z = &mut r.p.b;
+        print(*y);
+        print(*z);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   const overlapRows: readonly OverlapRow[] = [
     {
       name: "a shared borrow taken before destructuring with explicit & sub-bindings",

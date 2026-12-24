@@ -452,6 +452,20 @@ function placeFrom(
   return { place: { ...path, baseId: base?.id }, through: [] };
 }
 
+/** `path` with the dereference of its aliased root replaced by where that alias leads; a path that does not dereference the root (the reference binding itself) has no such place. */
+function placeThroughAlias(
+  path: PlacePath,
+  alias: AliasTarget,
+): PlacePath | undefined {
+  if (path.projections[0]?.kind !== "Deref") {
+    return undefined;
+  }
+  return {
+    baseName: alias.baseName,
+    projections: [...alias.prefix, ...path.projections.slice(1)],
+  };
+}
+
 /**
  * A binding destructured out of a borrow of a place (`let P { a, .. } = &mut p;`)
  * leads to that field of the place, so a reborrow through it is compared
@@ -464,21 +478,27 @@ function recordBorrowedPlaceAliases(
   scopeStack: ScopeStack,
   aliases: Map<BindingId, AliasTarget>,
 ): void {
-  const place = placeOf(operand);
-  const id =
-    place === undefined
+  const operandPath = placeOf(operand);
+  const operandId =
+    operandPath === undefined
       ? undefined
-      : resolveScopedName(scopeStack, place.baseName);
-  if (place === undefined || id === undefined || aliases.has(id)) {
+      : resolveScopedName(scopeStack, operandPath.baseName);
+  if (operandPath === undefined || operandId === undefined) {
+    return;
+  }
+  const source = aliases.get(operandId);
+  const place =
+    source === undefined ? operandPath : placeThroughAlias(operandPath, source);
+  if (place === undefined) {
     return;
   }
   for (const site of patternBindingSites(statement.pattern, place)) {
     if (site.path.projections.length > place.projections.length) {
       aliases.set(site.name.tokenId, {
-        id,
+        id: source?.id ?? operandId,
         baseName: place.baseName,
         prefix: site.path.projections,
-        holders: [site.name.tokenId],
+        holders: [...(source?.holders ?? []), site.name.tokenId],
       });
     }
   }
