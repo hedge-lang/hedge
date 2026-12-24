@@ -29,7 +29,7 @@ Encode what can be mechanical, so tooling enforces the standard where possible:
 
 - `tsconfig`: `strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`,
   `exactOptionalPropertyTypes`.
-- ESLint: switch-exhaustiveness, no `any`, no non-null assertions, and restriction
+- oxlint: switch-exhaustiveness, no `any`, no non-null assertions, and restriction
   of the type-level features listed above.
 
 ## Rationale
