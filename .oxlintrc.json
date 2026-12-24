@@ -180,6 +180,7 @@
         "no-sparse-arrays": "error",
         "no-this-before-super": "error",
         "no-unassigned-vars": "error",
+        "no-unexpected-multiline": "error",
         "no-undef": "error",
         "no-unreachable": "error",
         "no-unsafe-finally": "error",
@@ -321,7 +322,8 @@
         "no-param-reassign": "error",
         "max-params": ["error", 7],
         "typescript/consistent-type-imports": "error",
-        "typescript/explicit-function-return-type": "error"
+        "typescript/explicit-function-return-type": "error",
+        "hedge/typedef": "error"
       },
       "plugins": ["typescript"]
     },
