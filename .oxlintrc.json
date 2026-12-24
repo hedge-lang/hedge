@@ -289,6 +289,22 @@
               {
                 "group": ["node:*"],
                 "message": "Node built-in - the compiler must stay platform-agnostic. Move file/process/CLI concerns to toolchain/cli."
+              },
+              {
+                "group": [
+                  "@hedge-lang/cli",
+                  "@hedge-lang/cli/*",
+                  "../**/cli/src/**"
+                ],
+                "message": "toolchain/compiler must not depend on toolchain/cli."
+              },
+              {
+                "group": [
+                  "@hedge-lang/compiler-conformance-tests",
+                  "@hedge-lang/compiler-conformance-tests/*",
+                  "../**/compiler-conformance-tests/src/**"
+                ],
+                "message": "toolchain/compiler must not depend on toolchain/compiler-conformance-tests."
               }
             ]
           }
@@ -296,6 +312,98 @@
         "complexity": ["error", 12],
         "hedge/no-ast-mutation": "error",
         "hedge/no-type-assertion": "error"
+      }
+    },
+    {
+      "files": ["toolchain/runtime/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@hedge-lang/compiler",
+                  "@hedge-lang/compiler/*",
+                  "../**/compiler/src/**"
+                ],
+                "message": "toolchain/runtime must not depend on toolchain/compiler."
+              },
+              {
+                "group": [
+                  "@hedge-lang/cli",
+                  "@hedge-lang/cli/*",
+                  "../**/cli/src/**"
+                ],
+                "message": "toolchain/runtime must not depend on toolchain/cli."
+              },
+              {
+                "group": [
+                  "@hedge-lang/compiler-conformance-tests",
+                  "@hedge-lang/compiler-conformance-tests/*",
+                  "../**/compiler-conformance-tests/src/**"
+                ],
+                "message": "toolchain/runtime must not depend on toolchain/compiler-conformance-tests."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["toolchain/cli/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@hedge-lang/compiler-conformance-tests",
+                  "@hedge-lang/compiler-conformance-tests/*",
+                  "../**/compiler-conformance-tests/src/**"
+                ],
+                "message": "toolchain/cli must not depend on toolchain/compiler-conformance-tests."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["toolchain/compiler-conformance-tests/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@hedge-lang/runtime",
+                  "@hedge-lang/runtime/*",
+                  "../**/runtime/src/**"
+                ],
+                "message": "toolchain/compiler-conformance-tests must not depend on toolchain/runtime."
+              },
+              {
+                "group": [
+                  "@hedge-lang/cli",
+                  "@hedge-lang/cli/*",
+                  "../**/cli/src/**"
+                ],
+                "message": "toolchain/compiler-conformance-tests must not depend on toolchain/cli."
+              },
+              {
+                "group": [
+                  "@hedge-lang/compiler-conformance-tests",
+                  "@hedge-lang/compiler-conformance-tests/*",
+                  "../**/compiler-conformance-tests/src/**"
+                ],
+                "message": "toolchain/compiler-conformance-tests must not depend on toolchain/compiler-conformance-tests."
+              }
+            ]
+          }
+        ]
       }
     }
   ]
