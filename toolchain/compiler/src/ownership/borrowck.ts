@@ -1612,16 +1612,16 @@ function pushLetPatternBorrows(
   if (scrutinee === undefined) {
     return;
   }
-  const plain = isPlainBinding(statement.pattern);
+  const base = baseIds.get(statement);
+  const copiesAliasedReference =
+    initializer.value.kind !== "ReferenceExpression" &&
+    base?.alias !== undefined;
+  const plain = isPlainBinding(statement.pattern) && !copiesAliasedReference;
   pushPatternBorrows(
     borrows,
     statement.pattern,
     plain ? { ...scrutinee, implicitMutable: undefined } : scrutinee,
-    {
-      blockId: block.id,
-      declIndex: index,
-      base: baseIds.get(statement),
-    },
+    { blockId: block.id, declIndex: index, base },
   );
 }
 

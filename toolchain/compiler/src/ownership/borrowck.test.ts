@@ -1464,6 +1464,60 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a plain &mut of a field while a copy of the sub-binding holding it is live", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let P { a, .. } = r;
+        let c = a;
+        let z = &mut r.a;
+        print(*c);
+        print(*z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r.a",
+        first: { borrow: "&mut", at: "c = a;" },
+        second: { borrow: "&mut", at: "&mut r.a" },
+      }),
+    ]);
+  });
+
+  it.each([
+    {
+      name: "a disjoint field",
+      body: `
+        let P { a, .. } = r;
+        let c = a;
+        let z = &mut r.b;
+        print(*c);
+        print(*z);
+      `,
+    },
+    {
+      name: "a field borrowed after the copy's last use",
+      body: `
+        let P { a, .. } = r;
+        let c = a;
+        print(*c);
+        let z = &mut r.a;
+        print(*z);
+      `,
+    },
+  ])(
+    "accepts a copy of a sub-binding next to a borrow of $name",
+    ({ body }): void => {
+      const diagnostics = check(`
+        struct P { a: i32, b: i32 }
+        fn f(r: &mut P) { ${body} }
+        fn main() {}
+      `);
+      expect(diagnostics).toEqual([]);
+    },
+  );
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
