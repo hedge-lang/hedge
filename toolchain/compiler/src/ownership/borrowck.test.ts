@@ -1914,6 +1914,38 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a &mut destructuring that binds no names while a shared borrow of the same array is live", (): void => {
+    const source = `
+      fn f() {
+        let mut a = [1, 2];
+        let s = &a;
+        let [_, _] = &mut a;
+        print(s);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "a",
+        first: { borrow: "&", at: "&a" },
+        second: { borrow: "&mut", at: "&mut a" },
+      }),
+    ]);
+  });
+
+  it("accepts a &mut destructuring that binds no names once an earlier shared borrow of the array is no longer used", (): void => {
+    const diagnostics = check(`
+      fn f() {
+        let mut a = [1, 2];
+        let s = &a;
+        print(s);
+        let [_, _] = &mut a;
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

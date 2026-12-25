@@ -1828,8 +1828,8 @@ function pushExplicitReferenceBorrow(
   const declarations = declarationsOf(statement.pattern);
   const declaration = declarations[0];
   if (
-    declaration === undefined ||
-    (!destructuring && declarations.length !== 1)
+    !destructuring &&
+    (declaration === undefined || declarations.length !== 1)
   ) {
     return;
   }
@@ -1841,6 +1841,10 @@ function pushExplicitReferenceBorrow(
   if (init.kind !== "ReferenceExpression") {
     return;
   }
+  const holder =
+    destructuring || declaration === undefined
+      ? { name: TRANSIENT_BORROW_NAME, id: init.tokenId }
+      : { name: declaration.name, id: declaration.id };
   const path = placeOf(init.operand);
   if (path === undefined) {
     return;
@@ -1855,9 +1859,9 @@ function pushExplicitReferenceBorrow(
     : capabilityDecision(init.operand, true);
   for (const { place, through } of placesFrom(path, baseIds.get(statement))) {
     borrows.push({
-      name: destructuring ? TRANSIENT_BORROW_NAME : declaration.name,
-      bindingId: destructuring ? init.tokenId : declaration.id,
-      loanId: destructuring ? init.tokenId : declaration.id,
+      name: holder.name,
+      bindingId: holder.id,
+      loanId: holder.id,
       place,
       capability,
       mutable: init.mutable,
