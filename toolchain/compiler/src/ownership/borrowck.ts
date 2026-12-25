@@ -514,25 +514,17 @@ function recordBorrowedPlaceAliases(
   operand: Semantics.Expression,
   scopeStack: ScopeStack,
   aliases: Map<BindingId, AliasTarget>,
+  keep: (site: PatternBindingSite) => boolean,
 ): void {
-  const operandPath = placeOf(operand);
-  const operandId =
-    operandPath === undefined
-      ? undefined
-      : resolveScopedName(scopeStack, operandPath.baseName);
-  if (operandPath === undefined || operandId === undefined) {
+  const target = resolveBorrowedOperand(operand, scopeStack, aliases);
+  if (target === undefined) {
     return;
   }
-  const source = aliases.get(operandId);
-  const place =
-    source === undefined ? operandPath : placeThroughAlias(operandPath, source);
-  if (place === undefined) {
-    return;
-  }
+  const { place, id, source } = target;
   for (const site of patternBindingSites(statement.pattern, place)) {
-    if (site.path.projections.length > place.projections.length) {
+    if (site.path.projections.length > place.projections.length && keep(site)) {
       aliases.set(site.name.tokenId, {
-        id: source?.id ?? operandId,
+        id,
         baseName: place.baseName,
         prefix: joinProjections(
           place.projections,
@@ -542,6 +534,34 @@ function recordBorrowedPlaceAliases(
       });
     }
   }
+}
+
+/** The place a borrowed operand denotes, resolved through its root's own alias when it has one, with the root binding the new aliases lead to. */
+function resolveBorrowedOperand(
+  operand: Semantics.Expression,
+  scopeStack: ScopeStack,
+  aliases: ReadonlyMap<BindingId, AliasTarget>,
+):
+  | {
+      readonly place: PlacePath;
+      readonly id: BindingId;
+      readonly source: AliasTarget | undefined;
+    }
+  | undefined {
+  const operandPath = placeOf(operand);
+  const operandId =
+    operandPath === undefined
+      ? undefined
+      : resolveScopedName(scopeStack, operandPath.baseName);
+  if (operandPath === undefined || operandId === undefined) {
+    return undefined;
+  }
+  const source = aliases.get(operandId);
+  const place =
+    source === undefined ? operandPath : placeThroughAlias(operandPath, source);
+  return place === undefined
+    ? undefined
+    : { place, id: source?.id ?? operandId, source };
 }
 
 function recordAliases(
@@ -554,10 +574,26 @@ function recordAliases(
   }
   const init = statement.initializer.value;
   if (init.kind === "ReferenceExpression") {
-    recordBorrowedPlaceAliases(statement, init.operand, scopeStack, aliases);
+    recordBorrowedPlaceAliases(
+      statement,
+      init.operand,
+      scopeStack,
+      aliases,
+      () => true,
+    );
     return;
   }
-  if (init.kind !== "PathExpression" || init.type.kind !== "ReferenceType") {
+  if (init.type.kind !== "ReferenceType") {
+    recordBorrowedPlaceAliases(
+      statement,
+      init,
+      scopeStack,
+      aliases,
+      (site) => site.byRef,
+    );
+    return;
+  }
+  if (init.kind !== "PathExpression") {
     return;
   }
   const { segments } = init.path;

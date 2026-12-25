@@ -1380,6 +1380,55 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it.each([
+    {
+      name: "an explicit &mut element binding of an owned array",
+      setup: "let [&mut x, _] = a;",
+      first: "&mut *x",
+      place: "a[0]",
+    },
+    {
+      name: "an explicit &mut rest binding of an owned array",
+      setup: "let [&mut x, ..&mut rest] = a;",
+      first: "&mut *x",
+      place: "a[0]",
+    },
+  ])(
+    "rejects a plain &mut of an element a reborrow of $name holds",
+    ({ setup, first, place }): void => {
+      const source = `
+        fn main() {
+          let mut a = [1, 2];
+          ${setup}
+          let y = &mut *x;
+          let z = &mut a[0];
+          print(*y);
+          print(*z);
+        }
+      `;
+      expect(check(source).map((d) => messageOf(d))).toEqual([
+        conflictMessage(source, {
+          place,
+          first: { borrow: "&mut", at: first },
+          second: { borrow: "&mut", at: "&mut a[0]" },
+        }),
+      ]);
+    },
+  );
+
+  it("accepts using a sibling element binding while a reborrow of an explicit &mut element binding of an owned array is live", (): void => {
+    const diagnostics = check(`
+      fn main() {
+        let mut a = [1, 2];
+        let [&mut x, &mut w] = a;
+        let y = &mut *x;
+        print(*y);
+        print(*w);
+      }
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
