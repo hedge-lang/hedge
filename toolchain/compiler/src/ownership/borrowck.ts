@@ -1676,6 +1676,8 @@ interface PatternScrutinee {
   readonly implicitMutable: boolean | undefined;
   readonly capability: CapabilityDecision;
   readonly origin: "expression" | "pattern";
+  /** The initializer is an owned place, neither a borrow of one nor a reference to one, so a by-value sub-binding of reference type copies a reference stored in it. */
+  readonly owned: boolean;
 }
 
 /**
@@ -1701,6 +1703,7 @@ function patternScrutinee(
       ? referenceCapability(reference, path)
       : capabilityDecision(expression, true),
     origin: isReference ? "expression" : "pattern",
+    owned: reference === undefined && !isReference,
   };
 }
 
@@ -1721,13 +1724,43 @@ interface BorrowLocation {
   readonly base: ResolvedBase | undefined;
 }
 
+/** The reference a by-value sub-binding copies out of an owned place (`let [p] = r;` with `r: [&mut P; 1]`): it holds a loan on that stored reference's referent until its last use. */
+function storedReferenceOf(
+  site: PatternBindingSite,
+  scrutinee: PatternScrutinee,
+): { readonly mutable: boolean } | undefined {
+  const { type } = site.name;
+  return !site.byRef && scrutinee.owned && type.kind === "ReferenceType"
+    ? type
+    : undefined;
+}
+
 /** The borrow a bound name holds, or `undefined` when it binds by value. An explicit `&`/`&mut` name checks its scrutinee's capability itself; one bound by the matching mode follows its reference's kind. */
 function patternSiteBorrows(
   site: PatternBindingSite,
   scrutinee: PatternScrutinee,
   location: BorrowLocation,
 ): readonly Borrow[] {
+  const stored = storedReferenceOf(site, scrutinee);
   const mutable = site.byRef ? site.mutable : scrutinee.implicitMutable;
+  if (stored !== undefined) {
+    return placesFrom(
+      projectedPath(site.path, { kind: "Deref" }),
+      location.base,
+    ).map(({ place, through }) => ({
+      name: site.name.text,
+      bindingId: site.name.tokenId,
+      place,
+      capability: { kind: "allowed" },
+      mutable: stored.mutable,
+      origin: scrutinee.origin,
+      transient: false,
+      blockId: location.blockId,
+      declIndex: location.declIndex,
+      tokenId: site.name.tokenId,
+      through,
+    }));
+  }
   if (mutable === undefined) {
     return [];
   }

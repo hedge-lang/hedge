@@ -1730,6 +1730,16 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     `;
     expect(check(source).map((d) => messageOf(d))).toEqual([
       conflictMessage(source, {
+        place: "*r[1]",
+        first: { borrow: "&mut", at: "q] = r" },
+        second: { borrow: "&mut", at: "c = r[1]" },
+      }),
+      conflictMessage(source, {
+        place: "*r[1]",
+        first: { borrow: "&mut", at: "q] = r" },
+        second: { borrow: "&mut", at: "&mut *c" },
+      }),
+      conflictMessage(source, {
         place: "*r[_]",
         first: { borrow: "&mut", at: "&mut *c" },
         second: { borrow: "&mut", at: "&mut *q" },
@@ -1747,6 +1757,40 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         let y = &mut *c;
         print(y);
         print(c);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a plain &mut of a field while a by-value binding of the reference element holding it is live", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a mut P; 1]) {
+        let [p] = r;
+        let z = &mut r[0].a;
+        print(p);
+        print(*z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r[0]",
+        first: { borrow: "&mut", at: "p] = r" },
+        second: { borrow: "&mut", at: "&mut r[0].a" },
+      }),
+    ]);
+  });
+
+  it("accepts a shared use of a by-value binding of a reference element next to a shared borrow of it", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a P; 1]) {
+        let [p] = r;
+        let z = &r[0].a;
+        print(p);
+        print(*z);
       }
       fn main() {}
     `);
