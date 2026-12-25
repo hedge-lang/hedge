@@ -353,6 +353,8 @@ interface Borrow {
   readonly name: string;
   /** The borrowing binding's own `BindingId` (its declaration's tokenId). */
   readonly bindingId: BindingId;
+  /** What a borrow derived from this one lists in `through`: the binding for an ordinary borrow, the assignment for the loan a reassigned binding takes, so replacing a holder does not exempt its new loan from copies of the old one. */
+  readonly loanId: BindingId;
   /** The borrowed place, for conflict-checking and diagnostic messages. */
   readonly place: Place;
   /** Whether this borrow's own write-capability is satisfied (see `capabilityDecision`); only consulted for a `mutable` borrow. */
@@ -676,7 +678,7 @@ function recordAliases(
   })) {
     aliases.set(
       site.name.tokenId,
-      deriveAliases(sources, site.path.projections, site.name.tokenId),
+      deriveAliases(sources, site.path.projections, [site.name.tokenId]),
     );
   }
 }
@@ -721,12 +723,12 @@ function referenceAliasesOf(
 function deriveAliases(
   sources: readonly AliasTarget[],
   projections: readonly Projection[],
-  holder: BindingId,
+  holders: readonly BindingId[],
 ): readonly AliasTarget[] {
   return sources.map((source) => ({
     ...source,
     prefix: joinProjections(source.prefix, projections),
-    holders: [...source.holders, holder],
+    holders: [...source.holders, ...holders],
   }));
 }
 
@@ -778,7 +780,11 @@ function recordReassignedAlias(
   });
   aliases.set(
     target.id,
-    deriveAliases(referenceAliasesOf(source, aliases), [], target.id),
+    deriveAliases(
+      referenceAliasesOf(source, aliases),
+      [],
+      [target.id, assignment.lhs.tokenId],
+    ),
   );
 }
 
@@ -826,7 +832,11 @@ function recordReassignedToPlace(
       id: operand.id,
       baseName: operand.place.baseName,
       prefix: reassigned.lead(operand.place).projections,
-      holders: [...(operand.source?.holders ?? []), holder.id],
+      holders: [
+        ...(operand.source?.holders ?? []),
+        holder.id,
+        assignment.lhs.tokenId,
+      ],
     })),
   );
 }
@@ -1750,6 +1760,7 @@ function patternSiteBorrows(
     ).map(({ place, through }) => ({
       name: site.name.text,
       bindingId: site.name.tokenId,
+      loanId: site.name.tokenId,
       place,
       capability: { kind: "allowed" },
       mutable: stored.mutable,
@@ -1767,6 +1778,7 @@ function patternSiteBorrows(
   return placesFrom(site.path, location.base).map(({ place, through }) => ({
     name: site.name.text,
     bindingId: site.name.tokenId,
+    loanId: site.name.tokenId,
     place,
     capability: site.byRef ? scrutinee.capability : { kind: "allowed" },
     mutable,
@@ -1838,6 +1850,7 @@ function pushExplicitReferenceBorrow(
     borrows.push({
       name: destructuring ? TRANSIENT_BORROW_NAME : declaration.name,
       bindingId: destructuring ? init.tokenId : declaration.id,
+      loanId: destructuring ? init.tokenId : declaration.id,
       place,
       capability,
       mutable: init.mutable,
@@ -1948,6 +1961,7 @@ function pushReassignmentBorrows(
     borrows.push({
       name: holder.name,
       bindingId: holder.id,
+      loanId: assignment.lhs.tokenId,
       place,
       capability: { kind: "allowed" },
       mutable: type.mutable,
@@ -2236,7 +2250,7 @@ function borrowsConflict(
   if (sameStatementAsTransient(a, b) || alternativeTargetsOfOneBorrow(a, b)) {
     return false;
   }
-  if (a.through.includes(b.bindingId) || b.through.includes(a.bindingId)) {
+  if (a.through.includes(b.loanId) || b.through.includes(a.loanId)) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
