@@ -13621,16 +13621,10 @@ function analyzeAssignmentExpression(
   // `{ value, witness }` box belonged and the next dispatch read missing
   // fields.
   //
-  // Three cases stay unchecked:
+  // Two cases stay unchecked:
   // - The LHS itself didn't resolve (`isAmbiguousUnitExpr`) - `lhsType` is
   //   then the error-recovery placeholder, already-diagnosed, and checking
   //   the RHS against it would cascade a bogus second mismatch.
-  // - A whole-value reassignment through a dereferenced array reference
-  //   (`*tail = other;`) - a rest-binding's `&mut [T; N]` is a slice view
-  //   over the original array (`ArraySliceViewExpression`), and reassigning
-  //   it a different-length array is the intended way to resize what it
-  //   views (matching a `&mut self` method's own `*self = ...` whole-value
-  //   pattern), not a genuine length mismatch to reject.
   // - An assignment through a `dyn` place, already rejected above - the
   //   place has no assignable storage regardless of the RHS's type, so a
   //   type-mismatch diagnostic on top would just be noise on an assignment
@@ -13638,7 +13632,6 @@ function analyzeAssignmentExpression(
   let rhs: Semantics.Expression;
   if (
     (lhsType.kind === "UnitType" && isAmbiguousUnitExpr(lhs)) ||
-    (lhs.kind === "DereferenceExpression" && lhsType.kind === "ArrayType") ||
     dynPlaceTrait !== undefined
   ) {
     rhs = analyzeExpression(ctx, assignExpression.rhs);
