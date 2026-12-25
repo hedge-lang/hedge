@@ -520,6 +520,8 @@ interface AliasMode {
   readonly lead: (place: PlacePath) => PlacePath;
   /** What dereferencing the sub-binding reaches beyond the site's own place: nothing for a binding of the place itself, a `Deref` for one that holds a reference stored there. */
   readonly through: (site: PatternBindingSite) => readonly Projection[];
+  /** Whether a plain binding of the whole place gets an alias: true when it holds a copy of a reference, false when it would hold the borrow itself. */
+  readonly keepWhole: boolean;
 }
 
 /** `let P { a, .. } = &mut p;`: every sub-binding leads into the borrowed place. */
@@ -527,6 +529,7 @@ const BORROWED_PLACE: AliasMode = {
   keep: () => true,
   lead: (place) => place,
   through: () => [],
+  keepWhole: false,
 };
 
 function holdsReference(site: PatternBindingSite): boolean {
@@ -538,6 +541,7 @@ const OWNED_PLACE: AliasMode = {
   keep: (site) => site.byRef || holdsReference(site),
   lead: (place) => place,
   through: (site) => (site.byRef ? [] : [{ kind: "Deref" }]),
+  keepWhole: false,
 };
 
 /** `let P { a, .. } = r[0];` where the place holds a reference: the pattern matches through it. */
@@ -545,6 +549,7 @@ const REFERENCE_PLACE: AliasMode = {
   keep: () => true,
   lead: (place) => projectedPath(place, { kind: "Deref" }),
   through: () => [],
+  keepWhole: true,
 };
 
 /**
@@ -580,7 +585,8 @@ function aliasesThroughTarget(
   return patternBindingSites(statement.pattern, place)
     .filter(
       (site) =>
-        site.path.projections.length > place.projections.length &&
+        (mode.keepWhole ||
+          site.path.projections.length > place.projections.length) &&
         mode.keep(site),
     )
     .map((site) => [
