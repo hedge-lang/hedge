@@ -420,6 +420,8 @@ interface AliasTarget {
   readonly prefix: readonly Projection[];
   /** The bindings this reference derives from, itself included: a copy's reborrow is still a reborrow of what the binding it was copied from holds. */
   readonly holders: readonly BindingId[];
+  /** Set on the entries of an array binding built from a literal of references: slot `n` of the array holds a copy of the reference that leads here. Such an entry says nothing about where the array binding itself leads. */
+  readonly slot?: number;
 }
 
 /**
@@ -457,6 +459,24 @@ function joinProjections(
     ];
   }
   return [...head, ...tail];
+}
+
+/** What dereferencing the reference binding `id` may reach, leaving out the per-slot entries an array of references carries. */
+function targetsOf(
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+  id: BindingId,
+): readonly AliasTarget[] | undefined {
+  const own = aliases.get(id)?.filter((target) => target.slot === undefined);
+  return own === undefined || own.length === 0 ? undefined : own;
+}
+
+/** The targets of the reference stored in slot `position` of the array binding `id`, if its literal recorded one. */
+function slotTargetsOf(
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+  id: BindingId,
+  position: number,
+): readonly AliasTarget[] {
+  return (aliases.get(id) ?? []).filter((target) => target.slot === position);
 }
 
 /** Every place a reference binding may lead to at one point: more than one only after a branch reassigned it. */
@@ -567,7 +587,12 @@ function recordBorrowedPlaceAliases(
 ): void {
   const bySite = new Map<BindingId, AliasTarget[]>();
   for (const target of resolveBorrowedOperand(operand, scopeStack, aliases)) {
-    for (const [id, alias] of aliasesThroughTarget(statement, target, mode)) {
+    for (const [id, alias] of aliasesThroughTarget(
+      statement,
+      target,
+      mode,
+      aliases,
+    )) {
       bySite.set(id, [...(bySite.get(id) ?? []), alias]);
     }
   }
@@ -580,6 +605,7 @@ function aliasesThroughTarget(
   statement: Semantics.LetStatement,
   target: BorrowedOperand,
   mode: AliasMode,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): readonly (readonly [BindingId, AliasTarget])[] {
   const place = mode.lead(target.place);
   return patternBindingSites(statement.pattern, place)
@@ -589,18 +615,54 @@ function aliasesThroughTarget(
           site.path.projections.length > place.projections.length) &&
         mode.keep(site),
     )
-    .map((site) => [
-      site.name.tokenId,
-      {
-        id: target.id,
-        baseName: place.baseName,
-        prefix: joinProjections(place.projections, [
-          ...site.path.projections.slice(place.projections.length),
-          ...mode.through(site),
-        ]),
-        holders: [...(target.source?.holders ?? []), site.name.tokenId],
-      },
-    ]);
+    .flatMap((site): readonly (readonly [BindingId, AliasTarget])[] => {
+      const stored = storedSlotTargets(site, place, target, aliases);
+      if (stored.length > 0) {
+        return stored.map((alias): readonly [BindingId, AliasTarget] => [
+          site.name.tokenId,
+          {
+            id: alias.id,
+            baseName: alias.baseName,
+            prefix: alias.prefix,
+            holders: [...alias.holders, site.name.tokenId],
+          },
+        ]);
+      }
+      return [
+        [
+          site.name.tokenId,
+          {
+            id: target.id,
+            baseName: place.baseName,
+            prefix: joinProjections(place.projections, [
+              ...site.path.projections.slice(place.projections.length),
+              ...mode.through(site),
+            ]),
+            holders: [...(target.source?.holders ?? []), site.name.tokenId],
+          },
+        ],
+      ];
+    });
+}
+
+/** Where the reference a by-value sub-binding copies out of an array's slot leads, when that array's literal stored a reference binding there. */
+function storedSlotTargets(
+  site: PatternBindingSite,
+  place: PlacePath,
+  target: BorrowedOperand,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): readonly AliasTarget[] {
+  const slot = site.path.projections[place.projections.length];
+  if (
+    site.byRef ||
+    !holdsReference(site) ||
+    place.projections.length !== 0 ||
+    site.path.projections.length !== 1 ||
+    slot?.kind !== "Element"
+  ) {
+    return [];
+  }
+  return slotTargetsOf(aliases, target.id, slot.position);
 }
 
 /** A place a borrowed operand denotes, with the root binding and (when reached through a reference binding) the alias that led to it. */
@@ -624,7 +686,7 @@ function resolveBorrowedOperand(
   if (operandPath === undefined || operandId === undefined) {
     return [];
   }
-  const sources = aliases.get(operandId);
+  const sources = targetsOf(aliases, operandId);
   if (sources === undefined) {
     return [{ place: operandPath, id: operandId, source: undefined }];
   }
@@ -632,6 +694,31 @@ function resolveBorrowedOperand(
     const place = placeThroughAlias(operandPath, source);
     return place === undefined ? [] : [{ place, id: source.id, source }];
   });
+}
+
+/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. */
+function recordStoredReferences(
+  statement: Semantics.LetStatement,
+  literal: Semantics.ArrayExpression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): void {
+  const declaration = declarationsOf(statement.pattern)[0];
+  if (declaration === undefined || !isPlainBinding(statement.pattern)) {
+    return;
+  }
+  const slots = literal.elements.flatMap((element, position) => {
+    const reference = resolveReferenceBinding(element, scopeStack);
+    return reference === undefined
+      ? []
+      : referenceAliasesOf(reference, aliases).map((source) => ({
+          ...source,
+          slot: position,
+        }));
+  });
+  if (slots.length > 0) {
+    aliases.set(declaration.id, slots);
+  }
 }
 
 function recordAliases(
@@ -643,6 +730,10 @@ function recordAliases(
     return;
   }
   const init = statement.initializer.value;
+  if (init.kind === "ArrayExpression") {
+    recordStoredReferences(statement, init, scopeStack, aliases);
+    return;
+  }
   if (init.kind === "ReferenceExpression") {
     recordBorrowedPlaceAliases(
       statement,
@@ -715,7 +806,7 @@ function referenceAliasesOf(
   aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): readonly AliasTarget[] {
   return (
-    aliases.get(reference.id) ?? [
+    targetsOf(aliases, reference.id) ?? [
       {
         id: reference.id,
         baseName: reference.name,
@@ -782,7 +873,7 @@ function recordReassignedAlias(
   }
   resolved.set(assignment, {
     id: source.id,
-    aliases: aliases.get(source.id) ?? [],
+    aliases: targetsOf(aliases, source.id) ?? [],
     holder: target,
   });
   aliases.set(
@@ -830,7 +921,7 @@ function recordReassignedToPlace(
   }
   resolved.set(assignment, {
     id: rootId,
-    aliases: aliases.get(rootId) ?? [],
+    aliases: targetsOf(aliases, rootId) ?? [],
     holder,
   });
   aliases.set(
@@ -856,7 +947,12 @@ function mergeAliases(
   for (const [id, incoming] of other) {
     const merged = new Map<string, AliasTarget>();
     for (const alias of [...(target.get(id) ?? []), ...incoming]) {
-      const key = JSON.stringify([alias.id, alias.baseName, alias.prefix]);
+      const key = JSON.stringify([
+        alias.id,
+        alias.baseName,
+        alias.prefix,
+        alias.slot,
+      ]);
       const seen = merged.get(key);
       merged.set(
         key,
@@ -896,7 +992,7 @@ function recordScrutineeBase(
   if (id !== undefined) {
     resolved.set(site, {
       id,
-      aliases: aliases.get(id) ?? [],
+      aliases: targetsOf(aliases, id) ?? [],
       holder: undefined,
     });
   }

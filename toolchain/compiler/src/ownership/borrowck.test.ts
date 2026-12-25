@@ -1946,6 +1946,42 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects two reborrows of one referent when an array literal stored the same reference twice", (): void => {
+    const source = `
+      fn f(r: &mut i32) {
+        let refs = [r, r];
+        let [a, b] = refs;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut *b" },
+      }),
+    ]);
+  });
+
+  it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, s: &mut i32) {
+        let refs = [r, s];
+        let [a, b] = refs;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
