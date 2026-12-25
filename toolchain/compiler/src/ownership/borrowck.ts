@@ -745,12 +745,26 @@ function recordReassignedAlias(
   ) {
     return;
   }
+  const state = { scopeStack, resolved, aliases };
   if (assignment.rhs.kind === "ReferenceExpression") {
-    recordReassignedToBorrow(assignment, assignment.rhs, target, {
-      scopeStack,
-      resolved,
-      aliases,
-    });
+    recordReassignedToPlace(
+      assignment,
+      { operand: assignment.rhs.operand, lead: (place) => place },
+      target,
+      state,
+    );
+    return;
+  }
+  if (assignment.rhs.kind !== "PathExpression") {
+    recordReassignedToPlace(
+      assignment,
+      {
+        operand: assignment.rhs,
+        lead: (place) => projectedPath(place, { kind: "Deref" }),
+      },
+      target,
+      state,
+    );
     return;
   }
   const source = resolveReferenceBinding(assignment.rhs, scopeStack);
@@ -774,20 +788,30 @@ interface ReassignmentState {
   readonly aliases: Aliases;
 }
 
-/** `c = &mut r.b;`: `c` now leads to the borrowed place, resolved through its root's own alias when it has one. */
-function recordReassignedToBorrow(
+/** What a reassignment's right-hand side points at: the operand place, and where dereferencing the reference reaches from it. */
+interface ReassignedPlace {
+  readonly operand: Semantics.Expression;
+  readonly lead: (place: PlacePath) => PlacePath;
+}
+
+/** `c = &mut r.b;` or `c = r[1];`: `c` now leads to the place the right-hand side points at, resolved through its root's own alias when it has one. */
+function recordReassignedToPlace(
   assignment: Semantics.AssignExpression,
-  borrow: Semantics.ReferenceExpression,
+  reassigned: ReassignedPlace,
   holder: ReferenceBinding,
   state: ReassignmentState,
 ): void {
   const { scopeStack, resolved, aliases } = state;
-  const path = placeOf(borrow.operand);
+  const path = placeOf(reassigned.operand);
   const rootId =
     path === undefined
       ? undefined
       : resolveScopedName(scopeStack, path.baseName);
-  const operands = resolveBorrowedOperand(borrow.operand, scopeStack, aliases);
+  const operands = resolveBorrowedOperand(
+    reassigned.operand,
+    scopeStack,
+    aliases,
+  );
   if (rootId === undefined || operands.length === 0) {
     return;
   }
@@ -801,7 +825,7 @@ function recordReassignedToBorrow(
     operands.map((operand) => ({
       id: operand.id,
       baseName: operand.place.baseName,
-      prefix: operand.place.projections,
+      prefix: reassigned.lead(operand.place).projections,
       holders: [...(operand.source?.holders ?? []), holder.id],
     })),
   );

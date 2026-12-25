@@ -1714,6 +1714,45 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects two reborrows of one element when a binding was reassigned to a reference element of it", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a mut P; 2]) {
+        let [p, q] = r;
+        let mut c = p;
+        c = r[1];
+        let y = &mut *c;
+        let z = &mut *q;
+        print(y);
+        print(z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r[_]",
+        first: { borrow: "&mut", at: "&mut *c" },
+        second: { borrow: "&mut", at: "&mut *q" },
+      }),
+    ]);
+  });
+
+  it("accepts using a binding reassigned to a reference element while a reborrow of it is live", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a mut P; 2]) {
+        let [p, _] = r;
+        let mut c = p;
+        c = r[1];
+        let y = &mut *c;
+        print(y);
+        print(c);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
