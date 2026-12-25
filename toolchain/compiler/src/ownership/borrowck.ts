@@ -954,7 +954,7 @@ function recordReassignedToPlace(
   );
 }
 
-/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. Targets with different ancestry stay separate, since an exemption from a loan holds only on the paths that derive from it. */
+/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. A place reached on both sides keeps only the ancestry common to both, since an exemption from a loan holds only when every path derives from it; one entry per place also keeps the list from doubling at each conditional. */
 function mergeAliases(
   target: Aliases,
   other: ReadonlyMap<BindingId, readonly AliasTarget[]>,
@@ -967,9 +967,19 @@ function mergeAliases(
         alias.baseName,
         alias.prefix,
         alias.slot,
-        alias.holders,
       ]);
-      merged.set(key, merged.get(key) ?? alias);
+      const seen = merged.get(key);
+      merged.set(
+        key,
+        seen === undefined
+          ? alias
+          : {
+              ...seen,
+              holders: seen.holders.filter((holder) =>
+                alias.holders.includes(holder),
+              ),
+            },
+      );
     }
     target.set(id, [...merged.values()]);
   }

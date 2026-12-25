@@ -2162,6 +2162,28 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("checks a binding reassigned to itself in fourteen successive conditionals without a blow-up in aliases", (): void => {
+    const branches = Array.from(
+      { length: 14 },
+      () => "if cond { c = c; }",
+    ).join("\n");
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P, cond: bool) {
+        let P { a, .. } = r;
+        let mut c = a;
+        ${branches}
+        let y = &mut *c;
+        print(*y);
+      }
+      fn main() {}
+    `;
+    const started = Date.now();
+    const diagnostics = check(source);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
