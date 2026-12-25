@@ -66,7 +66,8 @@ interface Place extends PlacePath {
  * expression or an `if let`'s own scrutinee expression - both register into
  * the same `resolved`/`baseIds` map, keyed by object identity.
  */
-type BorrowSite = Semantics.LetStatement | Semantics.LetExpression;
+type BorrowSite =
+  Semantics.LetStatement | Semantics.LetExpression | Semantics.AssignExpression;
 
 /**
  * Flatten a borrow operand's expression tree into its base identifier and
@@ -463,6 +464,8 @@ type Aliases = Map<BindingId, readonly AliasTarget[]>;
 interface ResolvedBase {
   readonly id: BindingId;
   readonly aliases: readonly AliasTarget[];
+  /** The binding a reassignment hands this base's reference to (`c` in `c = b;`); `undefined` for a base that only roots a borrow. */
+  readonly holder: ReferenceBinding | undefined;
 }
 
 interface PlaceVia {
@@ -719,6 +722,7 @@ function deriveAliases(
 function recordReassignedAlias(
   assignment: Semantics.AssignExpression,
   scopeStack: ScopeStack,
+  resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
   const target = resolveReferenceBinding(assignment.lhs, scopeStack);
@@ -731,6 +735,11 @@ function recordReassignedAlias(
   ) {
     return;
   }
+  resolved.set(assignment, {
+    id: source.id,
+    aliases: aliases.get(source.id) ?? [],
+    holder: target,
+  });
   aliases.set(
     target.id,
     deriveAliases(referenceAliasesOf(source, aliases), [], target.id),
@@ -783,7 +792,11 @@ function recordScrutineeBase(
   }
   const id = resolveScopedName(scopeStack, place.baseName);
   if (id !== undefined) {
-    resolved.set(site, { id, aliases: aliases.get(id) ?? [] });
+    resolved.set(site, {
+      id,
+      aliases: aliases.get(id) ?? [],
+      holder: undefined,
+    });
   }
 }
 
@@ -883,7 +896,7 @@ function walkStatementPositionExpression(
   aliases: Aliases,
 ): void {
   if (expression.kind === "AssignExpression") {
-    recordReassignedAlias(expression, scopeStack, aliases);
+    recordReassignedAlias(expression, scopeStack, resolved, aliases);
     return;
   }
   if (expression.kind === "IfExpression") {
@@ -1784,6 +1797,44 @@ function pushConditionPatternRefBorrows(
  * gap where a borrow declared inside an `if`/`else` branch was previously
  * invisible to the checker entirely (see the module's own history).
  */
+/** `c = b;` hands `c` the loan `b` holds, from this statement on. */
+function pushReassignmentBorrows(
+  borrows: Borrow[],
+  assignment: Semantics.AssignExpression,
+  at: { readonly blockId: number; readonly declIndex: number },
+  baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
+): void {
+  const base = baseIds.get(assignment);
+  const path = placeOf(assignment.rhs);
+  const { type } = assignment.rhs;
+  if (
+    base?.holder === undefined ||
+    path === undefined ||
+    type.kind !== "ReferenceType"
+  ) {
+    return;
+  }
+  const { holder } = base;
+  for (const { place, through } of placesFrom(
+    projectedPath(path, { kind: "Deref" }),
+    base,
+  )) {
+    borrows.push({
+      name: holder.name,
+      bindingId: holder.id,
+      place,
+      capability: { kind: "allowed" },
+      mutable: type.mutable,
+      origin: "pattern",
+      transient: false,
+      blockId: at.blockId,
+      declIndex: at.declIndex,
+      tokenId: assignment.lhs.tokenId,
+      through,
+    });
+  }
+}
+
 function collectBorrowsFromGraph(
   graph: ControlFlowGraph,
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
@@ -1803,11 +1854,20 @@ function collectBorrowsFromGraph(
     }
     for (let index = 0; index < block.statements.length; index += 1) {
       const statement = block.statements[index];
-      if (statement?.kind !== "LetStatement") {
-        continue;
+      if (statement?.kind === "LetStatement") {
+        pushExplicitReferenceBorrow(borrows, statement, block, index, baseIds);
+        pushLetPatternBorrows(borrows, statement, block, index, baseIds);
+      } else if (
+        statement?.kind === "ExpressionStatement" &&
+        statement.expression.kind === "AssignExpression"
+      ) {
+        pushReassignmentBorrows(
+          borrows,
+          statement.expression,
+          { blockId: block.id, declIndex: index },
+          baseIds,
+        );
       }
-      pushExplicitReferenceBorrow(borrows, statement, block, index, baseIds);
-      pushLetPatternBorrows(borrows, statement, block, index, baseIds);
     }
   }
   return borrows;
@@ -2025,9 +2085,9 @@ function sameStatementAsTransient(a: Borrow, b: Borrow): boolean {
   );
 }
 
-/** A reference binding that may lead to several places yields one borrow per place: alternatives of the one borrow, never two borrows to compare. */
+/** One reference binding holds one loan at a time: the several places it may lead to, and the loans it takes on reassignment, are never two borrows to compare. */
 function alternativeTargetsOfOneBorrow(a: Borrow, b: Borrow): boolean {
-  return a.bindingId === b.bindingId && a.tokenId === b.tokenId;
+  return a.bindingId === b.bindingId;
 }
 
 /**
