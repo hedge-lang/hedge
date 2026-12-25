@@ -488,6 +488,8 @@ interface ResolvedBase {
   readonly aliases: readonly AliasTarget[];
   /** The binding a reassignment hands this base's reference to (`c` in `c = b;`); `undefined` for a base that only roots a borrow. */
   readonly holder: ReferenceBinding | undefined;
+  /** Where the references an array literal stored in this base's slots lead, when the base is such an array. */
+  readonly slots: readonly AliasTarget[];
 }
 
 interface PlaceVia {
@@ -882,6 +884,7 @@ function recordReassignedAlias(
     id: source.id,
     aliases: targetsOf(aliases, source.id) ?? [],
     holder: target,
+    slots: [],
   });
   aliases.set(
     target.id,
@@ -930,6 +933,7 @@ function recordReassignedToPlace(
     id: rootId,
     aliases: targetsOf(aliases, rootId) ?? [],
     holder,
+    slots: [],
   });
   aliases.set(
     holder.id,
@@ -993,6 +997,9 @@ function recordScrutineeBase(
       id,
       aliases: targetsOf(aliases, id) ?? [],
       holder: undefined,
+      slots: (aliases.get(id) ?? []).filter(
+        (target) => target.slot !== undefined,
+      ),
     });
   }
 }
@@ -1847,6 +1854,47 @@ function storedReferenceOf(
     : undefined;
 }
 
+/** The loan a by-value copy of a stored reference holds, on the place the array literal's recorded reference leads to when it recorded one for that slot, and on the slot's own referent otherwise. */
+function storedReferenceBorrows(
+  site: PatternBindingSite,
+  stored: { readonly mutable: boolean },
+  scrutinee: PatternScrutinee,
+  location: BorrowLocation,
+): readonly Borrow[] {
+  const slot = site.path.projections[0];
+  const recorded =
+    site.path.projections.length === 1 && slot?.kind === "Element"
+      ? (location.base?.slots ?? []).filter(
+          (target) => target.slot === slot.position,
+        )
+      : [];
+  const places: readonly PlaceVia[] =
+    recorded.length > 0
+      ? recorded.map((target) => ({
+          place: {
+            baseName: target.baseName,
+            projections: target.prefix,
+            baseId: target.id,
+          },
+          through: target.holders,
+        }))
+      : placesFrom(projectedPath(site.path, { kind: "Deref" }), location.base);
+  return places.map(({ place, through }) => ({
+    name: site.name.text,
+    bindingId: site.name.tokenId,
+    loanId: site.name.tokenId,
+    place,
+    capability: { kind: "allowed" },
+    mutable: stored.mutable,
+    origin: scrutinee.origin,
+    transient: false,
+    blockId: location.blockId,
+    declIndex: location.declIndex,
+    tokenId: site.name.tokenId,
+    through,
+  }));
+}
+
 /** The borrow a bound name holds, or `undefined` when it binds by value. An explicit `&`/`&mut` name checks its scrutinee's capability itself; one bound by the matching mode follows its reference's kind. */
 function patternSiteBorrows(
   site: PatternBindingSite,
@@ -1856,23 +1904,7 @@ function patternSiteBorrows(
   const stored = storedReferenceOf(site, scrutinee);
   const mutable = site.byRef ? site.mutable : scrutinee.implicitMutable;
   if (stored !== undefined) {
-    return placesFrom(
-      projectedPath(site.path, { kind: "Deref" }),
-      location.base,
-    ).map(({ place, through }) => ({
-      name: site.name.text,
-      bindingId: site.name.tokenId,
-      loanId: site.name.tokenId,
-      place,
-      capability: { kind: "allowed" },
-      mutable: stored.mutable,
-      origin: scrutinee.origin,
-      transient: false,
-      blockId: location.blockId,
-      declIndex: location.declIndex,
-      tokenId: site.name.tokenId,
-      through,
-    }));
+    return storedReferenceBorrows(site, stored, scrutinee, location);
   }
   if (mutable === undefined) {
     return [];

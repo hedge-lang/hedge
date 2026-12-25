@@ -1961,6 +1961,16 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(check(source).map((d) => messageOf(d))).toEqual([
       conflictMessage(source, {
         place: "*r",
+        first: { borrow: "&mut", at: "a, b]" },
+        second: { borrow: "&mut", at: "b] = refs" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "b] = refs" },
+        second: { borrow: "&mut", at: "&mut *a" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
         first: { borrow: "&mut", at: "&mut *a" },
         second: { borrow: "&mut", at: "&mut *b" },
       }),
@@ -2092,6 +2102,44 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
         print(*d);
         let y = &mut *c;
         print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("rejects a plain &mut of a field while a binding copied out of an array literal holding a reference to it is live", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let P { a, .. } = r;
+        let refs = [a];
+        let [x] = refs;
+        let z = &mut r.a;
+        print(x);
+        print(z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r.a",
+        first: { borrow: "&mut", at: "x] = refs" },
+        second: { borrow: "&mut", at: "&mut r.a" },
+      }),
+    ]);
+  });
+
+  it("accepts a plain &mut of another field while a binding copied out of an array literal holding a reference to a field is live", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let P { a, .. } = r;
+        let refs = [a];
+        let [x] = refs;
+        let z = &mut r.b;
+        print(x);
+        print(z);
       }
       fn main() {}
     `);
