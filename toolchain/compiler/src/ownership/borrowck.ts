@@ -705,22 +705,13 @@ function resolveBorrowedOperand(
   });
 }
 
-/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A `mut` array is not followed, since assigning a slot would make the recorded source stale. */
-function recordStoredReferences(
-  statement: Semantics.LetStatement,
+/** The slot-tagged targets an array literal stores: slot `n` holds a copy of the reference its `n`th element names, when that element names a reference binding. */
+function literalSlots(
   literal: Semantics.ArrayExpression,
   scopeStack: ScopeStack,
-  aliases: Aliases,
-): void {
-  const declaration = declarationsOf(statement.pattern)[0];
-  if (
-    declaration === undefined ||
-    declaration.mutable ||
-    !isPlainBinding(statement.pattern)
-  ) {
-    return;
-  }
-  const slots = literal.elements.flatMap((element, position) => {
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): readonly AliasTarget[] {
+  return literal.elements.flatMap((element, position) => {
     const reference = resolveReferenceBinding(element, scopeStack);
     return reference === undefined
       ? []
@@ -729,7 +720,54 @@ function recordStoredReferences(
           slot: position,
         }));
   });
-  if (slots.length > 0) {
+}
+
+/** The slot a by-value sub-binding of reference type reads out of an array literal's own pattern (`let [a, b] = [r, s];`), if its path is exactly one element. */
+function readSlotOf(site: PatternBindingSite): number | undefined {
+  const slot = site.path.projections[0];
+  return !site.byRef &&
+    holdsReference(site) &&
+    site.path.projections.length === 1 &&
+    slot?.kind === "Element"
+    ? slot.position
+    : undefined;
+}
+
+/** The pattern root a destructuring `let` over an array literal matches against: the literal has no place of its own. */
+const LITERAL_ROOT: PlacePath = { baseName: "", projections: [] };
+
+/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A `mut` array is not followed, since assigning a slot would make the recorded source stale. `let [a, b] = [r, s];` has no array binding, so each sub-binding leads straight to its element's reference. */
+function recordStoredReferences(
+  statement: Semantics.LetStatement,
+  literal: Semantics.ArrayExpression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): void {
+  const slots = literalSlots(literal, scopeStack, aliases);
+  if (!isPlainBinding(statement.pattern)) {
+    for (const site of patternBindingSites(statement.pattern, LITERAL_ROOT)) {
+      const position = readSlotOf(site);
+      const sources = slots.filter((target) => target.slot === position);
+      if (position !== undefined && sources.length > 0) {
+        aliases.set(
+          site.name.tokenId,
+          deriveAliases(
+            sources.map(({ id, baseName, prefix, holders }) => ({
+              id,
+              baseName,
+              prefix,
+              holders,
+            })),
+            [],
+            [site.name.tokenId],
+          ),
+        );
+      }
+    }
+    return;
+  }
+  const declaration = declarationsOf(statement.pattern)[0];
+  if (declaration !== undefined && !declaration.mutable && slots.length > 0) {
     aliases.set(declaration.id, slots);
   }
 }
@@ -1028,6 +1066,15 @@ function recordBorrowBase(
     return;
   }
   const init = statement.initializer.value;
+  if (init.kind === "ArrayExpression" && !isPlainBinding(statement.pattern)) {
+    resolved.set(statement, {
+      id: init.tokenId,
+      aliases: [],
+      holder: undefined,
+      slots: literalSlots(init, scopeStack, aliases),
+    });
+    return;
+  }
   const scrutinee = init.kind === "ReferenceExpression" ? init.operand : init;
   recordScrutineeBase(scrutinee, statement, scopeStack, resolved, aliases);
 }
@@ -2026,6 +2073,43 @@ function readsStoredReference(expression: Semantics.Expression): boolean {
   );
 }
 
+/** `let [a, b] = [r, s];`: each by-value sub-binding holds a loan on the place its element's recorded reference leads to. An element that names no reference binding records nothing, so it holds no loan. */
+function pushLiteralDestructuringBorrows(
+  borrows: Borrow[],
+  statement: Semantics.LetStatement,
+  block: BasicBlock,
+  index: number,
+  baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
+): void {
+  const base = baseIds.get(statement);
+  if (base === undefined || isPlainBinding(statement.pattern)) {
+    return;
+  }
+  const scrutinee: PatternScrutinee = {
+    referent: LITERAL_ROOT,
+    implicitMutable: undefined,
+    capability: { kind: "allowed" },
+    origin: "pattern",
+    owned: true,
+  };
+  for (const site of patternBindingSites(statement.pattern, LITERAL_ROOT)) {
+    const position = readSlotOf(site);
+    const stored = storedReferenceOf(site, scrutinee);
+    if (
+      stored !== undefined &&
+      base.slots.some((target) => target.slot === position)
+    ) {
+      borrows.push(
+        ...storedReferenceBorrows(site, stored, scrutinee, {
+          blockId: block.id,
+          declIndex: index,
+          base,
+        }),
+      );
+    }
+  }
+}
+
 /** Every name a destructuring `let` binds as a reference into its scrutinee, whether written `&`/`&mut` or bound that way by matching through a reference. A plain binding is the single-binding borrow `pushExplicitReferenceBorrow` already records. */
 function pushLetPatternBorrows(
   borrows: Borrow[],
@@ -2036,6 +2120,10 @@ function pushLetPatternBorrows(
 ): void {
   const { initializer } = statement;
   if (!isSome(initializer)) {
+    return;
+  }
+  if (initializer.value.kind === "ArrayExpression") {
+    pushLiteralDestructuringBorrows(borrows, statement, block, index, baseIds);
     return;
   }
   const scrutinee = patternScrutinee(initializer.value);
