@@ -563,9 +563,25 @@ function holdsReference(site: PatternBindingSite): boolean {
   return site.name.type.kind === "ReferenceType";
 }
 
+/** `..rest` of an array literal's own references (`let [a, ..rest] = refs;`): where the rest binding's slots begin in the array it was taken from. */
+function restOfReferencesStart(site: PatternBindingSite): number | undefined {
+  const { type } = site.name;
+  const range = site.path.projections[0];
+  return !site.byRef &&
+    type.kind === "ArrayType" &&
+    type.elementType.kind === "ReferenceType" &&
+    site.path.projections.length === 1 &&
+    range?.kind === "Range"
+    ? range.start
+    : undefined;
+}
+
 /** `let [&mut x, _] = a;`: a by-reference sub-binding holds a reference into the owned place, and a by-value one of reference type holds a copy of a reference stored there. */
 const OWNED_PLACE: AliasMode = {
-  keep: (site) => site.byRef || holdsReference(site),
+  keep: (site) =>
+    site.byRef ||
+    holdsReference(site) ||
+    restOfReferencesStart(site) !== undefined,
   lead: (place) => place,
   through: (site) => (site.byRef ? [] : [{ kind: "Deref" }]),
   keepWhole: false,
@@ -625,6 +641,12 @@ function aliasesThroughTarget(
         mode.keep(site),
     )
     .flatMap((site): readonly (readonly [BindingId, AliasTarget])[] => {
+      const restStart = mode.readsSlots
+        ? restOfReferencesStart(site)
+        : undefined;
+      if (restStart !== undefined) {
+        return restSlotTargets(restStart, site, place, target, aliases);
+      }
       const stored = mode.readsSlots
         ? storedSlotTargets(site, place, target, aliases)
         : [];
@@ -654,6 +676,35 @@ function aliasesThroughTarget(
         ],
       ];
     });
+}
+
+/** The slots a rest binding inherits from the array literal it was taken from: slot `n` of that array is slot `n - start` of the rest binding. */
+function restSlotTargets(
+  start: number,
+  site: PatternBindingSite,
+  place: PlacePath,
+  target: BorrowedOperand,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): readonly (readonly [BindingId, AliasTarget])[] {
+  const range = site.path.projections[0];
+  if (place.projections.length !== 0 || range?.kind !== "Range") {
+    return [];
+  }
+  return (aliases.get(target.id) ?? [])
+    .filter(
+      (alias) =>
+        alias.slot !== undefined &&
+        alias.slot >= start &&
+        alias.slot < range.end,
+    )
+    .map((alias): readonly [BindingId, AliasTarget] => [
+      site.name.tokenId,
+      {
+        ...alias,
+        slot: (alias.slot ?? 0) - start,
+        holders: [...alias.holders, site.name.tokenId],
+      },
+    ]);
 }
 
 /** Where the reference a by-value sub-binding copies out of an array's slot leads, when that array's literal stored a reference binding there. */

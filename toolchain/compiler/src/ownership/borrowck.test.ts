@@ -2061,6 +2061,54 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it("rejects two reborrows of one referent when one is destructured out of an owned rest binding of stored references", (): void => {
+    const source = `
+      fn f(r: &mut i32) {
+        let refs = [r, r];
+        let [a, ..rest] = refs;
+        let [b] = rest;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "a, ..rest]" },
+        second: { borrow: "&mut", at: "b] = rest" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "b] = rest" },
+        second: { borrow: "&mut", at: "&mut *a" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut *b" },
+      }),
+    ]);
+  });
+
+  it("accepts two reborrows destructured out of an owned rest binding of two distinct stored references", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, s: &mut i32) {
+        let refs = [r, s];
+        let [a, ..rest] = refs;
+        let [b] = rest;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
     const diagnostics = check(`
       fn f(r: &mut i32, s: &mut i32) {
