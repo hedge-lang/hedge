@@ -1971,6 +1971,16 @@ function pushExplicitReferenceBorrow(
   }
 }
 
+/** `r[0]` or `s.link`: a place inside a value that holds a reference, so copying it duplicates a reference that something else still holds. */
+function readsStoredReference(expression: Semantics.Expression): boolean {
+  const path = placeOf(expression);
+  return (
+    expression.type.kind === "ReferenceType" &&
+    path !== undefined &&
+    path.projections.length > 0
+  );
+}
+
 /** Every name a destructuring `let` binds as a reference into its scrutinee, whether written `&`/`&mut` or bound that way by matching through a reference. A plain binding is the single-binding borrow `pushExplicitReferenceBorrow` already records. */
 function pushLetPatternBorrows(
   borrows: Borrow[],
@@ -1988,10 +1998,11 @@ function pushLetPatternBorrows(
     return;
   }
   const base = baseIds.get(statement);
-  const copiesAliasedReference =
+  const copiesReference =
     initializer.value.kind !== "ReferenceExpression" &&
-    (base?.aliases.length ?? 0) > 0;
-  const plain = isPlainBinding(statement.pattern) && !copiesAliasedReference;
+    ((base?.aliases.length ?? 0) > 0 ||
+      readsStoredReference(initializer.value));
+  const plain = isPlainBinding(statement.pattern) && !copiesReference;
   pushPatternBorrows(
     borrows,
     statement.pattern,
