@@ -1859,6 +1859,23 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it("accepts a block's trailing reassignment to a binding that is not used afterward", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let P { a, b } = r;
+        let mut c = a;
+        {
+          c = b
+        }
+        let z = &mut r.b;
+        print(*z);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

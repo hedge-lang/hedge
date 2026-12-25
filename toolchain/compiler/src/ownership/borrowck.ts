@@ -720,6 +720,7 @@ function referenceAliasesOf(
   );
 }
 
+/** `holders` lists loan ids, which are binding ids except for a reassignment, whose new loan is identified by the assignment's own token as well. */
 function deriveAliases(
   sources: readonly AliasTarget[],
   projections: readonly Projection[],
