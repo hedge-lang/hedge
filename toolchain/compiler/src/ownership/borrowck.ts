@@ -726,13 +726,23 @@ function recordReassignedAlias(
   aliases: Aliases,
 ): void {
   const target = resolveReferenceBinding(assignment.lhs, scopeStack);
-  const source = resolveReferenceBinding(assignment.rhs, scopeStack);
   if (
     target === undefined ||
-    source === undefined ||
     assignment.rhs.type.kind !== "ReferenceType" ||
     !aliases.has(target.id)
   ) {
+    return;
+  }
+  if (assignment.rhs.kind === "ReferenceExpression") {
+    recordReassignedToBorrow(assignment, assignment.rhs, target, {
+      scopeStack,
+      resolved,
+      aliases,
+    });
+    return;
+  }
+  const source = resolveReferenceBinding(assignment.rhs, scopeStack);
+  if (source === undefined) {
     return;
   }
   resolved.set(assignment, {
@@ -743,6 +753,45 @@ function recordReassignedAlias(
   aliases.set(
     target.id,
     deriveAliases(referenceAliasesOf(source, aliases), [], target.id),
+  );
+}
+
+interface ReassignmentState {
+  readonly scopeStack: ScopeStack;
+  readonly resolved: Map<BorrowSite, ResolvedBase>;
+  readonly aliases: Aliases;
+}
+
+/** `c = &mut r.b;`: `c` now leads to the borrowed place, resolved through its root's own alias when it has one. */
+function recordReassignedToBorrow(
+  assignment: Semantics.AssignExpression,
+  borrow: Semantics.ReferenceExpression,
+  holder: ReferenceBinding,
+  state: ReassignmentState,
+): void {
+  const { scopeStack, resolved, aliases } = state;
+  const path = placeOf(borrow.operand);
+  const rootId =
+    path === undefined
+      ? undefined
+      : resolveScopedName(scopeStack, path.baseName);
+  const operands = resolveBorrowedOperand(borrow.operand, scopeStack, aliases);
+  if (rootId === undefined || operands.length === 0) {
+    return;
+  }
+  resolved.set(assignment, {
+    id: rootId,
+    aliases: aliases.get(rootId) ?? [],
+    holder,
+  });
+  aliases.set(
+    holder.id,
+    operands.map((operand) => ({
+      id: operand.id,
+      baseName: operand.place.baseName,
+      prefix: operand.place.projections,
+      holders: [...(operand.source?.holders ?? []), holder.id],
+    })),
   );
 }
 
@@ -1797,6 +1846,17 @@ function pushConditionPatternRefBorrows(
  * gap where a borrow declared inside an `if`/`else` branch was previously
  * invisible to the checker entirely (see the module's own history).
  */
+/** The place a reassignment's right-hand side lends: a `&place` lends that place, a reference-typed place lends what it points to. */
+function loanedPath(rhs: Semantics.Expression): PlacePath | undefined {
+  if (rhs.kind === "ReferenceExpression") {
+    return placeOf(rhs.operand);
+  }
+  const path = placeOf(rhs);
+  return path === undefined
+    ? undefined
+    : projectedPath(path, { kind: "Deref" });
+}
+
 /** `c = b;` hands `c` the loan `b` holds, from this statement on. */
 function pushReassignmentBorrows(
   borrows: Borrow[],
@@ -1805,7 +1865,7 @@ function pushReassignmentBorrows(
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
 ): void {
   const base = baseIds.get(assignment);
-  const path = placeOf(assignment.rhs);
+  const path = loanedPath(assignment.rhs);
   const { type } = assignment.rhs;
   if (
     base?.holder === undefined ||
@@ -1815,10 +1875,7 @@ function pushReassignmentBorrows(
     return;
   }
   const { holder } = base;
-  for (const { place, through } of placesFrom(
-    projectedPath(path, { kind: "Deref" }),
-    base,
-  )) {
+  for (const { place, through } of placesFrom(path, base)) {
     borrows.push({
       name: holder.name,
       bindingId: holder.id,
