@@ -2009,8 +2009,28 @@ function collectBorrowsFromGraph(
         );
       }
     }
+    pushTrailingReassignmentBorrows(borrows, block, baseIds);
   }
   return borrows;
+}
+
+/** A block's last expression is not a statement when it has no semicolon, but an assignment there still hands its binding a loan. */
+function pushTrailingReassignmentBorrows(
+  borrows: Borrow[],
+  block: BasicBlock,
+  baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
+): void {
+  if (
+    isSome(block.trailingExpression) &&
+    block.trailingExpression.value.kind === "AssignExpression"
+  ) {
+    pushReassignmentBorrows(
+      borrows,
+      block.trailingExpression.value,
+      { blockId: block.id, declIndex: block.statements.length },
+      baseIds,
+    );
+  }
 }
 
 /** Map each reachable declaration (params and every block-owned `let`) to whether it was declared with the `mut` capability, keyed by `BindingId` so same-named bindings in different scopes never collide (see the module doc). */
