@@ -1583,6 +1583,23 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts one reborrow through a binding a branch reassigned to itself", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P, cond: bool) {
+        let P { a, .. } = r;
+        let mut c = a;
+        if cond {
+          c = c;
+        }
+        let y = &mut *c;
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

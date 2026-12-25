@@ -745,7 +745,17 @@ function mergeAliases(
   for (const [id, incoming] of other) {
     const merged = new Map<string, AliasTarget>();
     for (const alias of [...(target.get(id) ?? []), ...incoming]) {
-      merged.set(JSON.stringify(alias), alias);
+      const key = JSON.stringify([alias.id, alias.baseName, alias.prefix]);
+      const seen = merged.get(key);
+      merged.set(
+        key,
+        seen === undefined
+          ? alias
+          : {
+              ...seen,
+              holders: [...new Set([...seen.holders, ...alias.holders])],
+            },
+      );
     }
     target.set(id, [...merged.values()]);
   }
@@ -2015,6 +2025,11 @@ function sameStatementAsTransient(a: Borrow, b: Borrow): boolean {
   );
 }
 
+/** A reference binding that may lead to several places yields one borrow per place: alternatives of the one borrow, never two borrows to compare. */
+function alternativeTargetsOfOneBorrow(a: Borrow, b: Borrow): boolean {
+  return a.bindingId === b.bindingId && a.tokenId === b.tokenId;
+}
+
 /**
  * Whether `a` and `b` outright conflict: same base, at least one mutable,
  * their places statically overlap, and their extents are simultaneously
@@ -2032,7 +2047,7 @@ function borrowsConflict(
   if (!samePlaceBase(a.place, b.place)) {
     return false;
   }
-  if (sameStatementAsTransient(a, b)) {
+  if (sameStatementAsTransient(a, b) || alternativeTargetsOfOneBorrow(a, b)) {
     return false;
   }
   if (a.through.includes(b.bindingId) || b.through.includes(a.bindingId)) {
