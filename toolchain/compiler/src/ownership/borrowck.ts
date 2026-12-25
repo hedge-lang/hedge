@@ -371,6 +371,8 @@ interface Borrow {
   readonly tokenId: number;
   /** The reference bindings this borrow was taken through (`&mut *c` where `c` copies `a`, destructured out of `r`), which it never conflicts with: it reborrows what each already holds. */
   readonly through: readonly BindingId[];
+  /** Set only on the loan a reassigned binding takes (`c = d;`): whether some path skips that assignment. */
+  readonly reassignment?: { readonly conditional: boolean };
 }
 
 /** Lexical scope stack for resolving a borrow's base name to the `BindingId` it refers to at that point; innermost frame wins (mirrors `move-check.ts`'s own `resolve`/`registerBinding`). */
@@ -2246,7 +2248,11 @@ function loanedPath(rhs: Semantics.Expression): PlacePath | undefined {
 function pushReassignmentBorrows(
   borrows: Borrow[],
   assignment: Semantics.AssignExpression,
-  at: { readonly blockId: number; readonly declIndex: number },
+  at: {
+    readonly blockId: number;
+    readonly declIndex: number;
+    readonly conditional: boolean;
+  },
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
 ): void {
   const base = baseIds.get(assignment);
@@ -2274,8 +2280,32 @@ function pushReassignmentBorrows(
       declIndex: at.declIndex,
       tokenId: assignment.lhs.tokenId,
       through,
+      reassignment: { conditional: at.conditional },
     });
   }
+}
+
+/** Whether some path from entry to a function exit skips `blockId`: a block on every path always runs. */
+function isSkippable(graph: ControlFlowGraph, blockId: number): boolean {
+  if (graph.entry === blockId) {
+    return false;
+  }
+  const byId = new Map(graph.blocks.map((block) => [block.id, block]));
+  const seen = new Set<number>([graph.entry]);
+  const pending = [graph.entry];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    const successors = byId.get(id)?.successors ?? [];
+    if (successors.length === 0) {
+      return true;
+    }
+    for (const next of successors) {
+      if (next !== blockId && !seen.has(next)) {
+        seen.add(next);
+        pending.push(next);
+      }
+    }
+  }
+  return false;
 }
 
 function collectBorrowsFromGraph(
@@ -2284,6 +2314,7 @@ function collectBorrowsFromGraph(
 ): Borrow[] {
   const borrows: Borrow[] = [];
   for (const block of graph.blocks) {
+    const conditional = isSkippable(graph, block.id);
     if (
       isSome(block.forkCondition) &&
       block.forkCondition.value.kind === "LetExpression"
@@ -2307,12 +2338,12 @@ function collectBorrowsFromGraph(
         pushReassignmentBorrows(
           borrows,
           statement.expression,
-          { blockId: block.id, declIndex: index },
+          { blockId: block.id, declIndex: index, conditional },
           baseIds,
         );
       }
     }
-    pushTrailingReassignmentBorrows(borrows, block, baseIds);
+    pushTrailingReassignmentBorrows(borrows, block, conditional, baseIds);
   }
   return borrows;
 }
@@ -2321,6 +2352,7 @@ function collectBorrowsFromGraph(
 function pushTrailingReassignmentBorrows(
   borrows: Borrow[],
   block: BasicBlock,
+  conditional: boolean,
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
 ): void {
   if (
@@ -2330,7 +2362,11 @@ function pushTrailingReassignmentBorrows(
     pushReassignmentBorrows(
       borrows,
       block.trailingExpression.value,
-      { blockId: block.id, declIndex: block.statements.length },
+      {
+        blockId: block.id,
+        declIndex: block.statements.length,
+        conditional,
+      },
       baseIds,
     );
   }
@@ -2553,9 +2589,9 @@ function alternativeTargetsOfOneBorrow(a: Borrow, b: Borrow): boolean {
   return a.bindingId === b.bindingId;
 }
 
-/** A reassignment loan is one a reassigned binding took (`c = d;`), which exists only on the paths that ran that assignment. */
-function takenByReassignment(loan: Borrow): boolean {
-  return loan.loanId !== loan.bindingId;
+/** A reassignment loan the assignment may skip (`if cond { c = d; }`): it exists only on the paths that ran that assignment. An unconditional one is on every path, so nothing is taken without it. */
+function takenByConditionalReassignment(loan: Borrow): boolean {
+  return loan.reassignment?.conditional === true;
 }
 
 /** `borrow` comes after `earlier` in the order blocks are built, which is source order for structured control flow. */
@@ -2572,7 +2608,7 @@ function takenWithoutReassignment(
   reassignment: Borrow,
 ): boolean {
   return (
-    takenByReassignment(reassignment) &&
+    takenByConditionalReassignment(reassignment) &&
     followsInFlow(borrow, reassignment) &&
     borrow.through.includes(reassignment.bindingId) &&
     !borrow.through.includes(reassignment.loanId)

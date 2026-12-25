@@ -2040,6 +2040,27 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it("rejects a reference saved in an array before an unconditional reassignment of its binding", (): void => {
+    const source = `
+      fn f(r: &mut i32) {
+        let mut c = r;
+        let refs = [c];
+        c = &mut *r;
+        let [d] = refs;
+        print(*c);
+        print(*d);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "c = &mut *r" },
+        second: { borrow: "&mut", at: "d] = refs" },
+      }),
+    ]);
+  });
+
   it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
     const diagnostics = check(`
       fn f(r: &mut i32, s: &mut i32) {
