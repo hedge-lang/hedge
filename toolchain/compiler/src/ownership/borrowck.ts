@@ -516,21 +516,33 @@ function placeThroughAlias(
 interface AliasMode {
   readonly keep: (site: PatternBindingSite) => boolean;
   readonly lead: (place: PlacePath) => PlacePath;
+  /** What dereferencing the sub-binding reaches beyond the site's own place: nothing for a binding of the place itself, a `Deref` for one that holds a reference stored there. */
+  readonly through: (site: PatternBindingSite) => readonly Projection[];
 }
 
 /** `let P { a, .. } = &mut p;`: every sub-binding leads into the borrowed place. */
-const BORROWED_PLACE: AliasMode = { keep: () => true, lead: (place) => place };
-
-/** `let [&mut x, _] = a;`: only a by-reference sub-binding holds a reference into the owned place. */
-const OWNED_PLACE: AliasMode = {
-  keep: (site) => site.byRef,
+const BORROWED_PLACE: AliasMode = {
+  keep: () => true,
   lead: (place) => place,
+  through: () => [],
+};
+
+function holdsReference(site: PatternBindingSite): boolean {
+  return site.name.type.kind === "ReferenceType";
+}
+
+/** `let [&mut x, _] = a;`: a by-reference sub-binding holds a reference into the owned place, and a by-value one of reference type holds a copy of a reference stored there. */
+const OWNED_PLACE: AliasMode = {
+  keep: (site) => site.byRef || holdsReference(site),
+  lead: (place) => place,
+  through: (site) => (site.byRef ? [] : [{ kind: "Deref" }]),
 };
 
 /** `let P { a, .. } = r[0];` where the place holds a reference: the pattern matches through it. */
 const REFERENCE_PLACE: AliasMode = {
   keep: () => true,
   lead: (place) => projectedPath(place, { kind: "Deref" }),
+  through: () => [],
 };
 
 /**
@@ -574,10 +586,10 @@ function aliasesThroughTarget(
       {
         id: target.id,
         baseName: place.baseName,
-        prefix: joinProjections(
-          place.projections,
-          site.path.projections.slice(place.projections.length),
-        ),
+        prefix: joinProjections(place.projections, [
+          ...site.path.projections.slice(place.projections.length),
+          ...mode.through(site),
+        ]),
         holders: [...(target.source?.holders ?? []), site.name.tokenId],
       },
     ]);
