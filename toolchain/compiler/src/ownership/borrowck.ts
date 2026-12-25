@@ -503,6 +503,27 @@ function placeThroughAlias(
   };
 }
 
+/** Which sub-bindings of a destructuring `let` get an alias, and where the pattern starts relative to the initializer's own place. */
+interface AliasMode {
+  readonly keep: (site: PatternBindingSite) => boolean;
+  readonly lead: (place: PlacePath) => PlacePath;
+}
+
+/** `let P { a, .. } = &mut p;`: every sub-binding leads into the borrowed place. */
+const BORROWED_PLACE: AliasMode = { keep: () => true, lead: (place) => place };
+
+/** `let [&mut x, _] = a;`: only a by-reference sub-binding holds a reference into the owned place. */
+const OWNED_PLACE: AliasMode = {
+  keep: (site) => site.byRef,
+  lead: (place) => place,
+};
+
+/** `let P { a, .. } = r[0];` where the place holds a reference: the pattern matches through it. */
+const REFERENCE_PLACE: AliasMode = {
+  keep: () => true,
+  lead: (place) => projectedPath(place, { kind: "Deref" }),
+};
+
 /**
  * A binding destructured out of a borrow of a place (`let P { a, .. } = &mut p;`)
  * leads to that field of the place, so a reborrow through it is compared
@@ -514,15 +535,19 @@ function recordBorrowedPlaceAliases(
   operand: Semantics.Expression,
   scopeStack: ScopeStack,
   aliases: Map<BindingId, AliasTarget>,
-  keep: (site: PatternBindingSite) => boolean,
+  mode: AliasMode,
 ): void {
   const target = resolveBorrowedOperand(operand, scopeStack, aliases);
   if (target === undefined) {
     return;
   }
-  const { place, id, source } = target;
+  const { id, source } = target;
+  const place = mode.lead(target.place);
   for (const site of patternBindingSites(statement.pattern, place)) {
-    if (site.path.projections.length > place.projections.length && keep(site)) {
+    if (
+      site.path.projections.length > place.projections.length &&
+      mode.keep(site)
+    ) {
       aliases.set(site.name.tokenId, {
         id,
         baseName: place.baseName,
@@ -579,7 +604,7 @@ function recordAliases(
       init.operand,
       scopeStack,
       aliases,
-      () => true,
+      BORROWED_PLACE,
     );
     return;
   }
@@ -589,11 +614,18 @@ function recordAliases(
       init,
       scopeStack,
       aliases,
-      (site) => site.byRef,
+      OWNED_PLACE,
     );
     return;
   }
   if (init.kind !== "PathExpression") {
+    recordBorrowedPlaceAliases(
+      statement,
+      init,
+      scopeStack,
+      aliases,
+      REFERENCE_PLACE,
+    );
     return;
   }
   const { segments } = init.path;

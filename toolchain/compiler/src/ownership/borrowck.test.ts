@@ -1429,6 +1429,41 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a plain &mut of a field a reborrow of a sub-binding destructured out of a reference element holds", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a mut P; 1]) {
+        let P { a, .. } = r[0];
+        let y = &mut *a;
+        let z = &mut r[0].a;
+        print(*y);
+        print(*z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r[_].a",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut r[0].a" },
+      }),
+    ]);
+  });
+
+  it("accepts a reborrow of a sub-binding destructured out of a reference element while its own binding is used", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f<'a>(r: [&'a mut P; 1]) {
+        let P { a, .. } = r[0];
+        let y = &mut *a;
+        print(*y);
+        print(*a);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
