@@ -2146,6 +2146,22 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts reborrows through slots of a mutable array literal of references after one slot was reassigned", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, s: &mut i32) {
+        let mut refs = [r, r];
+        refs[0] = s;
+        let [a, b] = refs;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

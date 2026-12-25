@@ -705,7 +705,7 @@ function resolveBorrowedOperand(
   });
 }
 
-/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. */
+/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A `mut` array is not followed, since assigning a slot would make the recorded source stale. */
 function recordStoredReferences(
   statement: Semantics.LetStatement,
   literal: Semantics.ArrayExpression,
@@ -713,7 +713,11 @@ function recordStoredReferences(
   aliases: Aliases,
 ): void {
   const declaration = declarationsOf(statement.pattern)[0];
-  if (declaration === undefined || !isPlainBinding(statement.pattern)) {
+  if (
+    declaration === undefined ||
+    declaration.mutable ||
+    !isPlainBinding(statement.pattern)
+  ) {
     return;
   }
   const slots = literal.elements.flatMap((element, position) => {
