@@ -736,7 +736,7 @@ function readSlotOf(site: PatternBindingSite): number | undefined {
 /** The pattern root a destructuring `let` over an array literal matches against: the literal has no place of its own. */
 const LITERAL_ROOT: PlacePath = { baseName: "", projections: [] };
 
-/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A `mut` array is not followed, since assigning a slot would make the recorded source stale. `let [a, b] = [r, s];` has no array binding, so each sub-binding leads straight to its element's reference. */
+/** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A write to the array drops what was recorded for its slots (`forgetWrittenSlots`), since the recorded source would be stale. `let [a, b] = [r, s];` has no array binding, so each sub-binding leads straight to its element's reference. */
 function recordStoredReferences(
   statement: Semantics.LetStatement,
   literal: Semantics.ArrayExpression,
@@ -767,7 +767,7 @@ function recordStoredReferences(
     return;
   }
   const declaration = declarationsOf(statement.pattern)[0];
-  if (declaration !== undefined && !declaration.mutable && slots.length > 0) {
+  if (declaration !== undefined && slots.length > 0) {
     aliases.set(declaration.id, slots);
   }
 }
@@ -881,6 +881,29 @@ function deriveAliases(
   }));
 }
 
+/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. */
+function forgetWrittenSlots(
+  assignment: Semantics.AssignExpression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): void {
+  const written = placeOf(assignment.lhs);
+  const id =
+    written === undefined
+      ? undefined
+      : resolveScopedName(scopeStack, written.baseName);
+  const own = id === undefined ? undefined : aliases.get(id);
+  if (id === undefined || own === undefined) {
+    return;
+  }
+  const kept = own.filter((target) => target.slot === undefined);
+  if (kept.length === 0) {
+    aliases.delete(id);
+  } else {
+    aliases.set(id, kept);
+  }
+}
+
 /** `c = b;` where `c` already leads somewhere and `b` is a reference: `c` now leads where `b` does. */
 function recordReassignedAlias(
   assignment: Semantics.AssignExpression,
@@ -992,14 +1015,33 @@ function recordReassignedToPlace(
   );
 }
 
-/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. A place reached on both sides keeps only the ancestry common to both, since an exemption from a loan holds only when every path derives from it; one entry per place also keeps the list from doubling at each conditional. */
+/** The slot positions `targets` records a stored reference for. */
+function slotPositionsOf(targets: readonly AliasTarget[]): ReadonlySet<number> {
+  return new Set(
+    targets.flatMap((target) =>
+      target.slot === undefined ? [] : [target.slot],
+    ),
+  );
+}
+
+/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. A place reached on both sides keeps only the ancestry common to both, since an exemption from a loan holds only when every path derives from it; one entry per place also keeps the list from doubling at each conditional. A slot recorded on only one side was written on the other, so it is dropped. */
 function mergeAliases(
   target: Aliases,
   other: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): void {
-  for (const [id, incoming] of other) {
+  for (const id of new Set([...target.keys(), ...other.keys()])) {
+    const ours = target.get(id) ?? [];
+    const theirs = other.get(id) ?? [];
+    const bothSlots = slotPositionsOf(ours);
+    const theirSlots = slotPositionsOf(theirs);
     const merged = new Map<string, AliasTarget>();
-    for (const alias of [...(target.get(id) ?? []), ...incoming]) {
+    for (const alias of [...ours, ...theirs]) {
+      if (
+        alias.slot !== undefined &&
+        !(bothSlots.has(alias.slot) && theirSlots.has(alias.slot))
+      ) {
+        continue;
+      }
       const key = JSON.stringify([
         alias.id,
         alias.baseName,
@@ -1019,7 +1061,11 @@ function mergeAliases(
             },
       );
     }
-    target.set(id, [...merged.values()]);
+    if (merged.size > 0) {
+      target.set(id, [...merged.values()]);
+    } else {
+      target.delete(id);
+    }
   }
 }
 
@@ -1161,6 +1207,7 @@ function walkStatementPositionExpression(
   aliases: Aliases,
 ): void {
   if (expression.kind === "AssignExpression") {
+    forgetWrittenSlots(expression, scopeStack, aliases);
     recordReassignedAlias(expression, scopeStack, resolved, aliases);
     return;
   }

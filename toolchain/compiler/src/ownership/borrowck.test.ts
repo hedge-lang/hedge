@@ -1977,6 +1977,37 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     ]);
   });
 
+  it("rejects two reborrows of one referent when a mutable array literal stored the same reference twice and no slot was written", (): void => {
+    const source = `
+      fn f(r: &mut i32) {
+        let mut refs = [r, r];
+        let [a, b] = refs;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "a, b]" },
+        second: { borrow: "&mut", at: "b] = refs" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "b] = refs" },
+        second: { borrow: "&mut", at: "&mut *a" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut *b" },
+      }),
+    ]);
+  });
+
   it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
     const diagnostics = check(`
       fn f(r: &mut i32, s: &mut i32) {
