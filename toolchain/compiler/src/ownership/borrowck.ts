@@ -456,37 +456,43 @@ function joinProjections(
   return [...head, ...tail];
 }
 
-/** A borrow's root binding, plus the alias it dereferences to when that root is a reference binding. */
+/** Every place a reference binding may lead to at one point: more than one only after a branch reassigned it. */
+type Aliases = Map<BindingId, readonly AliasTarget[]>;
+
+/** A borrow's root binding, plus every alias it dereferences to when that root is a reference binding. */
 interface ResolvedBase {
   readonly id: BindingId;
-  readonly alias: AliasTarget | undefined;
+  readonly aliases: readonly AliasTarget[];
+}
+
+interface PlaceVia {
+  readonly place: Place;
+  readonly through: readonly BindingId[];
 }
 
 /**
- * `path` as a `Place`, resolved through `base`'s alias when `path`
- * dereferences the root binding. Also reports the root binding the place was
- * reached through, if any.
+ * `path` as a `Place`, resolved through each of `base`'s aliases when `path`
+ * dereferences the root binding, with the root binding it was reached through.
  */
-function placeFrom(
+function placesFrom(
   path: PlacePath,
   base: ResolvedBase | undefined,
-): { readonly place: Place; readonly through: readonly BindingId[] } {
-  const alias = base?.alias;
+): readonly PlaceVia[] {
   if (
     base !== undefined &&
-    alias !== undefined &&
+    base.aliases.length > 0 &&
     path.projections[0]?.kind === "Deref"
   ) {
-    return {
+    return base.aliases.map((alias) => ({
       place: {
         baseName: alias.baseName,
         projections: joinProjections(alias.prefix, path.projections.slice(1)),
         baseId: alias.id,
       },
       through: alias.holders,
-    };
+    }));
   }
-  return { place: { ...path, baseId: base?.id }, through: [] };
+  return [{ place: { ...path, baseId: base?.id }, through: [] }];
 }
 
 /** `path` with the dereference of its aliased root replaced by where that alias leads; a path that does not dereference the root (the reference binding itself) has no such place. */
@@ -534,65 +540,81 @@ function recordBorrowedPlaceAliases(
   statement: Semantics.LetStatement,
   operand: Semantics.Expression,
   scopeStack: ScopeStack,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
   mode: AliasMode,
 ): void {
-  const target = resolveBorrowedOperand(operand, scopeStack, aliases);
-  if (target === undefined) {
-    return;
+  const bySite = new Map<BindingId, AliasTarget[]>();
+  for (const target of resolveBorrowedOperand(operand, scopeStack, aliases)) {
+    for (const [id, alias] of aliasesThroughTarget(statement, target, mode)) {
+      bySite.set(id, [...(bySite.get(id) ?? []), alias]);
+    }
   }
-  const { id, source } = target;
+  for (const [id, targets] of bySite) {
+    aliases.set(id, targets);
+  }
+}
+
+function aliasesThroughTarget(
+  statement: Semantics.LetStatement,
+  target: BorrowedOperand,
+  mode: AliasMode,
+): readonly (readonly [BindingId, AliasTarget])[] {
   const place = mode.lead(target.place);
-  for (const site of patternBindingSites(statement.pattern, place)) {
-    if (
-      site.path.projections.length > place.projections.length &&
-      mode.keep(site)
-    ) {
-      aliases.set(site.name.tokenId, {
-        id,
+  return patternBindingSites(statement.pattern, place)
+    .filter(
+      (site) =>
+        site.path.projections.length > place.projections.length &&
+        mode.keep(site),
+    )
+    .map((site) => [
+      site.name.tokenId,
+      {
+        id: target.id,
         baseName: place.baseName,
         prefix: joinProjections(
           place.projections,
           site.path.projections.slice(place.projections.length),
         ),
-        holders: [...(source?.holders ?? []), site.name.tokenId],
-      });
-    }
-  }
+        holders: [...(target.source?.holders ?? []), site.name.tokenId],
+      },
+    ]);
 }
 
-/** The place a borrowed operand denotes, resolved through its root's own alias when it has one, with the root binding the new aliases lead to. */
+/** A place a borrowed operand denotes, with the root binding and (when reached through a reference binding) the alias that led to it. */
+interface BorrowedOperand {
+  readonly place: PlacePath;
+  readonly id: BindingId;
+  readonly source: AliasTarget | undefined;
+}
+
+/** The places a borrowed operand denotes, one per alias its root reference binding may lead to. */
 function resolveBorrowedOperand(
   operand: Semantics.Expression,
   scopeStack: ScopeStack,
-  aliases: ReadonlyMap<BindingId, AliasTarget>,
-):
-  | {
-      readonly place: PlacePath;
-      readonly id: BindingId;
-      readonly source: AliasTarget | undefined;
-    }
-  | undefined {
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): readonly BorrowedOperand[] {
   const operandPath = placeOf(operand);
   const operandId =
     operandPath === undefined
       ? undefined
       : resolveScopedName(scopeStack, operandPath.baseName);
   if (operandPath === undefined || operandId === undefined) {
-    return undefined;
+    return [];
   }
-  const source = aliases.get(operandId);
-  const place =
-    source === undefined ? operandPath : placeThroughAlias(operandPath, source);
-  return place === undefined
-    ? undefined
-    : { place, id: source?.id ?? operandId, source };
+  const sources = aliases.get(operandId);
+  if (sources === undefined) {
+    return [{ place: operandPath, id: operandId, source: undefined }];
+  }
+  return sources.flatMap((source) => {
+    const place = placeThroughAlias(operandPath, source);
+    return place === undefined ? [] : [{ place, id: source.id, source }];
+  });
 }
 
 function recordAliases(
   statement: Semantics.LetStatement,
   scopeStack: ScopeStack,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
   if (!isSome(statement.initializer)) {
     return;
@@ -628,30 +650,104 @@ function recordAliases(
     );
     return;
   }
-  const { segments } = init.path;
-  const name = segments.length === 1 ? segments[0] : undefined;
-  if (name === undefined) {
+  const reference = resolveReferenceBinding(init, scopeStack);
+  if (reference === undefined) {
     return;
   }
-  const id = resolveScopedName(scopeStack, name);
-  if (id === undefined) {
-    return;
-  }
-  const source: AliasTarget = aliases.get(id) ?? {
-    id,
-    baseName: name,
-    prefix: [{ kind: "Deref" }],
-    holders: [],
-  };
+  const sources = referenceAliasesOf(reference, aliases);
   for (const site of patternBindingSites(statement.pattern, {
-    baseName: name,
+    baseName: reference.name,
     projections: [],
   })) {
-    aliases.set(site.name.tokenId, {
-      ...source,
-      prefix: joinProjections(source.prefix, site.path.projections),
-      holders: [...source.holders, site.name.tokenId],
-    });
+    aliases.set(
+      site.name.tokenId,
+      deriveAliases(sources, site.path.projections, site.name.tokenId),
+    );
+  }
+}
+
+interface ReferenceBinding {
+  readonly name: string;
+  readonly id: BindingId;
+}
+
+/** The binding a bare path expression names, if it is a single-segment name in scope. */
+function resolveReferenceBinding(
+  expression: Semantics.Expression,
+  scopeStack: ScopeStack,
+): ReferenceBinding | undefined {
+  if (expression.kind !== "PathExpression") {
+    return undefined;
+  }
+  const { segments } = expression.path;
+  const name = segments.length === 1 ? segments[0] : undefined;
+  const id =
+    name === undefined ? undefined : resolveScopedName(scopeStack, name);
+  return name === undefined || id === undefined ? undefined : { name, id };
+}
+
+/** Where a reference binding leads: its own aliases, or the referent of the binding itself when it has none. */
+function referenceAliasesOf(
+  reference: ReferenceBinding,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): readonly AliasTarget[] {
+  return (
+    aliases.get(reference.id) ?? [
+      {
+        id: reference.id,
+        baseName: reference.name,
+        prefix: [{ kind: "Deref" }],
+        holders: [],
+      },
+    ]
+  );
+}
+
+function deriveAliases(
+  sources: readonly AliasTarget[],
+  projections: readonly Projection[],
+  holder: BindingId,
+): readonly AliasTarget[] {
+  return sources.map((source) => ({
+    ...source,
+    prefix: joinProjections(source.prefix, projections),
+    holders: [...source.holders, holder],
+  }));
+}
+
+/** `c = b;` where `c` already leads somewhere and `b` is a reference: `c` now leads where `b` does. */
+function recordReassignedAlias(
+  assignment: Semantics.AssignExpression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): void {
+  const target = resolveReferenceBinding(assignment.lhs, scopeStack);
+  const source = resolveReferenceBinding(assignment.rhs, scopeStack);
+  if (
+    target === undefined ||
+    source === undefined ||
+    assignment.rhs.type.kind !== "ReferenceType" ||
+    !aliases.has(target.id)
+  ) {
+    return;
+  }
+  aliases.set(
+    target.id,
+    deriveAliases(referenceAliasesOf(source, aliases), [], target.id),
+  );
+}
+
+/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. */
+function mergeAliases(
+  target: Aliases,
+  other: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+): void {
+  for (const [id, incoming] of other) {
+    const merged = new Map<string, AliasTarget>();
+    for (const alias of [...(target.get(id) ?? []), ...incoming]) {
+      merged.set(JSON.stringify(alias), alias);
+    }
+    target.set(id, [...merged.values()]);
   }
 }
 
@@ -669,7 +765,7 @@ function recordScrutineeBase(
   site: BorrowSite,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: ReadonlyMap<BindingId, AliasTarget>,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): void {
   const place = placeOf(scrutinee);
   if (place === undefined) {
@@ -677,7 +773,7 @@ function recordScrutineeBase(
   }
   const id = resolveScopedName(scopeStack, place.baseName);
   if (id !== undefined) {
-    resolved.set(site, { id, alias: aliases.get(id) });
+    resolved.set(site, { id, aliases: aliases.get(id) ?? [] });
   }
 }
 
@@ -685,7 +781,7 @@ function recordBorrowBase(
   statement: Semantics.LetStatement,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: ReadonlyMap<BindingId, AliasTarget>,
+  aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): void {
   if (!isSome(statement.initializer)) {
     return;
@@ -699,7 +795,7 @@ function walkStatementForBorrowBases(
   statement: Semantics.Statement,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
   switch (statement.kind) {
     case "LetStatement": {
@@ -740,7 +836,7 @@ function walkIfLetThenBranch(
   thenBranch: Semantics.Block,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
   // The condition's own scrutinee base is recorded against the
   // `LetExpression` itself - needed when its pattern carries a
@@ -774,38 +870,14 @@ function walkStatementPositionExpression(
   expression: Semantics.Expression,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
+  if (expression.kind === "AssignExpression") {
+    recordReassignedAlias(expression, scopeStack, aliases);
+    return;
+  }
   if (expression.kind === "IfExpression") {
-    if (expression.condition.kind === "LetExpression") {
-      walkIfLetThenBranch(
-        expression.condition,
-        expression.thenBranch,
-        scopeStack,
-        resolved,
-        aliases,
-      );
-    } else {
-      walkScopeForBorrowBases(
-        expression.thenBranch,
-        scopeStack,
-        resolved,
-        aliases,
-      );
-    }
-    if (isSome(expression.elseBranch)) {
-      const elseBranch = expression.elseBranch.value;
-      if (elseBranch.kind === "Block") {
-        walkScopeForBorrowBases(elseBranch, scopeStack, resolved, aliases);
-      } else {
-        walkStatementPositionExpression(
-          elseBranch,
-          scopeStack,
-          resolved,
-          aliases,
-        );
-      }
-    }
+    walkIfExpression(expression, scopeStack, resolved, aliases);
     return;
   }
   if (expression.kind === "Block") {
@@ -813,11 +885,56 @@ function walkStatementPositionExpression(
   }
 }
 
+/** Each branch starts from the aliases in force before the `if`; afterward a binding may lead wherever either branch left it. */
+function walkIfExpression(
+  expression: Semantics.IfExpression,
+  scopeStack: ScopeStack,
+  resolved: Map<BorrowSite, ResolvedBase>,
+  aliases: Aliases,
+): void {
+  const before = new Map(aliases);
+  if (expression.condition.kind === "LetExpression") {
+    walkIfLetThenBranch(
+      expression.condition,
+      expression.thenBranch,
+      scopeStack,
+      resolved,
+      aliases,
+    );
+  } else {
+    walkScopeForBorrowBases(
+      expression.thenBranch,
+      scopeStack,
+      resolved,
+      aliases,
+    );
+  }
+  const afterThen = new Map(aliases);
+  aliases.clear();
+  for (const [id, targets] of before) {
+    aliases.set(id, targets);
+  }
+  if (isSome(expression.elseBranch)) {
+    const elseBranch = expression.elseBranch.value;
+    if (elseBranch.kind === "Block") {
+      walkScopeForBorrowBases(elseBranch, scopeStack, resolved, aliases);
+    } else {
+      walkStatementPositionExpression(
+        elseBranch,
+        scopeStack,
+        resolved,
+        aliases,
+      );
+    }
+  }
+  mergeAliases(aliases, afterThen);
+}
+
 function walkScopeForBorrowBases(
   scope: Semantics.Block,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
   scopeStack.push(new Map<string, BindingId>());
   walkScopeContentsForBorrowBases(scope, scopeStack, resolved, aliases);
@@ -833,7 +950,7 @@ function walkScopeContentsForBorrowBases(
   scope: Semantics.Block,
   scopeStack: ScopeStack,
   resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Map<BindingId, AliasTarget>,
+  aliases: Aliases,
 ): void {
   for (const statement of scope.statements) {
     walkStatementForBorrowBases(statement, scopeStack, resolved, aliases);
@@ -861,7 +978,7 @@ function resolveBorrowBases(
   fn: Semantics.FunctionDef,
 ): ReadonlyMap<BorrowSite, ResolvedBase> {
   const resolved = new Map<BorrowSite, ResolvedBase>();
-  const aliases = new Map<BindingId, AliasTarget>();
+  const aliases = new Map<BindingId, readonly AliasTarget[]>();
   const scopeStack: ScopeStack = [new Map<string, BindingId>()];
   for (const param of fn.signature.params) {
     for (const declaration of declarationsOf(param.pattern)) {
@@ -1497,17 +1614,16 @@ interface BorrowLocation {
 }
 
 /** The borrow a bound name holds, or `undefined` when it binds by value. An explicit `&`/`&mut` name checks its scrutinee's capability itself; one bound by the matching mode follows its reference's kind. */
-function patternSiteBorrow(
+function patternSiteBorrows(
   site: PatternBindingSite,
   scrutinee: PatternScrutinee,
   location: BorrowLocation,
-): Borrow | undefined {
+): readonly Borrow[] {
   const mutable = site.byRef ? site.mutable : scrutinee.implicitMutable;
   if (mutable === undefined) {
-    return undefined;
+    return [];
   }
-  const { place, through } = placeFrom(site.path, location.base);
-  return {
+  return placesFrom(site.path, location.base).map(({ place, through }) => ({
     name: site.name.text,
     bindingId: site.name.tokenId,
     place,
@@ -1519,7 +1635,7 @@ function patternSiteBorrow(
     declIndex: location.declIndex,
     tokenId: site.name.tokenId,
     through,
-  };
+  }));
 }
 
 function pushPatternBorrows(
@@ -1529,10 +1645,7 @@ function pushPatternBorrows(
   location: BorrowLocation,
 ): void {
   for (const site of patternBindingSites(pattern, scrutinee.referent)) {
-    const borrow = patternSiteBorrow(site, scrutinee, location);
-    if (borrow !== undefined) {
-      borrows.push(borrow);
-    }
+    borrows.push(...patternSiteBorrows(site, scrutinee, location));
   }
 }
 
@@ -1580,20 +1693,21 @@ function pushExplicitReferenceBorrow(
   ).some((site) => site.byRef && site.mutable)
     ? { kind: "allowed" }
     : capabilityDecision(init.operand, true);
-  const { place, through } = placeFrom(path, baseIds.get(statement));
-  borrows.push({
-    name: destructuring ? TRANSIENT_BORROW_NAME : declaration.name,
-    bindingId: destructuring ? init.tokenId : declaration.id,
-    place,
-    capability,
-    mutable: init.mutable,
-    origin: "expression",
-    transient: destructuring,
-    blockId: block.id,
-    declIndex: index,
-    tokenId: init.tokenId,
-    through,
-  });
+  for (const { place, through } of placesFrom(path, baseIds.get(statement))) {
+    borrows.push({
+      name: destructuring ? TRANSIENT_BORROW_NAME : declaration.name,
+      bindingId: destructuring ? init.tokenId : declaration.id,
+      place,
+      capability,
+      mutable: init.mutable,
+      origin: "expression",
+      transient: destructuring,
+      blockId: block.id,
+      declIndex: index,
+      tokenId: init.tokenId,
+      through,
+    });
+  }
 }
 
 /** Every name a destructuring `let` binds as a reference into its scrutinee, whether written `&`/`&mut` or bound that way by matching through a reference. A plain binding is the single-binding borrow `pushExplicitReferenceBorrow` already records. */
@@ -1615,7 +1729,7 @@ function pushLetPatternBorrows(
   const base = baseIds.get(statement);
   const copiesAliasedReference =
     initializer.value.kind !== "ReferenceExpression" &&
-    base?.alias !== undefined;
+    (base?.aliases.length ?? 0) > 0;
   const plain = isPlainBinding(statement.pattern) && !copiesAliasedReference;
   pushPatternBorrows(
     borrows,
