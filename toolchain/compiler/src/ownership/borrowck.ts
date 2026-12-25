@@ -934,24 +934,19 @@ function deriveAliases(
   }));
 }
 
-/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
-function forgetWrittenSlots(
-  assignment: Semantics.AssignExpression,
-  scopeStack: ScopeStack,
-  aliases: Aliases,
-): void {
-  const written = placeOf(assignment.lhs);
-  const replacesSlot =
-    written !== undefined &&
-    (written.projections.length === 0 ||
-      (written.projections.length === 1 &&
-        written.projections[0]?.kind === "Index"));
-  const id =
-    written === undefined || !replacesSlot
-      ? undefined
-      : resolveScopedName(scopeStack, written.baseName);
-  const own = id === undefined ? undefined : aliases.get(id);
-  if (id === undefined || own === undefined) {
+/** Whether writing `place` puts a new value in a slot of an array (`refs[0] = s;`, `rest[0] = s;` through a reference to the array, or the whole array) rather than reaching past the slot into what it holds. */
+function replacesSlot(place: PlacePath): boolean {
+  const [first, ...rest] = place.projections;
+  const projections = first?.kind === "Deref" ? rest : place.projections;
+  return (
+    projections.length === 0 ||
+    (projections.length === 1 && projections[0]?.kind === "Index")
+  );
+}
+
+function dropStoredSlots(aliases: Aliases, id: BindingId): void {
+  const own = aliases.get(id);
+  if (own === undefined) {
     return;
   }
   const kept = own.filter((target) => target.slot === undefined);
@@ -959,6 +954,26 @@ function forgetWrittenSlots(
     aliases.delete(id);
   } else {
     aliases.set(id, kept);
+  }
+}
+
+/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write through a binding that aliases the array (`rest[0] = s;` with `rest` taken as `..&mut rest`) reaches the array it aliases too. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
+function forgetWrittenSlots(
+  assignment: Semantics.AssignExpression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): void {
+  const written = placeOf(assignment.lhs);
+  if (written === undefined || !replacesSlot(written)) {
+    return;
+  }
+  const id = resolveScopedName(scopeStack, written.baseName);
+  if (id === undefined) {
+    return;
+  }
+  const sources = (targetsOf(aliases, id) ?? []).map((target) => target.id);
+  for (const owner of [id, ...sources]) {
+    dropStoredSlots(aliases, owner);
   }
 }
 
