@@ -542,6 +542,8 @@ interface AliasMode {
   readonly through: (site: PatternBindingSite) => readonly Projection[];
   /** Whether a plain binding of the whole place gets an alias: true when it holds a copy of a reference, false when it would hold the borrow itself. */
   readonly keepWhole: boolean;
+  /** Whether a by-value sub-binding of reference type reads the reference an array literal stored in that slot, which only a copy out of an owned array does: one borrowing the slot keeps the slot as its place. */
+  readonly readsSlots: boolean;
 }
 
 /** `let P { a, .. } = &mut p;`: every sub-binding leads into the borrowed place. */
@@ -550,6 +552,7 @@ const BORROWED_PLACE: AliasMode = {
   lead: (place) => place,
   through: () => [],
   keepWhole: false,
+  readsSlots: false,
 };
 
 function holdsReference(site: PatternBindingSite): boolean {
@@ -562,6 +565,7 @@ const OWNED_PLACE: AliasMode = {
   lead: (place) => place,
   through: (site) => (site.byRef ? [] : [{ kind: "Deref" }]),
   keepWhole: false,
+  readsSlots: true,
 };
 
 /** `let P { a, .. } = r[0];` where the place holds a reference: the pattern matches through it. */
@@ -570,6 +574,7 @@ const REFERENCE_PLACE: AliasMode = {
   lead: (place) => projectedPath(place, { kind: "Deref" }),
   through: () => [],
   keepWhole: true,
+  readsSlots: false,
 };
 
 /**
@@ -616,7 +621,9 @@ function aliasesThroughTarget(
         mode.keep(site),
     )
     .flatMap((site): readonly (readonly [BindingId, AliasTarget])[] => {
-      const stored = storedSlotTargets(site, place, target, aliases);
+      const stored = mode.readsSlots
+        ? storedSlotTargets(site, place, target, aliases)
+        : [];
       if (stored.length > 0) {
         return stored.map((alias): readonly [BindingId, AliasTarget] => [
           site.name.tokenId,

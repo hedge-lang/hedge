@@ -2016,6 +2016,42 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a plain &mut of an array slot while a reborrow through a binding of that slot is live", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let mut refs = [r];
+        let [a] = &mut refs;
+        let y = &mut *a;
+        let z = &mut refs[0];
+        print(y);
+        print(z);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "refs[0]",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut refs[0]" },
+      }),
+    ]);
+  });
+
+  it("accepts a reborrow through a binding that copied the reference out of an array slot next to a borrow of the slot", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P) {
+        let refs = [r];
+        let [a] = refs;
+        let y = &mut *a;
+        print(y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);
