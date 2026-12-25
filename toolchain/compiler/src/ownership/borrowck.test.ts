@@ -2052,6 +2052,52 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects a reborrow through a binding reassigned to a copy in only one branch while the copy's loan is live", (): void => {
+    const source = `
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P, cond: bool) {
+        let P { a, .. } = r;
+        let mut c = a;
+        let d = c;
+        if cond {
+          c = d;
+        }
+        let y = &mut *c;
+        print(*d);
+        print(*y);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "r.a",
+        first: { borrow: "&mut", at: "d = c" },
+        second: { borrow: "&mut", at: "&mut *c" },
+      }),
+    ]);
+  });
+
+  it("accepts a reborrow through a binding reassigned to a copy in both branches once the copy is no longer used", (): void => {
+    const diagnostics = check(`
+      struct P { a: i32, b: i32 }
+      fn f(r: &mut P, cond: bool) {
+        let P { a, .. } = r;
+        let mut c = a;
+        let d = c;
+        if cond {
+          c = d;
+        } else {
+          c = d;
+        }
+        print(*d);
+        let y = &mut *c;
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
     const diagnostics = check("fn f(x: &mut i32); fn main() {}");
     expect(diagnostics).toEqual([]);

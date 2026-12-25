@@ -946,7 +946,7 @@ function recordReassignedToPlace(
   );
 }
 
-/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. */
+/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. Targets with different ancestry stay separate, since an exemption from a loan holds only on the paths that derive from it. */
 function mergeAliases(
   target: Aliases,
   other: ReadonlyMap<BindingId, readonly AliasTarget[]>,
@@ -959,17 +959,9 @@ function mergeAliases(
         alias.baseName,
         alias.prefix,
         alias.slot,
+        alias.holders,
       ]);
-      const seen = merged.get(key);
-      merged.set(
-        key,
-        seen === undefined
-          ? alias
-          : {
-              ...seen,
-              holders: [...new Set([...seen.holders, ...alias.holders])],
-            },
-      );
+      merged.set(key, merged.get(key) ?? alias);
     }
     target.set(id, [...merged.values()]);
   }
@@ -2375,6 +2367,32 @@ function alternativeTargetsOfOneBorrow(a: Borrow, b: Borrow): boolean {
   return a.bindingId === b.bindingId;
 }
 
+/** A reassignment loan is one a reassigned binding took (`c = d;`), which exists only on the paths that ran that assignment. */
+function takenByReassignment(loan: Borrow): boolean {
+  return loan.loanId !== loan.bindingId;
+}
+
+/** `borrow` comes after `earlier` in the order blocks are built, which is source order for structured control flow. */
+function followsInFlow(borrow: Borrow, earlier: Borrow): boolean {
+  return (
+    borrow.blockId > earlier.blockId ||
+    (borrow.blockId === earlier.blockId && borrow.declIndex > earlier.declIndex)
+  );
+}
+
+/** `borrow` derives from the binding `reassignment` belongs to, after that assignment in flow, yet not through it: it was taken on a path where the assignment did not run. */
+function takenWithoutReassignment(
+  borrow: Borrow,
+  reassignment: Borrow,
+): boolean {
+  return (
+    takenByReassignment(reassignment) &&
+    followsInFlow(borrow, reassignment) &&
+    borrow.through.includes(reassignment.bindingId) &&
+    !borrow.through.includes(reassignment.loanId)
+  );
+}
+
 /**
  * Whether `a` and `b` outright conflict: same base, at least one mutable,
  * their places statically overlap, and their extents are simultaneously
@@ -2396,6 +2414,9 @@ function borrowsConflict(
     return false;
   }
   if (a.through.includes(b.loanId) || b.through.includes(a.loanId)) {
+    return false;
+  }
+  if (takenWithoutReassignment(a, b) || takenWithoutReassignment(b, a)) {
     return false;
   }
   if (!a.mutable && !b.mutable) {
