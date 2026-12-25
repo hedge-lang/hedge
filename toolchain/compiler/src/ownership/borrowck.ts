@@ -881,15 +881,20 @@ function deriveAliases(
   }));
 }
 
-/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. */
+/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
 function forgetWrittenSlots(
   assignment: Semantics.AssignExpression,
   scopeStack: ScopeStack,
   aliases: Aliases,
 ): void {
   const written = placeOf(assignment.lhs);
+  const replacesSlot =
+    written !== undefined &&
+    (written.projections.length === 0 ||
+      (written.projections.length === 1 &&
+        written.projections[0]?.kind === "Index"));
   const id =
-    written === undefined
+    written === undefined || !replacesSlot
       ? undefined
       : resolveScopedName(scopeStack, written.baseName);
   const own = id === undefined ? undefined : aliases.get(id);
