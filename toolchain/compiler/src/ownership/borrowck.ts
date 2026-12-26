@@ -1086,7 +1086,7 @@ interface ReassignedPlace {
   readonly lead: (place: PlacePath) => PlacePath;
 }
 
-/** `c = &mut r.b;` or `c = r[1];`: `c` now leads to the place the right-hand side points at, resolved through its root's own alias when it has one. */
+/** `c = &mut r.b;` or `c = r[1];`: `c` now leads to the place the right-hand side points at, resolved through its root's own alias when it has one. A right-hand side with no place (a call result) leaves `c` leading nowhere known, so its old alias is dropped rather than kept stale. */
 function recordReassignedToPlace(
   assignment: Semantics.AssignExpression,
   reassigned: ReassignedPlace,
@@ -1105,6 +1105,7 @@ function recordReassignedToPlace(
     aliases,
   );
   if (rootId === undefined || operands.length === 0) {
+    aliases.delete(holder.id);
     return;
   }
   resolved.set(assignment, {
