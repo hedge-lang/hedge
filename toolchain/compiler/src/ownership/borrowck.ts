@@ -852,7 +852,13 @@ function recordStoredReferences(
   }
   const declaration = declarationsOf(statement.pattern)[0];
   if (declaration !== undefined && slots.length > 0) {
-    aliases.set(declaration.id, slots);
+    aliases.set(
+      declaration.id,
+      slots.map((slot) => ({
+        ...slot,
+        holders: [...slot.holders, declaration.id],
+      })),
+    );
   }
 }
 
@@ -2699,6 +2705,12 @@ function followsInFlow(borrow: Borrow, earlier: Borrow): boolean {
   );
 }
 
+/** Every copy of the reassigned binding that `borrow` was derived through (what follows it in the ancestry chain) was made after the assignment, by source order of the ids: a copy made earlier holds the old reference whether or not the assignment ran. */
+function copiedOnlyAfter(borrow: Borrow, reassignment: Borrow): boolean {
+  const at = borrow.through.lastIndexOf(reassignment.bindingId);
+  return borrow.through.slice(at + 1).every((id) => id > reassignment.loanId);
+}
+
 /** `borrow` derives from the binding `reassignment` belongs to, after that assignment in flow, yet not through it: it was taken on a path where the assignment did not run. */
 function takenWithoutReassignment(
   borrow: Borrow,
@@ -2708,7 +2720,8 @@ function takenWithoutReassignment(
     takenByConditionalReassignment(reassignment) &&
     followsInFlow(borrow, reassignment) &&
     borrow.through.includes(reassignment.bindingId) &&
-    !borrow.through.includes(reassignment.loanId)
+    !borrow.through.includes(reassignment.loanId) &&
+    copiedOnlyAfter(borrow, reassignment)
   );
 }
 
