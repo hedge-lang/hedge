@@ -678,7 +678,26 @@ function aliasesThroughTarget(
     });
 }
 
-/** The slots a rest binding inherits from the array literal it was taken from: slot `n` of that array is slot `n - start` of the rest binding. */
+/** The slots a rest binding inherits from the array it was taken from: slot `n` of that array is slot `n - start` of the rest binding, for the slots the rest range covers. */
+function shiftedRestSlots(
+  slots: readonly AliasTarget[],
+  site: PatternBindingSite,
+  start: number,
+  end: number,
+): readonly AliasTarget[] {
+  return slots.flatMap((alias) =>
+    alias.slot === undefined || alias.slot < start || alias.slot >= end
+      ? []
+      : [
+          {
+            ...alias,
+            slot: alias.slot - start,
+            holders: [...alias.holders, site.name.tokenId],
+          },
+        ],
+  );
+}
+
 function restSlotTargets(
   start: number,
   site: PatternBindingSite,
@@ -690,21 +709,15 @@ function restSlotTargets(
   if (place.projections.length !== 0 || range?.kind !== "Range") {
     return [];
   }
-  return (aliases.get(target.id) ?? [])
-    .filter(
-      (alias) =>
-        alias.slot !== undefined &&
-        alias.slot >= start &&
-        alias.slot < range.end,
-    )
-    .map((alias): readonly [BindingId, AliasTarget] => [
-      site.name.tokenId,
-      {
-        ...alias,
-        slot: (alias.slot ?? 0) - start,
-        holders: [...alias.holders, site.name.tokenId],
-      },
-    ]);
+  return shiftedRestSlots(
+    aliases.get(target.id) ?? [],
+    site,
+    start,
+    range.end,
+  ).map((alias): readonly [BindingId, AliasTarget] => [
+    site.name.tokenId,
+    alias,
+  ]);
 }
 
 /** Where the reference a by-value sub-binding copies out of an array's slot leads, when that array's literal stored a reference binding there. */
@@ -789,6 +802,23 @@ function readSlotOf(site: PatternBindingSite): number | undefined {
 /** The pattern root a destructuring `let` over an array literal matches against: the literal has no place of its own. */
 const LITERAL_ROOT: PlacePath = { baseName: "", projections: [] };
 
+/** `let [a, ..rest] = [r, s];`: the rest binding holds the literal's slots its range covers, so a later `let [b] = rest;` leads where that element's reference does. */
+function recordLiteralRestSlots(
+  site: PatternBindingSite,
+  slots: readonly AliasTarget[],
+  aliases: Aliases,
+): void {
+  const start = restOfReferencesStart(site);
+  const range = site.path.projections[0];
+  if (start === undefined || range?.kind !== "Range") {
+    return;
+  }
+  const inherited = shiftedRestSlots(slots, site, start, range.end);
+  if (inherited.length > 0) {
+    aliases.set(site.name.tokenId, inherited);
+  }
+}
+
 /** `let refs = [r, s];`: slot `n` of `refs` holds a copy of the reference its `n`th element names, so a binding destructured out of that slot leads where that reference does. A write to the array drops what was recorded for its slots (`forgetWrittenSlots`), since the recorded source would be stale. `let [a, b] = [r, s];` has no array binding, so each sub-binding leads straight to its element's reference. */
 function recordStoredReferences(
   statement: Semantics.LetStatement,
@@ -799,6 +829,7 @@ function recordStoredReferences(
   const slots = literalSlots(literal, scopeStack, aliases);
   if (!isPlainBinding(statement.pattern)) {
     for (const site of patternBindingSites(statement.pattern, LITERAL_ROOT)) {
+      recordLiteralRestSlots(site, slots, aliases);
       const position = readSlotOf(site);
       const sources = slots.filter((target) => target.slot === position);
       if (position !== undefined && sources.length > 0) {

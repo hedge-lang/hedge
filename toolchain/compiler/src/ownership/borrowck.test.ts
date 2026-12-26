@@ -2126,6 +2126,52 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("rejects two reborrows of one referent when one is destructured out of a rest binding taken straight from an array literal", (): void => {
+    const source = `
+      fn f(r: &mut i32) {
+        let [a, ..rest] = [r, r];
+        let [b] = rest;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `;
+    expect(check(source).map((d) => messageOf(d))).toEqual([
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "a, ..rest]" },
+        second: { borrow: "&mut", at: "b] = rest" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "b] = rest" },
+        second: { borrow: "&mut", at: "&mut *a" },
+      }),
+      conflictMessage(source, {
+        place: "*r",
+        first: { borrow: "&mut", at: "&mut *a" },
+        second: { borrow: "&mut", at: "&mut *b" },
+      }),
+    ]);
+  });
+
+  it("accepts two reborrows destructured out of a rest binding taken straight from a literal of two distinct references", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, s: &mut i32) {
+        let [a, ..rest] = [r, s];
+        let [b] = rest;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
     const diagnostics = check(`
       fn f(r: &mut i32, s: &mut i32) {
