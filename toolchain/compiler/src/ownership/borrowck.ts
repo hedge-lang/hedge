@@ -862,6 +862,38 @@ function recordStoredReferences(
   }
 }
 
+/** `let moved = refs;`: the new array holds the same references, so it inherits the slots `refs` recorded, with itself added as a holder. Returns whether it did, so an array with no recorded slots falls through to the ordinary owned-place handling. */
+function recordMovedArraySlots(
+  statement: Semantics.LetStatement,
+  init: Semantics.Expression,
+  scopeStack: ScopeStack,
+  aliases: Aliases,
+): boolean {
+  const source = resolveReferenceBinding(init, scopeStack);
+  const declaration = declarationsOf(statement.pattern)[0];
+  if (
+    source === undefined ||
+    declaration === undefined ||
+    !isPlainBinding(statement.pattern)
+  ) {
+    return false;
+  }
+  const slots = (aliases.get(source.id) ?? []).filter(
+    (target) => target.slot !== undefined,
+  );
+  if (slots.length === 0) {
+    return false;
+  }
+  aliases.set(
+    declaration.id,
+    slots.map((slot) => ({
+      ...slot,
+      holders: [...slot.holders, declaration.id],
+    })),
+  );
+  return true;
+}
+
 function recordAliases(
   statement: Semantics.LetStatement,
   scopeStack: ScopeStack,
@@ -871,6 +903,12 @@ function recordAliases(
     return;
   }
   const init = statement.initializer.value;
+  if (
+    init.type.kind === "ArrayType" &&
+    recordMovedArraySlots(statement, init, scopeStack, aliases)
+  ) {
+    return;
+  }
   if (init.kind === "ArrayExpression") {
     recordStoredReferences(statement, init, scopeStack, aliases);
     return;
