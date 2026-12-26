@@ -1142,13 +1142,13 @@ function mergeAliases(
   for (const id of new Set([...target.keys(), ...other.keys()])) {
     const ours = target.get(id) ?? [];
     const theirs = other.get(id) ?? [];
-    const bothSlots = slotPositionsOf(ours);
+    const ourSlots = slotPositionsOf(ours);
     const theirSlots = slotPositionsOf(theirs);
     const merged = new Map<string, AliasTarget>();
     for (const alias of [...ours, ...theirs]) {
       if (
         alias.slot !== undefined &&
-        !(bothSlots.has(alias.slot) && theirSlots.has(alias.slot))
+        !(ourSlots.has(alias.slot) && theirSlots.has(alias.slot))
       ) {
         continue;
       }
@@ -2417,7 +2417,6 @@ function collectBorrowsFromGraph(
 ): Borrow[] {
   const borrows: Borrow[] = [];
   for (const block of graph.blocks) {
-    const conditional = isSkippable(graph, block.id);
     if (
       isSome(block.forkCondition) &&
       block.forkCondition.value.kind === "LetExpression"
@@ -2441,12 +2440,16 @@ function collectBorrowsFromGraph(
         pushReassignmentBorrows(
           borrows,
           statement.expression,
-          { blockId: block.id, declIndex: index, conditional },
+          {
+            blockId: block.id,
+            declIndex: index,
+            conditional: isSkippable(graph, block.id),
+          },
           baseIds,
         );
       }
     }
-    pushTrailingReassignmentBorrows(borrows, block, conditional, baseIds);
+    pushTrailingReassignmentBorrows(borrows, { block, graph }, baseIds);
   }
   return borrows;
 }
@@ -2454,10 +2457,10 @@ function collectBorrowsFromGraph(
 /** A block's last expression is not a statement when it has no semicolon, but an assignment there still hands its binding a loan. */
 function pushTrailingReassignmentBorrows(
   borrows: Borrow[],
-  block: BasicBlock,
-  conditional: boolean,
+  where: { readonly block: BasicBlock; readonly graph: ControlFlowGraph },
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
 ): void {
+  const { block, graph } = where;
   if (
     isSome(block.trailingExpression) &&
     block.trailingExpression.value.kind === "AssignExpression"
@@ -2468,7 +2471,7 @@ function pushTrailingReassignmentBorrows(
       {
         blockId: block.id,
         declIndex: block.statements.length,
-        conditional,
+        conditional: isSkippable(graph, block.id),
       },
       baseIds,
     );
