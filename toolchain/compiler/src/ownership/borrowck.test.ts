@@ -2126,6 +2126,23 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts two reborrows after the whole array was replaced through a mutable rest binding of it", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, s: &mut i32) {
+        let mut refs = [r, r];
+        let [..&mut rest] = refs;
+        *rest = [s, s];
+        let [a, b] = refs;
+        let x = &mut *a;
+        let y = &mut *b;
+        print(*x);
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("rejects two reborrows of one referent when one is destructured out of a rest binding taken straight from an array literal", (): void => {
     const source = `
       fn f(r: &mut i32) {
