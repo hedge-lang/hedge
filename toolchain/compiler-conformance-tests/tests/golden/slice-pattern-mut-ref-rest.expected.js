@@ -47,8 +47,7 @@ function main() {
   let first;
   let tail;
   first = ((_arr, _i) => _i < 0 || _i >= _arr.length ? (() => { throw new RangeError("index out of bounds"); })() : (_arr[_i]))(letDestructure, 0);
-  let restView = __hedgeDisposeArray(typeof letDestructure.subarray === "function" ? letDestructure.subarray(1, 4) : __hedgeArraySliceView(letDestructure, 1, 3));
-  tail = ({ get v() { return restView; }, set v(nv) { restView = nv; } });
+  tail = ((_view) => ({ get v() { return _view; }, set v(nv) { for (let _i = 0; _i < 3; _i++) _view[_i] = nv[_i]; } }))(__hedgeDisposeArray(typeof letDestructure.subarray === "function" ? letDestructure.subarray(1, 4) : __hedgeArraySliceView(letDestructure, 1, 3)));
   ((_arr, _i) => _i < 0 || _i >= _arr.length ? (() => { throw new RangeError("index out of bounds"); })() : (_arr[_i] = 99))(tail.v, 0);
   print(first);
   print(((_arr, _i) => _i < 0 || _i >= _arr.length ? (() => { throw new RangeError("index out of bounds"); })() : (_arr[_i]))(arr, 1));

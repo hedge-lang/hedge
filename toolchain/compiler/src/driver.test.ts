@@ -195,7 +195,7 @@ describe("driver", (): void => {
     `);
     expect(isNone(result.code)).toBe(true);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      'Conflicting borrows of "w": &mut at offset 103 and &mut at offset 127 are both live.',
+      'Conflicting borrows of "w.0": &mut at offset 98 and &mut at offset 127 are both live.',
     ]);
   });
 
@@ -5166,6 +5166,130 @@ describe("shared binding of a &mut dyn initializer", (): void => {
   });
 });
 
+describe("a dyn binding destructured out of a &mut", (): void => {
+  const PRELUDE = `
+    trait T { fn draw(&self); }
+    struct S { a: i32 }
+    impl T for S {
+      fn draw(&self) { print(self.a); }
+    }
+    struct H { d: dyn T }
+    enum W { Only(dyn T) }
+  `;
+
+  it.each([
+    {
+      name: "an array element of a let",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        let [x] = &mut xs;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "two array elements of a let",
+      body: `
+        let mut xs: [dyn T; 2] = [S { a: 1 }, S { a: 2 }];
+        let [x, y] = &mut xs;
+        x.draw();
+        y.draw();
+      `,
+      expected: ["1", "2"],
+    },
+    {
+      name: "a struct field of a let",
+      body: `
+        let mut h = H { d: S { a: 1 } };
+        let H { d } = &mut h;
+        d.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "a variant payload of a let",
+      body: `
+        let mut w = W::Only(S { a: 1 });
+        let W::Only(x) = &mut w;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "an explicit &mut element of a let",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        let [&mut x] = &mut xs;
+        x.draw();
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "an array element of a match arm",
+      body: `
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        match &mut xs {
+          [x] => x.draw(),
+        }
+      `,
+      expected: ["1"],
+    },
+    {
+      name: "a variant payload of a match arm",
+      body: `
+        let mut w = W::Only(S { a: 1 });
+        match &mut w {
+          W::Only(x) => x.draw(),
+        }
+      `,
+      expected: ["1"],
+    },
+  ])(
+    "runs a method call on the binding ($name)",
+    ({ body, expected }): void => {
+      const js = emittedJs(`${PRELUDE} fn main() { ${body} }`);
+      expect(runEmittedJs(js)).toEqual(expected);
+    },
+  );
+
+  it("runs a method call on a binding destructured from a &mut parameter", (): void => {
+    const js = emittedJs(`${PRELUDE}
+      fn f(r: &mut [dyn T; 1]) {
+        let [x] = r;
+        x.draw();
+      }
+      fn main() {
+        let mut xs: [dyn T; 1] = [S { a: 1 }];
+        f(&mut xs);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["1"]);
+  });
+
+  it.each([
+    {
+      name: "an implicit element of a shared reference",
+      pattern: "let [x] = &xs;",
+    },
+    {
+      name: "an explicit & element of a &mut",
+      pattern: "let [&x] = &mut xs;",
+    },
+  ])(
+    "still runs a method call on a shared binding ($name)",
+    ({ pattern }): void => {
+      const js = emittedJs(`${PRELUDE}
+        fn main() {
+          let mut xs: [dyn T; 1] = [S { a: 1 }];
+          ${pattern}
+          x.draw();
+        }
+      `);
+      expect(runEmittedJs(js)).toEqual(["1"]);
+    },
+  );
+});
+
 describe("assigning through a rest binding of a &mut array", (): void => {
   it("reads back what a let binding was assigned", (): void => {
     const js = emittedJs(`
@@ -5192,5 +5316,145 @@ describe("assigning through a rest binding of a &mut array", (): void => {
       }
     `);
     expect(runEmittedJs(js)).toEqual(["9"]);
+  });
+
+  it.each([
+    {
+      name: "an implicit rest binding of a let",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of a &mut initializer",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..&mut rest] = &mut a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of an owned array",
+      body: `
+        let mut a = [1, 2, 3];
+        let [_, ..&mut rest] = a;
+        *rest = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an implicit rest binding of a match arm",
+      body: `
+        let mut a = [1, 2, 3];
+        match &mut a {
+          [_, ..rest] => { *rest = [8, 9]; }
+        }
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "an explicit &mut rest binding of a match arm",
+      body: `
+        let mut a = [1, 2, 3];
+        match a {
+          [_, ..&mut rest] => { *rest = [8, 9]; }
+        }
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["1", "8", "9"],
+    },
+    {
+      name: "a rest binding between a first and a last element",
+      body: `
+        let mut a = [1, 2, 3, 4];
+        let [_, ..mid, _] = &mut a;
+        *mid = [8, 9];
+        print(a[0]); print(a[1]); print(a[2]); print(a[3]);
+      `,
+      expected: ["1", "8", "9", "4"],
+    },
+    {
+      name: "a rest binding of a non-numeric array",
+      body: `
+        let mut a = ["a", "b", "c"];
+        let [_, ..rest] = &mut a;
+        *rest = ["x", "y"];
+        print(a[0]); print(a[1]); print(a[2]);
+      `,
+      expected: ["a", "x", "y"],
+    },
+  ])(
+    "writes an assignment through a rest binding to the source array ($name)",
+    ({ body, expected }): void => {
+      const js = emittedJs(`fn main() { ${body} }`);
+      expect(runEmittedJs(js)).toEqual(expected);
+    },
+  );
+
+  it("writes an assignment through a rest binding of a &mut parameter to the caller's array", (): void => {
+    const js = emittedJs(`
+      fn f(r: &mut [i32; 3]) {
+        let [_, ..rest] = r;
+        *rest = [8, 9];
+      }
+      fn main() {
+        let mut a = [1, 2, 3];
+        f(&mut a);
+        print(a[1]);
+        print(a[2]);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["8", "9"]);
+  });
+
+  it.each([
+    {
+      name: "a shorter array",
+      value: "[8]",
+      message: "type mismatch: expected `[i32; 2]`, found `[i32; 1]`",
+    },
+    {
+      name: "a longer array",
+      value: "[8, 9, 7]",
+      message: "type mismatch: expected `[i32; 2]`, found `[i32; 3]`",
+    },
+    {
+      name: "an array of another element type",
+      value: "[true, false]",
+      message: "array element type mismatch: expected `i32`, found `bool`",
+    },
+  ])(
+    "rejects assigning $name through a rest binding",
+    ({ value, message }): void => {
+      const result = compile(`
+        fn main() {
+          let mut a = [1, 2, 3];
+          let [_, ..rest] = &mut a;
+          *rest = ${value};
+        }
+      `);
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual([message]);
+    },
+  );
+
+  it("still writes an element of a rest binding to the source array", (): void => {
+    const js = emittedJs(`
+      fn main() {
+        let mut a = [1, 2, 3];
+        let [_, ..rest] = &mut a;
+        rest[0] = 7;
+        print(a[1]);
+        print(a[2]);
+      }
+    `);
+    expect(runEmittedJs(js)).toEqual(["7", "3"]);
   });
 });

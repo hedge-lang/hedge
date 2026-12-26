@@ -270,6 +270,7 @@ export type Expression =
   | ArrayExpression
   | ArrayRepeatExpression
   | ArraySliceViewExpression
+  | ArraySliceCellExpression
   | DisposableOrNullExpression
   | RangeExpression
   | StructExpression
@@ -497,6 +498,18 @@ export interface ArraySliceViewExpression {
 interface DisposableOrNullExpression {
   readonly kind: "DisposableOrNullExpression";
   readonly value: Expression;
+}
+
+/**
+ * The accessor cell a `&mut` rest binding (`..rest`) binds to: reading it
+ * yields `view`, and assigning a whole array to it writes that array's
+ * elements through the view into the sliced source, so `*rest = [8, 9]`
+ * updates the array it was destructured from instead of rebinding the view.
+ */
+export interface ArraySliceCellExpression {
+  readonly kind: "ArraySliceCellExpression";
+  readonly view: Expression;
+  readonly length: number;
 }
 
 export interface RangeExpression {
