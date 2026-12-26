@@ -994,7 +994,7 @@ function dropStoredSlots(aliases: Aliases, id: BindingId): void {
   }
 }
 
-/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write through a binding that aliases the array (`rest[0] = s;` with `rest` taken as `..&mut rest`) reaches the array it aliases too. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
+/** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write through a binding that aliases the array (`rest[0] = s;` with `rest` taken as `..&mut rest`) reaches the array it aliases too, but rebinding that binding (`c = &mut other;`) does not. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
 function forgetWrittenSlots(
   assignment: Semantics.AssignExpression,
   scopeStack: ScopeStack,
@@ -1008,7 +1008,10 @@ function forgetWrittenSlots(
   if (id === undefined) {
     return;
   }
-  const sources = (targetsOf(aliases, id) ?? []).map((target) => target.id);
+  const sources =
+    written.projections.length === 0
+      ? []
+      : (targetsOf(aliases, id) ?? []).map((target) => target.id);
   for (const owner of [id, ...sources]) {
     dropStoredSlots(aliases, owner);
   }
