@@ -2210,6 +2210,22 @@ describe("pattern-derived &/&mut sub-bindings", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("accepts a reborrow of a copy of a binding made after a conditional reassignment of it", (): void => {
+    const diagnostics = check(`
+      fn f(r: &mut i32, cond: bool) {
+        let mut c = r;
+        if cond {
+          c = &mut *r;
+        }
+        let d = c;
+        let y = &mut *d;
+        print(*y);
+      }
+      fn main() {}
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it("accepts two reborrows through an array literal that stored two distinct references", (): void => {
     const diagnostics = check(`
       fn f(r: &mut i32, s: &mut i32) {

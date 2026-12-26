@@ -2417,6 +2417,11 @@ function collectBorrowsFromGraph(
 ): Borrow[] {
   const borrows: Borrow[] = [];
   for (const block of graph.blocks) {
+    let skippable: boolean | undefined;
+    const conditional = (): boolean => {
+      skippable ??= isSkippable(graph, block.id);
+      return skippable;
+    };
     if (
       isSome(block.forkCondition) &&
       block.forkCondition.value.kind === "LetExpression"
@@ -2443,13 +2448,13 @@ function collectBorrowsFromGraph(
           {
             blockId: block.id,
             declIndex: index,
-            conditional: isSkippable(graph, block.id),
+            conditional: conditional(),
           },
           baseIds,
         );
       }
     }
-    pushTrailingReassignmentBorrows(borrows, { block, graph }, baseIds);
+    pushTrailingReassignmentBorrows(borrows, { block, conditional }, baseIds);
   }
   return borrows;
 }
@@ -2457,10 +2462,13 @@ function collectBorrowsFromGraph(
 /** A block's last expression is not a statement when it has no semicolon, but an assignment there still hands its binding a loan. */
 function pushTrailingReassignmentBorrows(
   borrows: Borrow[],
-  where: { readonly block: BasicBlock; readonly graph: ControlFlowGraph },
+  where: {
+    readonly block: BasicBlock;
+    readonly conditional: () => boolean;
+  },
   baseIds: ReadonlyMap<BorrowSite, ResolvedBase>,
 ): void {
-  const { block, graph } = where;
+  const { block, conditional } = where;
   if (
     isSome(block.trailingExpression) &&
     block.trailingExpression.value.kind === "AssignExpression"
@@ -2471,7 +2479,7 @@ function pushTrailingReassignmentBorrows(
       {
         blockId: block.id,
         declIndex: block.statements.length,
-        conditional: isSkippable(graph, block.id),
+        conditional: conditional(),
       },
       baseIds,
     );
@@ -2711,7 +2719,10 @@ function followsInFlow(borrow: Borrow, earlier: Borrow): boolean {
 /** Every copy of the reassigned binding that `borrow` was derived through (what follows it in the ancestry chain) was made after the assignment, by source order of the ids: a copy made earlier holds the old reference whether or not the assignment ran. */
 function copiedOnlyAfter(borrow: Borrow, reassignment: Borrow): boolean {
   const at = borrow.through.lastIndexOf(reassignment.bindingId);
-  return borrow.through.slice(at + 1).every((id) => id > reassignment.loanId);
+  return (
+    at >= 0 &&
+    borrow.through.slice(at + 1).every((id) => id > reassignment.loanId)
+  );
 }
 
 /** `borrow` derives from the binding `reassignment` belongs to, after that assignment in flow, yet not through it: it was taken on a path where the assignment did not run. */
