@@ -987,6 +987,9 @@ function dropStoredSlots(aliases: Aliases, id: BindingId): void {
     return;
   }
   const kept = own.filter((target) => target.slot === undefined);
+  if (kept.length === own.length) {
+    return;
+  }
   if (kept.length === 0) {
     aliases.delete(id);
   } else {
@@ -1086,7 +1089,7 @@ interface ReassignedPlace {
   readonly lead: (place: PlacePath) => PlacePath;
 }
 
-/** `c = &mut r.b;` or `c = r[1];`: `c` now leads to the place the right-hand side points at, resolved through its root's own alias when it has one. A right-hand side with no place (a call result) leaves `c` leading nowhere known, so its old alias is dropped rather than kept stale. */
+/** `c = &mut r.b;` or `c = r[1];`: `c` now leads to the place the right-hand side points at, resolved through its root's own alias when it has one. A right-hand side with no place (a call result) leaves `c` leading nowhere known, so its old targets are cleared rather than kept stale; the empty entry keeps `c` eligible for a later reassignment to a known place. */
 function recordReassignedToPlace(
   assignment: Semantics.AssignExpression,
   reassigned: ReassignedPlace,
@@ -1105,7 +1108,7 @@ function recordReassignedToPlace(
     aliases,
   );
   if (rootId === undefined || operands.length === 0) {
-    aliases.delete(holder.id);
+    aliases.set(holder.id, []);
     return;
   }
   resolved.set(assignment, {
