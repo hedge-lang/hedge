@@ -1179,7 +1179,16 @@ function slotPositionsOf(targets: readonly AliasTarget[]): ReadonlySet<number> {
   );
 }
 
-/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. A place reached on both sides keeps only the ancestry common to both, since an exemption from a loan holds only when every path derives from it; one entry per place also keeps the list from doubling at each conditional. A slot recorded on only one side was written on the other, so it is dropped. */
+/** Whether `id` has an entry that holds no targets on either side: it was cleared there, not merely absent. */
+function clearedOnEitherSide(
+  ours: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+  theirs: ReadonlyMap<BindingId, readonly AliasTarget[]>,
+  id: BindingId,
+): boolean {
+  return ours.get(id)?.length === 0 || theirs.get(id)?.length === 0;
+}
+
+/** `target` with every alias of `other` it does not already hold: a binding reassigned in only one branch may lead to either afterward. A place reached on both sides keeps only the ancestry common to both, since an exemption from a loan holds only when every path derives from it; one entry per place also keeps the list from doubling at each conditional. A slot recorded on only one side was written on the other, so it is dropped. An entry cleared on either side stays an empty entry, so the binding remains eligible for a later reassignment to a known place. */
 function mergeAliases(
   target: Aliases,
   other: ReadonlyMap<BindingId, readonly AliasTarget[]>,
@@ -1216,7 +1225,7 @@ function mergeAliases(
             },
       );
     }
-    if (merged.size > 0) {
+    if (merged.size > 0 || clearedOnEitherSide(target, other, id)) {
       target.set(id, [...merged.values()]);
     } else {
       target.delete(id);
