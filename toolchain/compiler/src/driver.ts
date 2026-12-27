@@ -78,20 +78,12 @@ export function compile(
     diagnostics,
     code: some(
       generate(
-        toJsim(optimize(analysis.program), tokens, ownership.functions, {
-          methodTargets: analysis.methodTargets,
-          implMethodTargets: analysis.implMethodTargets,
-          witnessParams: analysis.witnessParams,
-          witnesses: analysis.witnesses,
-          specializations: analysis.specializations,
-          extraWitnesses: analysis.extraWitnesses,
-          unsizeCoercions: analysis.unsizeCoercions,
-          dropImpls: analysis.dropImpls,
-          downcastTagFields: analysis.downcastTagFields,
-          methodCallWitnesses: analysis.methodCallWitnesses,
-          dropWitnesses: analysis.dropWitnesses,
-          dropBoundsUnsatisfied: analysis.dropBoundsUnsatisfied,
-        }),
+        toJsim(
+          optimize(analysis.program),
+          tokens,
+          ownership.functions,
+          analysis.facts,
+        ),
       ),
     ),
   };

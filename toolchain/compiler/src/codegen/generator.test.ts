@@ -12,6 +12,7 @@ import { analyzeSource } from "../testing/analyze-source.js";
 import { jsimSource } from "../testing/jsim-source.js";
 import { generate } from "./generator.js";
 import type { Code } from "./output.js";
+import { emptyFacts } from "../semantics/facts.js";
 
 function gen(source: string): Code {
   return generate(jsimSource(source));
@@ -28,7 +29,7 @@ function genLoose(source: string): Code {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return generate(toJsim(analysis.program, tokens));
+  return generate(toJsim(analysis.program, tokens, new Map(), emptyFacts()));
 }
 
 /**
@@ -43,7 +44,7 @@ function genWithOwnership(source: string): Code {
     ownership.diagnostics.every((d) => d.severity !== "error"),
     ownership.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  return generate(toJsim(program, tokens, ownership.functions));
+  return generate(toJsim(program, tokens, ownership.functions, emptyFacts()));
 }
 
 function js(code: Code): string | null {

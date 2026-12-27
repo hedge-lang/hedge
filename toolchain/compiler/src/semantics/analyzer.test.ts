@@ -6730,7 +6730,7 @@ describe("Drop impl indexing", (): void => {
     );
     assert(handle?.kind === "Struct", "expected the Handle struct");
     assert(handle.type.kind === "StructType", "expected a StructType");
-    expect([...result.dropImpls.keys()]).toEqual([handle.type.name]);
+    expect([...result.facts.dropImpls.keys()]).toEqual([handle.type.name]);
   });
 
   it("rejects an `impl Drop` for an enum, recording nothing", (): void => {
@@ -6744,7 +6744,7 @@ describe("Drop impl indexing", (): void => {
         .filter((d) => d.severity === "error")
         .map((d) => messageOf(d)),
     ).toEqual(["`Drop` for an enum is not yet supported"]);
-    expect(result.dropImpls.size).toBe(0);
+    expect(result.facts.dropImpls.size).toBe(0);
   });
 });
 
@@ -8908,7 +8908,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { draw_all(Point { x: 0, y: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toHaveLength(1);
       const witness = witnesses?.[0];
       expect(witness).toMatchObject({
@@ -8932,7 +8932,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { show(Point { x: 0, y: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(
         witnesses?.map((w) => (w.kind === "Impl" ? w.traitName : w.kind)),
       ).toEqual(["Draw", "Describe"]);
@@ -8950,7 +8950,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { show(Point { x: 0, y: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       const witness = witnesses?.[0];
       assert(witness?.kind === "Impl", "expected an Impl witness");
       const shapeId = traitIdOf(result, "Shape");
@@ -8991,7 +8991,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { run(S { n: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       const witness = witnesses?.[0];
       assert(witness?.kind === "Impl", "expected an Impl witness");
       expect(witness.methods).toEqual([
@@ -9037,7 +9037,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { run(S { n: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       const witness = witnesses?.[0];
       assert(witness?.kind === "Impl", "expected an Impl witness");
       expect(witness.methods.filter((m) => m.name === "a")).toEqual([
@@ -9069,7 +9069,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { show(Point { x: 0, y: 0 }); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       const witness = witnesses?.[0];
       assert(witness?.kind === "Impl", "expected an Impl witness");
       const shapeId = traitIdOf(result, "Shape");
@@ -9112,7 +9112,7 @@ describe("trait and impl declarations", (): void => {
       expect(messageOf(result.diagnostics[0])).toBe(
         "the trait bound `Point: Describe` is not satisfied",
       );
-      expect(result.witnesses.size).toBe(0);
+      expect(result.facts.witnesses.size).toBe(0);
     });
 
     it("records a forwarded witness when the bound is satisfied through an enclosing function's own abstract type parameter", (): void => {
@@ -9122,7 +9122,7 @@ describe("trait and impl declarations", (): void => {
         fn outer<T: Draw>(x: T) { inner(x); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toEqual([
         {
           kind: "Forwarded",
@@ -9152,7 +9152,7 @@ describe("trait and impl declarations", (): void => {
         fn outer<T: Convert<i32>>(x: T) { inner(x); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toEqual([
         {
           kind: "Forwarded",
@@ -9173,7 +9173,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [params] = [...result.witnessParams.values()];
+      const [params] = [...result.facts.witnessParams.values()];
       expect(params).toEqual([
         { name: "_witness_T_A", paramName: "T", traitName: "A" },
         { name: "_witness_T_B", paramName: "T", traitName: "B" },
@@ -9187,7 +9187,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
-      expect(result.witnessParams.size).toBe(0);
+      expect(result.facts.witnessParams.size).toBe(0);
     });
   });
 
@@ -9206,7 +9206,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { let ok = eq_check(1, 2); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toEqual([
         { kind: "Primitive", traitName: "PartialEq" },
       ]);
@@ -9222,7 +9222,7 @@ describe("trait and impl declarations", (): void => {
       (source): void => {
         const result = diagnoseWithPrelude(source);
         expect(result.diagnostics).toEqual([]);
-        const [witnesses] = [...result.witnesses.values()];
+        const [witnesses] = [...result.facts.witnesses.values()];
         expect(witnesses).toEqual([
           { kind: "Primitive", traitName: "PartialEq" },
         ]);
@@ -9235,7 +9235,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { total(1); total(true); total('c'); total("s"); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const all = [...result.witnesses.values()].flat();
+      const all = [...result.facts.witnesses.values()].flat();
       expect(all).toEqual([
         { kind: "Primitive", traitName: "Eq" },
         { kind: "Primitive", traitName: "Eq" },
@@ -9268,7 +9268,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { both(1); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toEqual([
         { kind: "Primitive", traitName: "PartialEq" },
         { kind: "Primitive", traitName: "Eq" },
@@ -9322,7 +9322,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { let ok = less(1, 2); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.witnesses.values()];
+      const [witnesses] = [...result.facts.witnesses.values()];
       expect(witnesses).toEqual([
         { kind: "Primitive", traitName: "PartialOrd" },
       ]);
@@ -9337,7 +9337,7 @@ describe("trait and impl declarations", (): void => {
       (source): void => {
         const result = diagnoseWithPrelude(source);
         expect(result.diagnostics).toEqual([]);
-        const [witnesses] = [...result.witnesses.values()];
+        const [witnesses] = [...result.facts.witnesses.values()];
         expect(witnesses).toEqual([
           { kind: "Primitive", traitName: "PartialOrd" },
         ]);
@@ -9350,7 +9350,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { total(1); total('c'); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const all = [...result.witnesses.values()].flat();
+      const all = [...result.facts.witnesses.values()].flat();
       expect(all).toEqual([
         { kind: "Primitive", traitName: "Ord" },
         { kind: "Primitive", traitName: "Ord" },
@@ -9408,7 +9408,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { let p = Point { x: 1 }; print(p.get()); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [target] = [...result.methodTargets.values()];
+      const [target] = [...result.facts.methodTargets.values()];
       assert(target?.kind === "free", "expected a free method target");
       expect(target).toMatchObject({
         typeName: "Point",
@@ -9426,7 +9426,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { let p = Point { x: 1 }; print(p.draw()); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [target] = [...result.methodTargets.values()];
+      const [target] = [...result.facts.methodTargets.values()];
       expect(target).toMatchObject({
         typeName: "Point",
         traitName: some("Draw"),
@@ -9447,7 +9447,7 @@ describe("trait and impl declarations", (): void => {
       assert(isSome(program), "Parse failed");
       const result = analyze(program.value, tokens);
       expect(result.diagnostics).toEqual([]);
-      const entry = [...result.methodTargets.entries()].find(
+      const entry = [...result.facts.methodTargets.entries()].find(
         ([tokenId]) => !isPreludeToken(tokens, tokenId),
       );
       assert(entry !== undefined, "expected one method target");
@@ -9467,7 +9467,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [target] = [...result.methodTargets.values()];
+      const [target] = [...result.facts.methodTargets.values()];
       expect(target).toEqual({
         kind: "witness",
         witnessName: "_witness_T_Draw",
@@ -9481,7 +9481,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
-      expect(result.methodTargets.size).toBe(0);
+      expect(result.facts.methodTargets.size).toBe(0);
     });
 
     it("records an impl-level bound's witness when the bound parameter is nested inside the impl target's own type argument", (): void => {
@@ -9500,7 +9500,7 @@ describe("trait and impl declarations", (): void => {
         }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.methodCallWitnesses.values()];
+      const [witnesses] = [...result.facts.methodCallWitnesses.values()];
       assert(
         witnesses !== undefined,
         "expected a recorded method-call witness",
@@ -9527,7 +9527,7 @@ describe("trait and impl declarations", (): void => {
         }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.methodCallWitnesses.values()];
+      const [witnesses] = [...result.facts.methodCallWitnesses.values()];
       assert(
         witnesses !== undefined,
         "expected a recorded method-call witness",
@@ -9559,7 +9559,7 @@ describe("trait and impl declarations", (): void => {
         }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.methodCallWitnesses.values()];
+      const [witnesses] = [...result.facts.methodCallWitnesses.values()];
       assert(
         witnesses !== undefined,
         "expected a recorded method-call witness",
@@ -9585,7 +9585,7 @@ describe("trait and impl declarations", (): void => {
         fn main() { print(0); }
       `);
       expect(result.diagnostics).toEqual([]);
-      const [witnesses] = [...result.methodCallWitnesses.values()];
+      const [witnesses] = [...result.facts.methodCallWitnesses.values()];
       assert(
         witnesses !== undefined,
         "expected a recorded method-call witness",
@@ -10795,7 +10795,7 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
     assert(isSome(program), "Parse failed");
     const result = analyze(program.value, tokens);
     expect(result.diagnostics).toEqual([]);
-    const entry = [...result.methodTargets.entries()].find(
+    const entry = [...result.facts.methodTargets.entries()].find(
       ([tokenId]) => !isPreludeToken(tokens, tokenId),
     );
     assert(entry !== undefined, "expected one method target");
@@ -10816,7 +10816,7 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
     assert(isSome(program), "Parse failed");
     const result = analyze(program.value, tokens);
     expect(result.diagnostics).toEqual([]);
-    const [target] = [...result.methodTargets.entries()]
+    const [target] = [...result.facts.methodTargets.entries()]
       .filter(([tokenId]) => !isPreludeToken(tokens, tokenId))
       .map(([, found]) => found);
     expect(target).toEqual({
@@ -10843,7 +10843,7 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
     `);
     expect(result.diagnostics).toEqual([]);
     expect(
-      [...result.methodTargets.values()].filter(
+      [...result.facts.methodTargets.values()].filter(
         (target) => target.kind === "free" && target.emitKind === "blanket",
       ),
     ).toEqual([expect.objectContaining({ kind: "free", emitKind: "blanket" })]);
@@ -11494,7 +11494,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
     `);
     expect(result.diagnostics).toEqual([]);
     expect(
-      [...result.methodTargets.values()].filter(
+      [...result.facts.methodTargets.values()].filter(
         (target) => target.kind === "free" && target.emitKind === "blanket",
       ),
     ).toEqual([expect.objectContaining({ kind: "free", emitKind: "blanket" })]);
@@ -11607,7 +11607,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
     assert(isSome(program), "Parse failed");
     const result = analyze(program.value, tokens);
     expect(result.diagnostics).toEqual([]);
-    const entry = [...result.methodTargets.entries()].find(
+    const entry = [...result.facts.methodTargets.entries()].find(
       ([tokenId]) => !isPreludeToken(tokens, tokenId),
     );
     assert(entry !== undefined, "expected one method target");
@@ -11628,7 +11628,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
     assert(isSome(program), "Parse failed");
     const result = analyze(program.value, tokens);
     expect(result.diagnostics).toEqual([]);
-    const [target] = [...result.methodTargets.entries()]
+    const [target] = [...result.facts.methodTargets.entries()]
       .filter(([tokenId]) => !isPreludeToken(tokens, tokenId))
       .map(([, found]) => found);
     expect(target).toEqual({
@@ -11658,7 +11658,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
       }
     `);
     expect(result.diagnostics).toEqual([]);
-    const [witnesses] = [...result.methodCallWitnesses.values()];
+    const [witnesses] = [...result.facts.methodCallWitnesses.values()];
     assert(witnesses !== undefined, "expected a recorded method-call witness");
     expect(witnesses).toHaveLength(1);
     const witness = witnesses[0];

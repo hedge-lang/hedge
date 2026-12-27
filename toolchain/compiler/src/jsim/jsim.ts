@@ -17,19 +17,20 @@ import {
   traitDeclarationId,
   unscopedTypeName,
   constValueToLiteralExpression,
-  type DowncastForm,
-  type DropImplEntry,
   findDropTarget,
-  type FreeMethodTarget,
-  type MethodTarget,
-  type Specialization,
-  type UnsizeCoercion,
   witnessParamName,
-  type WitnessMethod,
-  type WitnessParam,
-  type WitnessRef,
 } from "../semantics/analyzer.js";
 import type * as Semantics from "../semantics/ast.js";
+import type {
+  DowncastForm,
+  FreeMethodTarget,
+  MethodTarget,
+  SemanticFacts,
+  Specialization,
+  UnsizeCoercion,
+  WitnessMethod,
+  WitnessRef,
+} from "../semantics/facts.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import { collectMethodOwners } from "../semantics/walk.js";
 import type * as JSIM from "./ast.js";
@@ -130,22 +131,7 @@ interface JsimContext {
    * static's hidden backing variable from colliding with any of these.
    */
   readonly topLevelNames: Set<string>;
-  /** `AnalysisResult.methodTargets` - the free function each resolved method
-   * call (keyed by method-name token) and trait-dispatched `==` (keyed by
-   * operator token) lowers to. */
-  readonly methodTargets: ReadonlyMap<number, MethodTarget>;
-  /** `AnalysisResult.implMethodTargets` - one entry per impl-provided method
-   * to emit, keyed by its body tokenId. */
-  readonly implMethodTargets: ReadonlyMap<number, FreeMethodTarget>;
-  /** `AnalysisResult.witnessParams` - the hidden witness parameters a generic
-   * function body carries, keyed by its own tokenId. */
-  readonly witnessParams: ReadonlyMap<number, readonly WitnessParam[]>;
-  /** `AnalysisResult.witnesses` - the resolved trait bounds a generic call
-   * site passes, keyed by the call's tokenId. */
-  readonly witnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** `AnalysisResult.specializations` - calls lowered to a specialized copy
-   * of their callee, keyed by the call's tokenId. */
-  readonly specializations: ReadonlyMap<number, Specialization>;
+  readonly facts: SemanticFacts;
   /** Every specialized copy, keyed by `<callee signature tokenId>:<type
    * key>` so a repeated instantiation reuses one copy. Filled up front by
    * `reserveSpecializedNames`, before any body lowers, so a body-local
@@ -154,29 +140,6 @@ interface JsimContext {
   /** Top-level function name by signature `tokenId`: the only callees whose
    * emitted JS function a specialization can be copied from. */
   readonly topLevelFunctionNames: ReadonlyMap<number, string>;
-  /** `AnalysisResult.extraWitnesses` - witness objects to hoist that no
-   * generic call site referenced (a concrete trait-default-method call). */
-  readonly extraWitnesses: readonly WitnessRef[];
-  /** `AnalysisResult.unsizeCoercions` - each expression unsize-coerced to
-   * `dyn Trait`, keyed by its tokenId, mapped to the impl witness. */
-  readonly unsizeCoercions: ReadonlyMap<number, UnsizeCoercion>;
-  /** `AnalysisResult.dropImpls` - `Drop` impls bucketed by target type name,
-   * matched against a constructed value's own type arguments by
-   * `findDropTarget`. */
-  readonly dropImpls: ReadonlyMap<string, readonly DropImplEntry[]>;
-  readonly downcastTagFields: ReadonlyMap<string, string>;
-  /** `AnalysisResult.methodCallWitnesses` - witnesses resolved for a
-   * concrete-receiver method call's own bounded generic parameters, keyed
-   * by the method-name token (same convention as `methodTargets`). */
-  readonly methodCallWitnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** `AnalysisResult.dropWitnesses` - witnesses resolved for a generic
-   * `Drop` impl's own bound(s), keyed by the disposed value's own
-   * construction-expression tokenId. */
-  readonly dropWitnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** `AnalysisResult.dropBoundsUnsatisfied` - construction tokenIds whose
-   * only matching `Drop` impl doesn't apply (its own bound isn't
-   * satisfied). */
-  readonly dropBoundsUnsatisfied: ReadonlySet<number>;
   /** Each emitted method free function's `methodKey` mapped to the name
    * actually emitted - identical to the readable `methodFreeFnName` unless it
    * collided with a user top-level binding. Both the emission and call sites
@@ -216,28 +179,12 @@ interface HoistedWitness {
   readonly boundWitnesses: readonly WitnessRef[];
 }
 
-interface DropAndDowncastInfo {
-  readonly dropImpls: ReadonlyMap<string, readonly DropImplEntry[]>;
-  readonly downcastTagFields: ReadonlyMap<string, string>;
-  readonly dropWitnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  readonly dropBoundsUnsatisfied: ReadonlySet<number>;
-}
-
-function dropAndDowncastInfo(info: JsimInfo): DropAndDowncastInfo {
-  return {
-    dropImpls: info.dropImpls ?? new Map(),
-    downcastTagFields: info.downcastTagFields ?? new Map(),
-    dropWitnesses: info.dropWitnesses ?? new Map(),
-    dropBoundsUnsatisfied: info.dropBoundsUnsatisfied ?? new Set(),
-  };
-}
-
 function createJsimContext(
   tokens: readonly Token[],
   ownership: ReadonlyMap<string, FunctionOwnership>,
   topLevelNames: Set<string>,
   topLevelFunctionNames: ReadonlyMap<number, string>,
-  info: JsimInfo,
+  facts: SemanticFacts,
 ): JsimContext {
   return {
     tokens,
@@ -253,17 +200,9 @@ function createJsimContext(
     emittedNameByBindingId: [],
     witnessParamNames: [],
     topLevelNames,
-    methodTargets: info.methodTargets ?? new Map(),
-    implMethodTargets: info.implMethodTargets ?? new Map(),
-    witnessParams: info.witnessParams ?? new Map(),
-    witnesses: info.witnesses ?? new Map(),
-    specializations: info.specializations ?? new Map(),
+    facts,
     specializedNames: new Map(),
     topLevelFunctionNames,
-    extraWitnesses: info.extraWitnesses ?? [],
-    unsizeCoercions: info.unsizeCoercions ?? new Map(),
-    ...dropAndDowncastInfo(info),
-    methodCallWitnesses: info.methodCallWitnesses ?? new Map(),
     methodFreeFnNames: new Map(),
     hoistedWitnesses: new Map(),
     primitiveEqWitness: { name: undefined },
@@ -1048,28 +987,11 @@ function resolvedWitnessParamName(ctx: JsimContext, rawName: string): string {
   return ctx.witnessParamNames.at(-1)?.get(rawName) ?? rawName;
 }
 
-/** The analyzer-produced tables codegen consults, all optional so a test can
- * lower a program with none of them. */
-export interface JsimInfo {
-  readonly specializations?: ReadonlyMap<number, Specialization>;
-  readonly methodTargets?: ReadonlyMap<number, MethodTarget>;
-  readonly implMethodTargets?: ReadonlyMap<number, FreeMethodTarget>;
-  readonly witnessParams?: ReadonlyMap<number, readonly WitnessParam[]>;
-  readonly witnesses?: ReadonlyMap<number, readonly WitnessRef[]>;
-  readonly extraWitnesses?: readonly WitnessRef[];
-  readonly unsizeCoercions?: ReadonlyMap<number, UnsizeCoercion>;
-  readonly dropImpls?: ReadonlyMap<string, readonly DropImplEntry[]>;
-  readonly downcastTagFields?: ReadonlyMap<string, string>;
-  readonly methodCallWitnesses?: ReadonlyMap<number, readonly WitnessRef[]>;
-  readonly dropWitnesses?: ReadonlyMap<number, readonly WitnessRef[]>;
-  readonly dropBoundsUnsatisfied?: ReadonlySet<number>;
-}
-
 export function toJsim(
   program: Semantics.Program,
   tokens: readonly Token[],
-  ownership: ReadonlyMap<string, FunctionOwnership> = new Map(),
-  info: JsimInfo = {},
+  ownership: ReadonlyMap<string, FunctionOwnership>,
+  facts: SemanticFacts,
 ): JSIM.Program {
   const topLevelNames = new Set<string>();
   const topLevelFunctionNames = new Map<number, string>();
@@ -1092,7 +1014,7 @@ export function toJsim(
     ownership,
     topLevelNames,
     topLevelFunctionNames,
-    info,
+    facts,
   );
   const methodOwners = collectMethodOwners(program);
   reserveMethodFreeFnNames(ctx, methodOwners);
@@ -1142,7 +1064,7 @@ function parseCallee(
  * function has no emitted JS function to copy and is left out.
  */
 function reserveSpecializedNames(ctx: JsimContext): void {
-  for (const specialization of ctx.specializations.values()) {
+  for (const specialization of ctx.facts.specializations.values()) {
     const calleeName = ctx.topLevelFunctionNames.get(
       specialization.calleeTokenId,
     );
@@ -1166,7 +1088,7 @@ function specializedCalleeName(
   ctx: JsimContext,
   callTokenId: number,
 ): Option<string> {
-  const specialization = ctx.specializations.get(callTokenId);
+  const specialization = ctx.facts.specializations.get(callTokenId);
   const copy =
     specialization === undefined
       ? undefined
@@ -1531,14 +1453,14 @@ function witnessArguments(
   ctx: JsimContext,
   callTokenId: number,
 ): readonly JSIM.Expression[] {
-  return (ctx.witnesses.get(callTokenId) ?? []).map((ref) =>
+  return (ctx.facts.witnesses.get(callTokenId) ?? []).map((ref) =>
     witnessArgExpression(ctx, ref),
   );
 }
 
 /** The trailing witness argument a concrete-receiver call to `Trait$m$default`
  * passes - the `(type, trait)` witness object (pre-reserved from
- * `AnalysisResult.extraWitnesses`). A `blanket` target instead gets its
+ * `SemanticFacts.extraWitnesses`). A `blanket` target instead gets its
  * trailing witness arguments from `methodCallWitnessArgs` (the receiver's
  * own witness for each of the blanket impl's bounds, not a `(type, trait)`
  * witness for this call's own trait). */
@@ -1558,14 +1480,14 @@ function defaultBodyWitnessArg(
 
 /** The trailing witness arguments a concrete-receiver call to a method with
  * its own bounded generic parameters passes - one per
- * `AnalysisResult.methodCallWitnesses` entry, in resolved-bound order
+ * `SemanticFacts.methodCallWitnesses` entry, in resolved-bound order
  * (matching the order `recordWitnessParams` appended the callee's own hidden
  * witness parameters in). */
 function methodCallWitnessArgs(
   ctx: JsimContext,
   methodTokenId: number,
 ): readonly JSIM.Expression[] {
-  return (ctx.methodCallWitnesses.get(methodTokenId) ?? []).map((ref) =>
+  return (ctx.facts.methodCallWitnesses.get(methodTokenId) ?? []).map((ref) =>
     witnessArgExpression(ctx, ref),
   );
 }
@@ -1623,17 +1545,17 @@ function reserveWitnessRef(ctx: JsimContext, ref: WitnessRef): void {
  * wherever that local is still in scope.
  */
 function reserveHoistedWitnessConsts(ctx: JsimContext): void {
-  for (const ref of ctx.extraWitnesses) reserveWitnessRef(ctx, ref);
-  for (const refs of ctx.witnesses.values()) {
+  for (const ref of ctx.facts.extraWitnesses) reserveWitnessRef(ctx, ref);
+  for (const refs of ctx.facts.witnesses.values()) {
     for (const ref of refs) reserveWitnessRef(ctx, ref);
   }
-  for (const coercion of ctx.unsizeCoercions.values()) {
+  for (const coercion of ctx.facts.unsizeCoercions.values()) {
     reserveWitnessRef(ctx, coercion.witness);
   }
-  for (const refs of ctx.methodCallWitnesses.values()) {
+  for (const refs of ctx.facts.methodCallWitnesses.values()) {
     for (const ref of refs) reserveWitnessRef(ctx, ref);
   }
-  for (const refs of ctx.dropWitnesses.values()) {
+  for (const refs of ctx.facts.dropWitnesses.values()) {
     for (const ref of refs) reserveWitnessRef(ctx, ref);
   }
 }
@@ -1747,13 +1669,13 @@ interface EmittableMethod {
 }
 
 /** Each of an `impl`/`trait` method body the analyzer marked for emission
- * (`AnalysisResult.implMethodTargets`), paired with its `MethodTarget`. */
+ * (`SemanticFacts.implMethodTargets`), paired with its `MethodTarget`. */
 function emittableMethods(
   ctx: JsimContext,
   owner: Semantics.ImplDecl | Semantics.TraitDecl,
 ): readonly EmittableMethod[] {
   return owner.methodBodies.flatMap((method): readonly EmittableMethod[] => {
-    const target = ctx.implMethodTargets.get(method.tokenId);
+    const target = ctx.facts.implMethodTargets.get(method.tokenId);
     return target === undefined ? [] : [{ method, target }];
   });
 }
@@ -2108,7 +2030,7 @@ function parseFunctionBody(
   // dispatch/forwarding reference resolves through `resolvedWitnessParamName`,
   // never the raw `wp.name` string.
   const witnessParams: readonly JSIM.FunctionParam[] = (
-    ctx.witnessParams.get(fn.tokenId) ?? []
+    ctx.facts.witnessParams.get(fn.tokenId) ?? []
   ).map((wp) => ({
     kind: "FunctionParam",
     name: reserveWitnessParamName(ctx, wp.name),
@@ -2323,7 +2245,7 @@ function parseExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const coercion = ctx.unsizeCoercions.get(expression.tokenId);
+  const coercion = ctx.facts.unsizeCoercions.get(expression.tokenId);
   if (coercion !== undefined) {
     return jsimUnsizeBox(ctx, expression, coercion);
   }
@@ -2331,7 +2253,7 @@ function parseExpression(
 }
 
 /** Wraps a concrete value being unsize-coerced to `dyn Trait` as
- * `{ value, witness }` (see `AnalysisResult.unsizeCoercions`). Borrowedness
+ * `{ value, witness }` (see `SemanticFacts.unsizeCoercions`). Borrowedness
  * comes from `expression.type` (already rewritten to the `dyn` target - a
  * `ReferenceType` iff the source was too, per `refnessSatisfiesDynTarget`),
  * not `expression.kind`: a `&mut T` param/local passed straight through is a
@@ -2379,7 +2301,7 @@ function dynBoxPlace(
     return parseExpression(ctx, expression.operand);
   }
   // `parseExpressionDispatch`, not `parseExpression` - `expression` is still
-  // registered in `ctx.unsizeCoercions` under its own tokenId, so routing it
+  // registered in `ctx.facts.unsizeCoercions` under its own tokenId, so routing it
   // back through `parseExpression`'s coercion intercept would re-enter
   // `jsimUnsizeBox` on the same node and recurse forever.
   const lowered = parseExpressionDispatch(ctx, expression);
@@ -2543,7 +2465,9 @@ function jsimMethodCallExpression(
   const loweredArgs = methodCallExpression.arguments.map((arg) =>
     parseExpression(ctx, arg),
   );
-  const target = ctx.methodTargets.get(methodCallExpression.method.tokenId);
+  const target = ctx.facts.methodTargets.get(
+    methodCallExpression.method.tokenId,
+  );
   if (target?.kind === "free") {
     return {
       kind: "CallExpression",
@@ -2667,7 +2591,9 @@ function witnessTypeTag(
   ctx: JsimContext,
   witness: HoistedWitness,
 ): Option<JSIM.WitnessTypeTag> {
-  const field = ctx.downcastTagFields.get(traitDeclarationId(witness.traitId));
+  const field = ctx.facts.downcastTagFields.get(
+    traitDeclarationId(witness.traitId),
+  );
   return field === undefined
     ? none()
     : some({ field, value: typeTagFor(ctx, witness.typeId) });
@@ -2731,7 +2657,7 @@ function jsimDowncast(
     value: recvName,
     type: none(),
   };
-  const tagField = ctx.downcastTagFields.get(target.traitId);
+  const tagField = ctx.facts.downcastTagFields.get(target.traitId);
   assert(tagField !== undefined, "downcast on a trait with no tag field");
   const tagMatches = jsimBinaryExpression(
     ctx,
@@ -3146,19 +3072,23 @@ function jsimRangeExpression(
 /** The free function name and resolved bound witness arguments of a struct
  * type's `Drop::drop` body. Enum `Drop` is not wired yet (a later ticket).
  * `tokenId` is the constructing expression's own tokenId -
- * `AnalysisResult.dropWitnesses`' key for a generic impl's own bound(s). */
+ * `SemanticFacts.dropWitnesses`' key for a generic impl's own bound(s). */
 function structDropFn(
   ctx: JsimContext,
   type: Semantics.Type,
   tokenId: number,
 ): Option<{ name: string; witnessArgs: readonly string[] }> {
   if (type.kind !== "StructType") return none();
-  if (ctx.dropBoundsUnsatisfied.has(tokenId)) return none();
-  const target = findDropTarget(ctx.dropImpls, type.name, type.typeArguments);
+  if (ctx.facts.dropBoundsUnsatisfied.has(tokenId)) return none();
+  const target = findDropTarget(
+    ctx.facts.dropImpls,
+    type.name,
+    type.typeArguments,
+  );
   if (target === undefined) return none();
   return some({
     name: resolvedMethodFreeFnName(ctx, target),
-    witnessArgs: (ctx.dropWitnesses.get(tokenId) ?? []).map((ref) =>
+    witnessArgs: (ctx.facts.dropWitnesses.get(tokenId) ?? []).map((ref) =>
       witnessRefName(ctx, ref),
     ),
   });
@@ -4374,7 +4304,7 @@ function parseTraitEqualityComparison(
   ctx: JsimContext,
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
-  const target = ctx.methodTargets.get(binExp.tokenId);
+  const target = ctx.facts.methodTargets.get(binExp.tokenId);
   const left = parseExpression(ctx, binExp.left);
   const right = parseExpression(ctx, binExp.right);
   const call = traitDispatchCall(
@@ -4442,7 +4372,7 @@ function parseTraitOrderingComparison(
   ctx: JsimContext,
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
-  const target = ctx.methodTargets.get(binExp.tokenId);
+  const target = ctx.facts.methodTargets.get(binExp.tokenId);
   const left = parseExpression(ctx, binExp.left);
   const right = parseExpression(ctx, binExp.right);
   const call = traitDispatchCall(
@@ -4509,7 +4439,7 @@ function parseTraitArithmeticOperator(
   binExp: Semantics.BinaryExpression,
   methodName: string,
 ): JSIM.Expression {
-  const target = ctx.methodTargets.get(binExp.tokenId);
+  const target = ctx.facts.methodTargets.get(binExp.tokenId);
   const left = parseExpression(ctx, binExp.left);
   const right = parseExpression(ctx, binExp.right);
   return traitDispatchCall(
@@ -4620,7 +4550,7 @@ function parseUnaryExpression(
   unaryExp: Semantics.UnaryExpression,
 ): JSIM.Expression {
   if (isTraitDispatchOperandType(unaryExp.operand.type)) {
-    const target = ctx.methodTargets.get(unaryExp.tokenId);
+    const target = ctx.facts.methodTargets.get(unaryExp.tokenId);
     const methodName = unaryExp.operator === "Neg" ? "neg" : "not";
     return unaryTraitDispatchCall(
       ctx,

@@ -29,104 +29,30 @@ import {
   type FoldWidth,
 } from "./const-eval.js";
 import {
+  emptyFacts,
+  type DowncastForm,
+  type DropImplEntry,
+  type FactTables,
+  type FreeMethodTarget,
+  type SemanticFacts,
+  type TargetArgSlot,
+  type WitnessMethod,
+  type WitnessParam,
+  type WitnessRef,
+} from "./facts.js";
+import {
   hasCapability,
   primitiveImplementsEq,
   primitiveImplementsOrd,
   type TypeCapability,
 } from "./type-capabilities.js";
 
-/** A call to a `#[monomorphize]` generic function whose every type argument
- * is ground: `calleeTokenId` is the callee signature's `tokenId`, and
- * `typeKey` is an identifier-safe encoding of the instantiation that keeps
- * each nominal type's declaration identity, so it is the dedupe key;
- * `nameSuffix` is the readable encoding used only to name the copy. */
-export interface Specialization {
-  readonly calleeTokenId: number;
-  readonly typeKey: string;
-  readonly nameSuffix: string;
-}
-
 export interface AnalysisResult {
   readonly diagnostics: readonly Diagnostic[];
   readonly program: Semantics.Program;
-  /** Each call that should lower to a specialized copy of its callee, keyed
-   * by the call's own `tokenId`. A call with any non-ground type argument
-   * (an enclosing generic parameter, `dyn Trait`) carries no entry. */
-  readonly specializations: ReadonlyMap<number, Specialization>;
-  /** Every resolved trait bound at every generic call site, keyed by the
-   * call's own `tokenId` - one entry per declared generic parameter's bound
-   * that resolved, in the same order the callee declares them, for codegen
-   * to turn into a hidden witness argument later. A call with unresolved
-   * bounds carries no entry (analysis already reported the diagnostic). */
-  readonly witnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** Where codegen finds the free function backing a resolved method call
-   * (keyed by the method-name token) and a trait-dispatched `==`/`!=` (keyed
-   * by the operator token). Absent when the call/operator did not resolve
-   * through a concrete impl. */
-  readonly methodTargets: ReadonlyMap<number, MethodTarget>;
-  /** The same `MethodTarget` for each impl-provided method that should emit
-   * as a free function, keyed by its own body `tokenId`. Produced here (not
-   * re-derived in codegen) so an emission and its call sites always agree,
-   * shadowed local types included. */
-  readonly implMethodTargets: ReadonlyMap<number, FreeMethodTarget>;
-  /** The hidden witness parameters a generic function body carries, keyed by
-   * the function body's `tokenId`, one per resolved trait bound in
-   * `(param-declaration, bound)` order - the shape codegen appends after the
-   * real parameters. Absent for a function with no bounded type parameter. */
-  readonly witnessParams: ReadonlyMap<number, readonly WitnessParam[]>;
-  /** Witness objects codegen must still hoist even though no generic *call*
-   * site referenced them - a concrete receiver calling a trait default
-   * method needs the `(type, trait)` witness passed to `Trait$m$default`. */
-  readonly extraWitnesses: readonly WitnessRef[];
-  /** Each expression that is unsize-coerced to `dyn Trait` in the position it
-   * fills, keyed by the expression's own `tokenId`. Codegen wraps the
-   * expression as `{ value, witness }` using `witness`, and restores
-   * `sourceType` on the wrapped node (its own `.type` was rewritten to the
-   * `dyn` target here) so struct/enum lowering still sees the concrete type. */
-  readonly unsizeCoercions: ReadonlyMap<number, UnsizeCoercion>;
-  /** Structs with a `Drop` impl, bucketed by their target's bare type name
-   * (so both a generic impl and one or more concrete instantiation impls
-   * for the same struct share a bucket) - see `findDropTarget` for how
-   * codegen picks the entry matching a given constructed value's own type
-   * arguments, called from the type's `[Symbol.dispose]` before releasing
-   * the fields. */
-  readonly dropImpls: ReadonlyMap<string, readonly DropImplEntry[]>;
-  /** Scoped trait key -> the witness field holding the concrete type's tag,
-   * for each trait some `downcast*` call targets: only those traits'
-   * witnesses are tagged. */
-  readonly downcastTagFields: ReadonlyMap<string, string>;
-  /** Witnesses resolved for a concrete-receiver method call's own bounded
-   * generic parameters (the method's own `<U: Trait>`), keyed by the
-   * method-name token (same convention as `methodTargets`), one entry per
-   * satisfied bound in declared-parameter order. Codegen passes these as
-   * trailing arguments alongside the call, mirroring an ordinary generic
-   * function call's `witnesses`. */
-  readonly methodCallWitnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** Witnesses resolved for a generic `Drop` impl's own bound(s) (`impl<T:
-   * Marker> Drop for Wrapper<T>`'s `T: Marker`), keyed by the disposed
-   * value's own construction-expression tokenId - `drop` has no explicit
-   * call site in user source for `methodCallWitnesses` to key against, so
-   * this resolves once, at construction time, from the constructed value's
-   * own concrete type arguments. Codegen passes these as trailing arguments
-   * to the matched drop free function, alongside the self-cell. */
-  readonly dropWitnesses: ReadonlyMap<number, readonly WitnessRef[]>;
-  /** Construction-expression tokenIds whose only matching `Drop` impl's own
-   * bound is not satisfied by the constructed value (`Wrapper<Plain>`
-   * against `impl<T: Marker> Drop for Wrapper<T>`) - that impl simply
-   * doesn't apply here, so codegen falls back to the ordinary no-op/
-   * field-only disposer instead of attaching a call missing its required
-   * witness argument. */
-  readonly dropBoundsUnsatisfied: ReadonlySet<number>;
+  readonly facts: SemanticFacts;
   /** Whether a `Drop` impl applies to a struct type, bounds included. */
   readonly dropImplApplies: (type: Semantics.StructType) => boolean;
-}
-
-/** One hidden witness parameter of a generic function: `_witness_T_Draw` for
- * a `T: Draw` bound. */
-export interface WitnessParam {
-  readonly name: string;
-  readonly paramName: string;
-  readonly traitName: string;
 }
 
 /** An identifier-safe, injective encoding of `text` - every character outside
@@ -176,64 +102,8 @@ export function witnessParamName(
   return `_witness_${param}_${trait}_${argsSuffix}`;
 }
 
-/** Which free function a `FreeMethodTarget` names: `concrete` -
- * `<typeName>$<methodName>` (inherent) / `<typeName>$<traitName>$<methodName>`
- * (trait impl), keyed by `typeId`; `default` - `<traitName>$<methodName>$default`,
- * one per trait, for a trait default body no concrete/blanket impl overrides;
- * `blanket` - `<traitName>$<methodName>$blanket`, one per trait (coherence
- * guarantees at most one blanket impl per trait), for a method a blanket
- * impl provides directly. */
-type MethodEmitKind = "concrete" | "default" | "blanket";
-
-/**
- * How a resolved method call (or trait-dispatched `==`) lowers.
- *
- * `free` - a call on a concrete type, to an emitted free function - see
- * `MethodEmitKind`. `typeId` is a concrete `StructType`/`EnumType` identity
- * for `emitKind: "concrete"`, or the *receiver's own* concrete identity for
- * a call-site `"default"` target (paired with `traitName` to look up the
- * hoisted `(type, trait)` witness object `defaultBodyWitnessArg` passes) -
- * neither is what disambiguates the free function's own reserved name,
- * which is `scopeId`'s job (see below). `witness`/`blanket`'s own `typeId`
- * is otherwise unused past display.
- *
- * `scopeId` is the identity `methodKey` actually keys the name-reservation
- * map on: a `StructType`/`EnumType`'s own scoped identity for `concrete`
- * (distinct per declaration even when two types share `typeName`, matching
- * `typeId` there), or the *declaring trait's own* scoped `traitRegistry` key
- * for `default`/`blanket` - two block-local traits sharing a bare name (each
- * with their own blanket impl, say) must not collide on `methodKey`, even
- * though their readable names and `traitName` display text both do.
- *
- * `witness` - a call inside a generic body, dispatched through the witness
- * parameter `witnessName` (`_witness_T_Draw`, or `_witness_Self_Foo` in a
- * trait default body).
- */
-export interface FreeMethodTarget {
-  readonly kind: "free";
-  readonly typeId: string;
-  readonly scopeId: string;
-  readonly typeName: string;
-  readonly traitName: Option<string>;
-  readonly methodName: string;
-  readonly emitKind: MethodEmitKind;
-}
-
-/** One `Drop` impl bucketed under its target's bare type name
- * (`AnalysisResult.dropImpls`) - `targetTypeArguments` is the impl's own
- * declared target-argument pattern (concrete or an impl-level `Wildcard`,
- * same shape coherence already uses for overlap checking), so a generic
- * impl covering every instantiation (`impl<T> Drop for Pair<T>`) and a
- * concrete one covering a single instantiation (`impl Drop for Pair<i32>`)
- * can coexist in the same bucket and `findDropTarget` can tell which one a
- * given constructed value's own type arguments actually match. */
-export interface DropImplEntry {
-  readonly targetTypeArguments: readonly TargetArgSlot[];
-  readonly target: FreeMethodTarget;
-}
-
 /** The `Drop` impl applicable to a constructed value of `typeName<typeArguments>`,
- * if any - codegen's own read side of `AnalysisResult.dropImpls`, matching
+ * if any - codegen's own read side of `SemanticFacts.dropImpls`, matching
  * `findRegisteredImpl`'s target-pattern matching so a generic impl's
  * `Wildcard` target still resolves for every concrete instantiation. */
 export function findDropTarget(
@@ -248,168 +118,6 @@ export function findDropTarget(
       new Map(),
     ),
   )?.target;
-}
-
-interface WitnessMethodTarget {
-  readonly kind: "witness";
-  readonly witnessName: string;
-  readonly methodName: string;
-}
-
-/** A call on a `dyn Trait` receiver: dispatched through the receiver's own
- * `.witness` field against its `.value`. `returnsSelf` re-wraps the result as
- * a fresh `dyn` box reusing that witness. */
-interface DynMethodTarget {
-  readonly kind: "dyn";
-  readonly methodName: string;
-  readonly returnsSelf: boolean;
-}
-
-export type DowncastForm = "ref" | "mut" | "owned";
-
-/** `d.downcast_ref::<T>()` / `downcast_mut` / `downcast` on a `dyn Trait`
- * receiver: matches when the receiver witness's concrete type is
- * `targetTypeId`. */
-interface DowncastMethodTarget {
-  readonly kind: "downcast";
-  readonly traitId: string;
-  readonly targetTypeId: string;
-  readonly form: DowncastForm;
-}
-
-export type MethodTarget =
-  | FreeMethodTarget
-  | WitnessMethodTarget
-  | DynMethodTarget
-  | DowncastMethodTarget;
-
-/** One trait method a witness carries, flattened across the trait's
- * supertrait chain. `definingTrait` is the bare name of the trait that
- * actually declares the method (so codegen names its free function
- * `<Type>$<definingTrait>$<name>` / `<definingTrait>$<name>$default`);
- * `source` is whether the relevant impl provides it or it falls back to a
- * default body. */
-export interface WitnessMethod {
-  readonly name: string;
-  readonly source: "impl" | "default";
-  readonly definingTrait: string;
-  /** `definingTrait`'s own scoped `traitRegistry` key - what codegen's
-   * `methodKey` actually disambiguates on, since two shadowed traits can
-   * share a bare `definingTrait` name. */
-  readonly definingTraitId: string;
-  /** `some(...)` only when `source === "impl"` and the impl providing this
-   * specific method is itself blanket - the concrete type's own witness for
-   * each of that impl's own bounds, in declaration order. Determined per
-   * method (not inferred from whatever the enclosing witness happens to be),
-   * since one witness can flatten methods from more than one impl of more
-   * than one trait in its supertrait chain, and those impls need not agree
-   * on blanket-ness - a method a *concrete* impl provides has no bound
-   * witnesses to thread even when a *sibling* method in the same flattened
-   * witness comes from a genuinely blanket impl elsewhere in the chain. */
-  readonly blanketBoundWitnesses: Option<readonly WitnessRef[]>;
-  /** `some(...)` under the exact same condition as `blanketBoundWitnesses`
-   * - the providing blanket impl's own trait arguments folded into
-   * `definingTraitId`, so two legal blanket impls of different
-   * instantiations of the same trait (`impl<T> Tag<i32> for T` /
-   * `impl<T> Tag<str> for T`) get distinct free-function identities instead
-   * of colliding on the bare trait name. Kept separate from
-   * `definingTraitId` itself rather than widening that field in place,
-   * since a default-method body's own free-function identity is the
-   * trait's alone and has no per-impl instantiation to fold in. */
-  readonly blanketImplScopeId: Option<string>;
-  /** `some(...)` only when `source === "impl"` and the impl providing this
-   * specific method is a *concrete* (non-blanket) one - that impl's own
-   * `typeId#traitId` scope, matching `recordImplMethodTarget`'s emission-side
-   * key for it. A flattened supertrait method's providing impl need not be
-   * the same impl - or even the same declared target pattern - as whatever
-   * impl satisfies the enclosing witness's own top-level trait, so codegen
-   * can't derive this from the enclosing witness alone. */
-  readonly concreteImplScopeId: Option<string>;
-  /** The concrete receiver's own witness for each of a *concrete, generic*
-   * impl's own bounds (`impl<T: Marker> Show for Wrapper<T>`'s `T: Marker`),
-   * mirroring `blanketBoundWitnesses` for the non-blanket case - the free
-   * function this method resolves to still gets the same trailing
-   * `_witness_<param>_<bound>` parameters `recordWitnessParams` gives any
-   * other impl-level bound, so a witness-object slot dispatching to it needs
-   * these threaded through as extra closure arguments too, not just a
-   * concrete blanket-provided one. `none()` for an impl with no generic
-   * parameters of its own, so an ordinary non-generic impl's method keeps
-   * its simpler direct slot. */
-  readonly concreteBoundWitnesses: Option<readonly WitnessRef[]>;
-  /** How many trailing witness arguments a call to this method passes for
-   * its *own* declared generic bounds (one per `(param, bound trait)` pair,
-   * matching `recordWitnessParams`'s own count for the identical merged
-   * scope) - a witness-object closure slot needs this to correctly insert
-   * its own fixed extra witness(es) *before* these rather than after, since
-   * the free function's own declared parameter order is fixed-extra-first. */
-  readonly ownWitnessParamCount: number;
-}
-
-/**
- * How one generic call site's declared bound resolved. `Impl` names the
- * registered *concrete* impl that satisfies it, plus its own method list -
- * `Composed` is the parallel case for a *blanket* impl, see its own doc
- * comment. `Forwarded` covers a still-abstract argument (the enclosing
- * declaration's own generic parameter) - there is no impl to reference yet,
- * since the concrete type isn't known until whatever calls the enclosing
- * function supplies it; codegen forwards the enclosing function's own
- * received witness for `paramName` instead of resolving a new one.
- * `Primitive` covers a primitive argument satisfying `PartialEq`/`Eq`, which
- * has no impl - codegen synthesizes the witness.
- */
-export type WitnessRef =
-  | {
-      readonly kind: "Impl";
-      readonly traitName: string;
-      /** `traitName`'s own scoped `traitRegistry` key - what codegen's
-       * hoisted-witness lookup key actually disambiguates on, since two
-       * shadowed traits can share a bare `traitName` (two block-local
-       * traits named the same, each concretely impl'd for the same
-       * concrete type, would otherwise collapse onto one hoisted const). */
-      readonly traitId: string;
-      /** Bare readable type name (`Point`). */
-      readonly typeName: string;
-      /** Scope-qualified type identity, matching `FreeMethodTarget.typeId` -
-       * so codegen resolves the same collision-safe free-function names the
-       * impl's own methods emitted under. */
-      readonly typeId: string;
-      readonly implTokenId: number;
-      readonly methods: readonly WitnessMethod[];
-    }
-  | {
-      readonly kind: "Composed";
-      readonly traitName: string;
-      /** Same role as `Impl.traitId` - see its own doc comment. */
-      readonly traitId: string;
-      /** Bare readable type name (`Point`) - the *concrete* type the witness
-       * is for, not the blanket impl's own abstract parameter. */
-      readonly typeName: string;
-      readonly typeId: string;
-      readonly implTokenId: number;
-      readonly methods: readonly WitnessMethod[];
-      /** The concrete type's own witness for each of the blanket impl's own
-       * bounds (`impl<T: A + B> Trait for T` needs both, in declaration
-       * order) - recursively another `Composed` when a bound is itself only
-       * blanket-satisfied. */
-      readonly boundWitnesses: readonly WitnessRef[];
-    }
-  | {
-      readonly kind: "Forwarded";
-      readonly traitName: string;
-      readonly paramName: string;
-      readonly typeArguments: readonly Semantics.Type[];
-    }
-  | {
-      readonly kind: "Primitive";
-      readonly traitName: string;
-    };
-
-/** A recorded unsize coercion of a concrete value to `dyn Trait`: the
- * resolved impl witness, plus the pre-coercion concrete type (the coerced
- * node's own `.type` is rewritten to the `dyn` target). */
-export interface UnsizeCoercion {
-  readonly witness: WitnessRef;
-  readonly sourceType: Semantics.Type;
 }
 
 /**
@@ -492,29 +200,7 @@ interface AnalysisContext {
   /** Each concrete type's associated constants (`impl T { const N: U = ...; }`),
    * keyed by `typeIdentity` then constant name, holding the declared type. */
   readonly assocConstIndex: Map<string, Map<string, Semantics.Type>>;
-  /** Mutable build-up of `AnalysisResult.witnesses`, keyed by call-site
-   * `tokenId`. */
-  readonly witnessTable: Map<number, WitnessRef[]>;
-  /** Mutable build-up of `AnalysisResult.specializations`. */
-  readonly specializationTable: Map<number, Specialization>;
-  /** Mutable build-up of `AnalysisResult.methodTargets`. */
-  readonly methodTargetTable: Map<number, MethodTarget>;
-  /** Mutable build-up of `AnalysisResult.implMethodTargets`. */
-  readonly implMethodTargetTable: Map<number, FreeMethodTarget>;
-  /** Mutable build-up of `AnalysisResult.witnessParams`. */
-  readonly witnessParamTable: Map<number, readonly WitnessParam[]>;
-  readonly extraWitnessRefs: WitnessRef[];
-  /** Mutable build-up of `AnalysisResult.unsizeCoercions`. */
-  readonly unsizeCoercionTable: Map<number, UnsizeCoercion>;
-  /** Mutable build-up of `AnalysisResult.dropImpls`. */
-  readonly dropImplTable: Map<string, DropImplEntry[]>;
-  readonly downcastTagFieldTable: Map<string, string>;
-  /** Mutable build-up of `AnalysisResult.methodCallWitnesses`. */
-  readonly methodCallWitnessTable: Map<number, readonly WitnessRef[]>;
-  /** Mutable build-up of `AnalysisResult.dropWitnesses`. */
-  readonly dropWitnessTable: Map<number, readonly WitnessRef[]>;
-  /** Mutable build-up of `AnalysisResult.dropBoundsUnsatisfied`. */
-  readonly dropBoundsUnsatisfiedTable: Set<number>;
+  readonly facts: FactTables;
   /**
    * What `Self` means at the innermost currently-open trait or impl body -
    * only the top is ever consulted, same lifecycle as `genericParamStack`. A
@@ -585,38 +271,6 @@ interface RegisteredTrait {
    * (see `propagateSupertraitObjectSafety`). */
   readonly notObjectSafe: Option<SelfArgMethod>;
 }
-
-/** One position in an impl target's own type-argument list, for overlap
- * checking - `Wildcard` when the position is filled by the impl's own
- * declared generic parameter (`impl<T> Draw for Pair<T>`, which covers
- * every instantiation of `Pair` and so conflicts with any other impl of the
- * same trait for `Pair`, concrete or wildcard alike), `Nominal` when it's a
- * struct/enum instantiation whose own type arguments recurse into this same
- * representation (`impl<T> Draw for Pair<Wrapper<T>>` - the `T` nested
- * inside `Wrapper<T>` is itself a `Wildcard` slot, so it's recognized as
- * overlapping `Pair<Wrapper<i32>>` structurally, not misclassified as one
- * opaque concrete type), `Concrete` when it's any other fully resolved type
- * (`impl Draw for Pair<i32>`, which conflicts only with an identical
- * concrete type in the same position). */
-type TargetArgSlot =
-  | { readonly kind: "Wildcard"; readonly paramName: string }
-  | { readonly kind: "Concrete"; readonly type: Semantics.Type }
-  | {
-      readonly kind: "Nominal";
-      readonly nominalKind: "StructType" | "EnumType";
-      readonly name: string;
-      readonly typeArguments: readonly TargetArgSlot[];
-    }
-  | {
-      readonly kind: "Array";
-      readonly length: number;
-      readonly elementType: TargetArgSlot;
-    }
-  | {
-      readonly kind: "Reference";
-      readonly mutable: boolean;
-      readonly referent: TargetArgSlot;
-    };
 
 /** Two structurally overlapping impls of one trait, one blanket and one
  * concrete, whose conflict depends on the blanket's bounds. */
@@ -3592,7 +3246,7 @@ function abstractSelfType(tokenId: number): Semantics.Type {
  * parameters the method's own bounded generics already need (matching the
  * call site's own argument order - `defaultBodyWitnessArg` before
  * `methodCallWitnessArgs`). Prepends rather than overwrites
- * `witnessParamTable`: `analyzeMethodItem`'s own `recordWitnessParams` call,
+ * `facts.witnessParams`: `analyzeMethodItem`'s own `recordWitnessParams` call,
  * just before this one runs, already populated it for a default method with
  * its own generic bound (`fn g<U: C>(&self, u: U) { ... }`) - overwriting
  * that entry silently dropped `_witness_U_C` from the emitted signature
@@ -3603,7 +3257,7 @@ function recordDefaultMethodTarget(
   traitId: string,
 ): void {
   const trait = bareTypeName(traitId);
-  ctx.implMethodTargetTable.set(decl.tokenId, {
+  ctx.facts.implMethodTargets.set(decl.tokenId, {
     kind: "free",
     typeId: traitId,
     scopeId: traitId,
@@ -3612,8 +3266,8 @@ function recordDefaultMethodTarget(
     methodName: decl.signature.name.text,
     emitKind: "default",
   });
-  const ownBoundParams = ctx.witnessParamTable.get(decl.tokenId) ?? [];
-  ctx.witnessParamTable.set(decl.tokenId, [
+  const ownBoundParams = ctx.facts.witnessParams.get(decl.tokenId) ?? [];
+  ctx.facts.witnessParams.set(decl.tokenId, [
     {
       name: witnessParamName("Self", trait),
       paramName: "Self",
@@ -8876,7 +8530,7 @@ function analyzeFunctionSignature(
 }
 
 /** Records a generic function's hidden witness parameters
- * (`AnalysisResult.witnessParams`) - one per declared trait bound, in
+ * (`SemanticFacts.witnessParams`) - one per declared trait bound, in
  * `(param-declaration, bound)` order, named `_witness_<Param>_<Trait>`. */
 function recordWitnessParams(
   ctx: AnalysisContext,
@@ -8907,7 +8561,7 @@ function recordWitnessParams(
       });
     }
   }
-  if (params.length > 0) ctx.witnessParamTable.set(fnTokenId, params);
+  if (params.length > 0) ctx.facts.witnessParams.set(fnTokenId, params);
 }
 
 function analyzeFunction(
@@ -9620,7 +9274,7 @@ function refnessSatisfiesDynTarget(
 /**
  * If `expr` fills a position that expects `dyn Trait` (or `&dyn`/`&mut dyn`)
  * with a value whose concrete type - or bounded type parameter - implements
- * that trait, records the unsize coercion (`AnalysisResult.unsizeCoercions`)
+ * that trait, records the unsize coercion (`SemanticFacts.unsizeCoercions`)
  * and returns `expr` retyped as the `dyn` target. Ref-ness must agree on both
  * sides. `undefined` when no such coercion applies.
  *
@@ -9645,12 +9299,12 @@ function tryUnsizeCoercion(
   const witness = resolveTraitBound(ctx, sourceType, targetDyn.traitId);
   if (!isSome(witness)) return undefined;
   if (record) {
-    ctx.unsizeCoercionTable.set(expr.tokenId, {
+    ctx.facts.unsizeCoercions.set(expr.tokenId, {
       witness: witness.value,
       sourceType,
     });
     if (witness.value.kind === "Impl" || witness.value.kind === "Composed") {
-      ctx.extraWitnessRefs.push(witness.value);
+      ctx.facts.extraWitnesses.push(witness.value);
     }
   }
   return { ...expr, type: expectedType };
@@ -9894,8 +9548,8 @@ function recordBlanketDispatchTarget(
   boundWitnesses: readonly WitnessRef[],
 ): void {
   const trait = bareTypeName(traitId);
-  ctx.methodCallWitnessTable.set(tokenId, boundWitnesses);
-  ctx.methodTargetTable.set(tokenId, {
+  ctx.facts.methodCallWitnesses.set(tokenId, boundWitnesses);
+  ctx.facts.methodTargets.set(tokenId, {
     kind: "free",
     typeId: trait,
     scopeId: traitScopeId,
@@ -9945,7 +9599,7 @@ function recordOperatorDispatchTarget(
     // union, so narrow explicitly before reading `Impl`-only fields.
     if (witness.value.kind !== "Impl") return;
     const monomorphizedTypeId = monomorphizedTypeIdentity(operandType);
-    ctx.methodTargetTable.set(tokenId, {
+    ctx.facts.methodTargets.set(tokenId, {
       kind: "free",
       typeId: monomorphizedTypeId,
       scopeId: `${witness.value.typeId}#${witness.value.traitId}`,
@@ -9974,7 +9628,7 @@ function recordOperatorDispatchTarget(
   }
   const witnessName = abstractWitnessParamName(ctx, operandType, trait);
   if (witnessName !== undefined) {
-    ctx.methodTargetTable.set(tokenId, {
+    ctx.facts.methodTargets.set(tokenId, {
       kind: "witness",
       witnessName,
       methodName,
@@ -11763,7 +11417,7 @@ function concreteMethodTargetScopeId(
 }
 
 /** Records the free-function `MethodTarget` for an impl-provided method
- * codegen should emit (`AnalysisResult.implMethodTargets`), keyed by the
+ * codegen should emit (`SemanticFacts.implMethodTargets`), keyed by the
  * method body's own tokenId. A receiver-less associated function emits
  * nothing; a blanket impl's own target has no concrete type, so it emits
  * under its trait's identity instead (`emitKind: "blanket"`, mirroring
@@ -11780,7 +11434,7 @@ function recordImplMethodTarget(
   if (!isSome(decl.signature.receiver)) return;
   if (isNominalType(targetType) || isPrimitiveType(targetType)) {
     const monomorphizedTypeId = monomorphizedTypeIdentity(targetType);
-    ctx.implMethodTargetTable.set(decl.tokenId, {
+    ctx.facts.implMethodTargets.set(decl.tokenId, {
       kind: "free",
       typeId: monomorphizedTypeId,
       scopeId: concreteMethodTargetScopeId(
@@ -11797,7 +11451,7 @@ function recordImplMethodTarget(
   }
   if (!isBlanket || !isSome(traitName)) return;
   const trait = bareTypeName(traitName.value);
-  ctx.implMethodTargetTable.set(decl.tokenId, {
+  ctx.facts.implMethodTargets.set(decl.tokenId, {
     kind: "free",
     typeId: traitName.value,
     scopeId: targetArgSlotsIdentity(traitName.value, traitTypeArguments),
@@ -11851,8 +11505,8 @@ function recordDropImpl(
     methodName: "drop",
     emitKind: "concrete",
   };
-  const existing = ctx.dropImplTable.get(targetType.name) ?? [];
-  ctx.dropImplTable.set(targetType.name, [
+  const existing = ctx.facts.dropImpls.get(targetType.name) ?? [];
+  ctx.facts.dropImpls.set(targetType.name, [
     ...existing,
     { targetTypeArguments, target },
   ]);
@@ -11929,7 +11583,7 @@ function resolveImplBoundWitnesses(
  * impl-level bound on a real method call. When the bound isn't satisfied
  * (`Wrapper<Plain>` against `impl<T: Marker> Drop for Wrapper<T>`), this
  * impl simply doesn't apply - `tokenId` is recorded in
- * `AnalysisResult.dropBoundsUnsatisfied` so codegen falls back to the
+ * `SemanticFacts.dropBoundsUnsatisfied` so codegen falls back to the
  * ordinary no-op/field-only disposer instead of attaching a call that's
  * missing its required witness argument. */
 function recordDropWitnesses(
@@ -11943,11 +11597,11 @@ function recordDropWitnesses(
     case "none":
       return;
     case "unsatisfied":
-      ctx.dropBoundsUnsatisfiedTable.add(tokenId);
+      ctx.facts.dropBoundsUnsatisfied.add(tokenId);
       return;
     case "applies":
       if (resolution.witnesses.length > 0) {
-        ctx.dropWitnessTable.set(tokenId, resolution.witnesses);
+        ctx.facts.dropWitnesses.set(tokenId, resolution.witnesses);
       }
       return;
     default:
@@ -12094,7 +11748,7 @@ function dropImplMayMatch(
 }
 
 /** Records how a resolved call on a concrete receiver dispatches, for
- * codegen's free-function naming (`AnalysisResult.methodTargets`). Keyed by
+ * codegen's free-function naming (`SemanticFacts.methodTargets`). Keyed by
  * the *method name* token, not the call's own tokenId - a chained call
  * (`x.a().b()`) shares the receiver token both call nodes carry as their
  * tokenId. A trait method the impl does not override dispatches to the
@@ -12117,7 +11771,7 @@ function recordMethodTarget(
 ): void {
   const monomorphizedTypeId = monomorphizedTypeIdentity(receiverType);
   if (method.origin.kind !== "trait") {
-    ctx.methodTargetTable.set(methodTokenId, {
+    ctx.facts.methodTargets.set(methodTokenId, {
       kind: "free",
       typeId: monomorphizedTypeId,
       scopeId: targetArgSlotsIdentity(
@@ -12149,8 +11803,8 @@ function recordMethodTarget(
   if (witnessMethod === undefined) return;
   const trait = bareTypeName(method.origin.traitId);
   if (witnessMethod.source === "default") {
-    ctx.extraWitnessRefs.push(witness.value);
-    ctx.methodTargetTable.set(methodTokenId, {
+    ctx.facts.extraWitnesses.push(witness.value);
+    ctx.facts.methodTargets.set(methodTokenId, {
       kind: "free",
       typeId: monomorphizedTypeId,
       scopeId: method.origin.traitId,
@@ -12172,7 +11826,7 @@ function recordMethodTarget(
     );
     return;
   }
-  ctx.methodTargetTable.set(methodTokenId, {
+  ctx.facts.methodTargets.set(methodTokenId, {
     kind: "free",
     typeId: monomorphizedTypeId,
     scopeId: `${witness.value.typeId}#${witness.value.traitId}`,
@@ -12209,7 +11863,7 @@ function recordMethodDispatch(
     return;
   }
   if (receiverType.kind === "DynType") {
-    ctx.methodTargetTable.set(methodTokenId, {
+    ctx.facts.methodTargets.set(methodTokenId, {
       kind: "dyn",
       methodName,
       returnsSelf: isAbstractSelfType(method.returnType),
@@ -12223,7 +11877,7 @@ function recordMethodDispatch(
     method.origin.traitId,
   );
   if (witnessName === undefined) return;
-  ctx.methodTargetTable.set(methodTokenId, {
+  ctx.facts.methodTargets.set(methodTokenId, {
     kind: "witness",
     witnessName,
     methodName,
@@ -12410,7 +12064,7 @@ function recordMethodCallWitnesses(
     return;
   }
   const witnesses: WitnessRef[] = [
-    ...(ctx.methodCallWitnessTable.get(methodTokenId) ?? []),
+    ...(ctx.facts.methodCallWitnesses.get(methodTokenId) ?? []),
   ];
   const substitution = methodCallBoundParamBindings(method, args, receiverType);
   // A trait-impl method's own impl-level bound (kept separate from
@@ -12445,7 +12099,7 @@ function recordMethodCallWitnesses(
     substitution,
   );
   if (witnesses.length > 0) {
-    ctx.methodCallWitnessTable.set(methodTokenId, witnesses);
+    ctx.facts.methodCallWitnesses.set(methodTokenId, witnesses);
   }
 }
 
@@ -12528,11 +12182,11 @@ function preludeOptionOf(
 /** Trailing `$`s keep the field from colliding with a trait method of the
  * same name, which would overwrite the tag in the emitted witness. */
 function registerDowncastTagField(ctx: AnalysisContext, traitId: string): void {
-  if (ctx.downcastTagFieldTable.has(traitId)) return;
+  if (ctx.facts.downcastTagFields.has(traitId)) return;
   const methodNames = new Set(traitMethodSet(ctx, traitId).map((m) => m.name));
   let field = "$type";
   while (methodNames.has(field)) field += "$";
-  ctx.downcastTagFieldTable.set(traitId, field);
+  ctx.facts.downcastTagFields.set(traitId, field);
 }
 
 /** A generic parameter, an unresolved associated-type projection, or an
@@ -12713,7 +12367,7 @@ function tryAnalyzeDowncast(
   if (typeArgument === undefined) return some(base);
   const target = validateSlice1Type(ctx, typeArgument, expression.tokenId);
   checkDowncastTarget(ctx, expression, receiverType.traitId, target);
-  ctx.methodTargetTable.set(expression.method.tokenId, {
+  ctx.facts.methodTargets.set(expression.method.tokenId, {
     kind: "downcast",
     traitId: receiverType.traitId,
     targetTypeId: typeIdentity(target),
@@ -14968,8 +14622,8 @@ function analyzeIdentifier(
  * generic (`HEDGE-TYPE-006`) if inference never bound it, otherwise checks
  * its resolved type against every trait bound that parameter declares,
  * reporting an unsatisfied one as `HEDGE-TRAIT-002`. Witnesses are
- * accumulated locally and committed to `ctx.witnessTable` only once every
- * bound on this call resolved - `AnalysisResult.witnesses` documents that a
+ * accumulated locally and committed to `ctx.facts.witnesses` only once every
+ * bound on this call resolved - `SemanticFacts.witnesses` documents that a
  * call with unresolved bounds carries no entry at all, so a partial write
  * (one bound's witness recorded before a later bound on the same call
  * fails) would violate that contract. Split out of `analyzeCall` to keep
@@ -15034,7 +14688,7 @@ function checkCallGenericBounds(
     }
   }
   if (allBoundsSatisfied && witnesses.length > 0) {
-    ctx.witnessTable.set(call.tokenId, witnesses);
+    ctx.facts.witnesses.set(call.tokenId, witnesses);
   }
 }
 
@@ -15157,7 +14811,7 @@ function recordSpecialization(
     }
     typeArgs.push(binding.type);
   }
-  ctx.specializationTable.set(callTokenId, {
+  ctx.facts.specializations.set(callTokenId, {
     calleeTokenId: calleeType.monomorphizeDeclTokenId.value,
     typeKey: specializationTypeKey(typeArgs, nominalTypeIdentity),
     nameSuffix: specializationTypeKey(typeArgs, describeType),
@@ -16956,18 +16610,7 @@ export function analyze(
     traitRegistry: new Map(),
     methodIndex: new Map(),
     assocConstIndex: new Map(),
-    witnessTable: new Map(),
-    specializationTable: new Map(),
-    methodTargetTable: new Map(),
-    implMethodTargetTable: new Map(),
-    witnessParamTable: new Map(),
-    extraWitnessRefs: [],
-    unsizeCoercionTable: new Map(),
-    dropImplTable: new Map(),
-    downcastTagFieldTable: new Map(),
-    methodCallWitnessTable: new Map(),
-    dropWitnessTable: new Map(),
-    dropBoundsUnsatisfiedTable: new Set(),
+    facts: emptyFacts(),
     selfContextStack: [],
   };
   // Before functions, so a signature can name any declared type. The bodies
@@ -17029,18 +16672,7 @@ export function analyze(
   return {
     diagnostics: ctx.diagnostics,
     program: { ...program, attributes, items },
-    witnesses: ctx.witnessTable,
-    specializations: ctx.specializationTable,
-    methodTargets: ctx.methodTargetTable,
-    implMethodTargets: ctx.implMethodTargetTable,
-    witnessParams: ctx.witnessParamTable,
-    extraWitnesses: ctx.extraWitnessRefs,
-    unsizeCoercions: ctx.unsizeCoercionTable,
-    dropImpls: ctx.dropImplTable,
-    downcastTagFields: ctx.downcastTagFieldTable,
-    methodCallWitnesses: ctx.methodCallWitnessTable,
-    dropWitnesses: ctx.dropWitnessTable,
-    dropBoundsUnsatisfied: ctx.dropBoundsUnsatisfiedTable,
+    facts: ctx.facts,
     dropImplApplies: (type) => dropImplApplies(ctx, type),
   };
 }
