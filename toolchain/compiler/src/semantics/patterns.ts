@@ -228,11 +228,8 @@ function effectiveBindingType(
   mutable: boolean,
   tokenId: number,
 ): { readonly type: Semantics.Type; readonly localMutable: boolean } {
-  const mode: PatternBindingMode = byRef
-    ? mutable
-      ? "mut"
-      : "shared"
-    : defaultMode;
+  const refMode: PatternBindingMode = mutable ? "mut" : "shared";
+  const mode = byRef ? refMode : defaultMode;
   const type: Semantics.Type =
     mode === "owned"
       ? fieldType
