@@ -197,4 +197,13 @@ describe("items nested in an expression", (): void => {
       "function P$Show$show(",
     );
   });
+
+  it.each(BLOCK_POSITIONS)(
+    "accepts a block-local struct as a method parameter of an impl declared inside $position",
+    ({ program }: BlockPosition): void => {
+      const nested =
+        "struct L { v: i32 } impl P { fn read(l: L) -> i32 { l.v } } let n = P::read(L { v: 1 });";
+      expect(errorsOf(compile(DECLARATIONS + program(nested, "")))).toEqual([]);
+    },
+  );
 });

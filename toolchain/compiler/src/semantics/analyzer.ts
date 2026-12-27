@@ -2733,6 +2733,31 @@ function warnIfShadowsOuterDeclaration(
  * declaration's own `type`, which its name alone determines, so the split is
  * what lets types be declared in any order and refer to each other.
  */
+/** A struct known by name and identity only, for resolving a reference to it
+ * before its body is analyzed. */
+function structPlaceholder(
+  item: Parser.StructDecl,
+  type: Semantics.StructType,
+): Semantics.StructDecl {
+  return {
+    ...item,
+    name: { ...item.name, type },
+    generics: genericParamNames(item.generics),
+    genericParamDefaults: new Map(),
+    body: { kind: "Unit" },
+    attributes: [],
+    type,
+  };
+}
+
+function structTypeOf(name: string, tokenId: number): Semantics.StructType {
+  return {
+    kind: "StructType",
+    name: scopedTypeName(tokenId, name),
+    typeArguments: [],
+  };
+}
+
 function declareStructName(
   ctx: AnalysisContext,
   frame: ScopeFrame,
@@ -2751,11 +2776,7 @@ function declareStructName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type: Semantics.Type = {
-    kind: "StructType",
-    name: scopedTypeName(item.name.tokenId, item.name.text),
-    typeArguments: [],
-  };
+  const type = structTypeOf(item.name.text, item.name.tokenId);
   warnIfShadowsOuterDeclaration(
     ctx,
     "struct",
@@ -2764,15 +2785,32 @@ function declareStructName(
     type.name,
     lookupStruct(ctx, item.name.text)?.name.tokenId,
   );
-  frame.types.set(item.name.text, {
+  frame.types.set(item.name.text, structPlaceholder(item, type));
+}
+
+/** A enum known by name and identity only, for resolving a reference to it
+ * before its body is analyzed. */
+function enumPlaceholder(
+  item: Parser.EnumDecl,
+  type: Semantics.EnumType,
+): Semantics.EnumDecl {
+  return {
     ...item,
     name: { ...item.name, type },
     generics: genericParamNames(item.generics),
     genericParamDefaults: new Map(),
+    variants: [],
     attributes: [],
-    body: { kind: "Unit" },
     type,
-  });
+  };
+}
+
+function enumTypeOf(name: string, tokenId: number): Semantics.EnumType {
+  return {
+    kind: "EnumType",
+    name: scopedTypeName(tokenId, name),
+    typeArguments: [],
+  };
 }
 
 function declareEnumName(
@@ -2793,11 +2831,7 @@ function declareEnumName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type: Semantics.Type = {
-    kind: "EnumType",
-    name: scopedTypeName(item.name.tokenId, item.name.text),
-    typeArguments: [],
-  };
+  const type = enumTypeOf(item.name.text, item.name.tokenId);
   warnIfShadowsOuterDeclaration(
     ctx,
     "enum",
@@ -2806,15 +2840,7 @@ function declareEnumName(
     type.name,
     lookupEnum(ctx, item.name.text)?.name.tokenId,
   );
-  frame.enums.set(item.name.text, {
-    ...item,
-    name: { ...item.name, type },
-    generics: genericParamNames(item.generics),
-    genericParamDefaults: new Map(),
-    variants: [],
-    attributes: [],
-    type,
-  });
+  frame.enums.set(item.name.text, enumPlaceholder(item, type));
 }
 
 function declareTraitName(
@@ -5095,12 +5121,18 @@ interface StructuralScope {
   readonly structs: ReadonlyMap<string, number>;
   readonly enums: ReadonlyMap<string, number>;
   readonly traits: ReadonlyMap<string, number>;
+  /** Every struct and enum above, by its name's tokenId. */
+  readonly declarations: ReadonlyMap<
+    number,
+    Parser.StructDecl | Parser.EnumDecl
+  >;
 }
 
 const EMPTY_STRUCTURAL_SCOPE: StructuralScope = {
   structs: new Map(),
   enums: new Map(),
   traits: new Map(),
+  declarations: new Map(),
 };
 
 /** Extends `scope` with every struct/enum/trait declared directly in
@@ -5116,13 +5148,17 @@ function extendStructuralScope(
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
+  const declarations = new Map(scope.declarations);
   for (const item of items) {
+    if (item.kind === "Struct" || item.kind === "Enum") {
+      declarations.set(item.name.tokenId, item);
+    }
     if (item.kind === "Struct") structs.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Enum") enums.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Trait")
       traits.set(item.name.text, item.name.tokenId);
   }
-  return { structs, enums, traits };
+  return { structs, enums, traits, declarations };
 }
 
 /** One item found anywhere in the program by `collectAllItems`, alongside
@@ -10856,6 +10892,31 @@ function recordImplGenericParamPosition(
   }
 }
 
+/** Pushes a frame holding what `scope` sees and the live frames don't yet: a
+ * block-local type or trait, which a method signature can name. */
+function pushStructuralFrame(
+  ctx: AnalysisContext,
+  scope: StructuralScope,
+): void {
+  const frame = newScopeFrame();
+  for (const [name, tokenId] of scope.structs) {
+    const item = scope.declarations.get(tokenId);
+    if (item?.kind !== "Struct") continue;
+    if (lookupStruct(ctx, name)?.name.tokenId === tokenId) continue;
+    const type = structTypeOf(name, tokenId);
+    frame.types.set(name, structPlaceholder(item, type));
+  }
+  for (const [name, tokenId] of scope.enums) {
+    const item = scope.declarations.get(tokenId);
+    if (item?.kind !== "Enum") continue;
+    if (lookupEnum(ctx, name)?.name.tokenId === tokenId) continue;
+    const type = enumTypeOf(name, tokenId);
+    frame.enums.set(name, enumPlaceholder(item, type));
+  }
+  for (const [name, tokenId] of scope.traits) frame.traits.set(name, tokenId);
+  ctx.frames.push(frame);
+}
+
 function buildMethodIndex(
   ctx: AnalysisContext,
   allItems: readonly DepthedItem[],
@@ -10868,6 +10929,7 @@ function buildMethodIndex(
       structuralStructOrEnumType(shallow.targetTypeName.value, scope) ??
       primitiveTargetType(shallow.targetTypeName.value);
     if (targetType === undefined) continue;
+    pushStructuralFrame(ctx, scope);
     const targetId = typeIdentity(targetType);
     const entries = [...(ctx.methodIndex.get(targetId) ?? [])];
     const implGenericNames = new Set(genericParamNames(item.generics));
@@ -10922,6 +10984,7 @@ function buildMethodIndex(
     }
     ctx.methodIndex.set(targetId, entries);
     indexAssociatedConsts(ctx, item, resolvedTargetType, targetId);
+    popFrame(ctx);
   }
 }
 
