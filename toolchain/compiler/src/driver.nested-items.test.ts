@@ -182,4 +182,19 @@ describe("items nested in an expression", (): void => {
     const emitted = isSome(javascript) ? javascript.value : "";
     expect(emitted.match(/function P\$Show\$show/g)).toHaveLength(1);
   });
+
+  it("emits the method of an impl declared directly inside another impl body", (): void => {
+    const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
+    const source = `${DECLARATIONS}
+      impl H { ${nested} }
+      fn main() { let p = P { x: 1 }; p.show(); }`;
+    const result = compile(source);
+    expect(errorsOf(result)).toEqual([]);
+    const javascript = isSome(result.code)
+      ? result.code.value.javascript
+      : none<string>();
+    expect(isSome(javascript) ? javascript.value : "").toContain(
+      "function P$Show$show(",
+    );
+  });
 });

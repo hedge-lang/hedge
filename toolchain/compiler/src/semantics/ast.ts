@@ -359,6 +359,9 @@ export interface ImplDecl extends AstNode {
   /** Each associated const's initializer, which can declare functions the
    * ownership passes must walk. */
   readonly associatedConstValues: readonly Expression[];
+  /** Impls declared directly in this body, which apply program-wide like any
+   * other. */
+  readonly nestedImpls: readonly ImplDecl[];
 }
 
 /** Carries no semantic content yet - a type alias's own value type is still

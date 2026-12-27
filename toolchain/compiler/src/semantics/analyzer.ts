@@ -3182,6 +3182,7 @@ function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
     associatedTypeDefs: new Map(),
     methodBodies: [],
     associatedConstValues: [],
+    nestedImpls: [],
   };
 }
 
@@ -3929,6 +3930,9 @@ function analyzeImplDecl(
     decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
   );
   popSelfContext(ctx);
+  const nestedImpls = item.items.flatMap((decl) =>
+    decl.kind === "Impl" ? [analyzeImplDecl(ctx, decl)] : [],
+  );
 
   return {
     ...shallow,
@@ -3936,6 +3940,7 @@ function analyzeImplDecl(
     associatedTypeDefs,
     methodBodies,
     associatedConstValues,
+    nestedImpls,
   };
 }
 

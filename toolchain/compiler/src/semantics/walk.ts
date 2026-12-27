@@ -132,6 +132,7 @@ function eachItemNode(
         onNode(node);
         if (node.kind === "Impl") {
           visitAssociatedConstValues(node, onNode);
+          visitStatements(node.nestedImpls);
         }
         for (const method of node.methodBodies) {
           onNode(method);
