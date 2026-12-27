@@ -66,6 +66,9 @@ const TYPE_CAPABILITIES: ReadonlyMap<
   // `using`, producing a runtime TypeError (plain values have no
   // `[Symbol.dispose]`).
   ["ReferenceType", new Set(["copy"])],
+  // A plain function value captures nothing, so it owns nothing to move or
+  // release.
+  ["FunctionType", new Set(["copy"])],
   // A bare generic-parameter type deliberately has no entry here, unlike
   // ReferenceType above: an uninstantiated `T` must stay move-only for move
   // tracking, since a real instantiation could always be a move-only type
