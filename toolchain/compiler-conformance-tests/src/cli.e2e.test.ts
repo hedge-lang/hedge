@@ -15,7 +15,9 @@ function runCli(args: readonly string[]): SpawnSyncReturns<string> {
   });
 }
 
-describe("cli e2e", (): void => {
+// Each test starts a new process that loads the whole compiler, which can take
+// seconds on a slow file system.
+describe("cli e2e", { timeout: 30_000 }, (): void => {
   it("build writes .js and .d.ts for valid source", async (): Promise<void> => {
     const dir = await mkdtemp(join(tmpdir(), "hedge-cli-"));
     try {
