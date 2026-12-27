@@ -10907,12 +10907,12 @@ function recordImplGenericParamPosition(
   }
 }
 
-/** Pushes a frame holding what `scope` sees and the live frames don't yet: a
+/** A frame holding what `scope` sees and the live frames don't yet: a
  * block-local type or trait, which a method signature can name. */
-function pushStructuralFrame(
+function structuralFrame(
   ctx: AnalysisContext,
   scope: StructuralScope,
-): void {
+): ScopeFrame {
   const frame = newScopeFrame();
   for (const [name, tokenId] of scope.structs) {
     const item = scope.declarations.get(tokenId);
@@ -10929,13 +10929,15 @@ function pushStructuralFrame(
     frame.enums.set(name, enumPlaceholder(item, type));
   }
   for (const [name, tokenId] of scope.traits) frame.traits.set(name, tokenId);
-  ctx.frames.push(frame);
+  return frame;
 }
 
 function buildMethodIndex(
   ctx: AnalysisContext,
   allItems: readonly DepthedItem[],
 ): void {
+  // Impls declared side by side share a scope, and so can share its frame.
+  const frames = new Map<StructuralScope, ScopeFrame>();
   for (const { item, scope } of allItems) {
     if (item.kind !== "Impl") continue;
     const shallow = buildImplDecl(item);
@@ -10944,7 +10946,9 @@ function buildMethodIndex(
       structuralStructOrEnumType(shallow.targetTypeName.value, scope) ??
       primitiveTargetType(shallow.targetTypeName.value);
     if (targetType === undefined) continue;
-    pushStructuralFrame(ctx, scope);
+    const frame = frames.get(scope) ?? structuralFrame(ctx, scope);
+    frames.set(scope, frame);
+    ctx.frames.push(frame);
     const targetId = typeIdentity(targetType);
     const entries = [...(ctx.methodIndex.get(targetId) ?? [])];
     const implGenericNames = new Set(genericParamNames(item.generics));
