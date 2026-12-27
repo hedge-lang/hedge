@@ -1,0 +1,36 @@
+enum Slot {
+  Empty,
+  Full(i32),
+}
+
+fn show(slot: Slot) {
+  let x = 100;
+  if let Slot::Full(x) = slot {
+    print(x);
+  } else {
+    print(x);
+  }
+  print(",");
+  print(x);
+  print(",");
+}
+
+fn pick(first: Slot, second: Slot, x: i32) -> i32 {
+  if let Slot::Full(x) = first {
+    x
+  } else if let Slot::Full(x) = second {
+    x + 1
+  } else {
+    x
+  }
+}
+
+fn main() {
+  show(Slot::Full(7));
+  show(Slot::Empty);
+  print(pick(Slot::Full(1), Slot::Empty, 50));
+  print(",");
+  print(pick(Slot::Empty, Slot::Full(2), 50));
+  print(",");
+  print(pick(Slot::Empty, Slot::Empty, 50));
+}

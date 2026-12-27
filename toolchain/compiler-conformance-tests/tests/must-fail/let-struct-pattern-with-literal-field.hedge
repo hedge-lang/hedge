@@ -1,0 +1,10 @@
+struct Tagged {
+  n: i32,
+  v: i32,
+}
+
+fn main() {
+  let t = Tagged { n: 1, v: 2 };
+  let Tagged { n: 0, v } = t;
+  print(v);
+}

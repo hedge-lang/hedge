@@ -18,6 +18,7 @@ import { analyze } from "../semantics/analyzer.js";
 import type * as Semantics from "../semantics/ast.js";
 import { toJsim } from "./jsim.js";
 import type * as JSIM from "./ast.js";
+import { emptyFacts } from "../semantics/facts.js";
 
 /**
  * Lowers `source` to JSIM without requiring error-free semantic analysis.
@@ -31,7 +32,7 @@ function jsimSource(source: string): JSIM.Program {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return toJsim(analysis.program, tokens);
+  return toJsim(analysis.program, tokens, new Map(), emptyFacts());
 }
 
 /**
@@ -52,7 +53,7 @@ function jsimSourceWithOwnership(source: string): JSIM.Program {
     ownership.diagnostics.every((d) => d.severity !== "error"),
     ownership.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  return toJsim(analysis.program, tokens, ownership.functions);
+  return toJsim(analysis.program, tokens, ownership.functions, emptyFacts());
 }
 
 /**
@@ -1193,7 +1194,7 @@ describe("scope-end drop", () => {
  * map as a plain parameter, so a synthetic `FunctionOwnership` with a
  * hand-built `conditionalDrops` entry can drive the real codegen without
  * needing move-check.ts to ever actually produce one. This pins the
- * contract between move-check.ts's output shape and jsim.ts's consumption
+ * contract between move-check.ts's output shape and JSIM's consumption
  * of it, so it doesn't silently break before ROADMAP Slice 6 (loops) makes
  * the path reachable for real.
  */
@@ -1238,7 +1239,7 @@ describe("conditional-drop-flag codegen (synthetic ownership)", () => {
       ],
     ]);
 
-    const jsim = toJsim(analysis.program, tokens, ownership);
+    const jsim = toJsim(analysis.program, tokens, ownership, emptyFacts());
     const { javascript } = generate(jsim);
     assert(isSome(javascript), "Expected generated JavaScript");
     return javascript.value;

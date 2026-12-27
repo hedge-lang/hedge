@@ -1,0 +1,27 @@
+trait Draw {
+  fn draw(&self) -> i32;
+}
+
+struct Square {
+  side: i32,
+}
+
+impl Draw for Square {
+  fn draw(&self) -> i32 {
+    self.side
+  }
+}
+
+fn show(shape: &mut dyn Draw) {
+  if let bound = shape {
+    print(bound.draw());
+  }
+  match shape {
+    matched => print(matched.draw()),
+  }
+}
+
+fn main() {
+  let mut square = Square { side: 3 };
+  show(&mut square);
+}

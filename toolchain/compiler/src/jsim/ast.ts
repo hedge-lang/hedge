@@ -1,4 +1,4 @@
-import type { Span } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import type { Option } from "../option.js";
 
 export interface Program {
@@ -91,12 +91,12 @@ export type EnumDeclVariant =
 
 /**
  * A `pub const`'s exported shape. Every *reference* to a const is inlined
- * to a literal at analysis time (see `semantics/analyzer.ts`'s
+ * to a literal at analysis time (see `semantics/types/validate.ts`'s
  * `analyzeConstReference`) since a const has no runtime storage inside
  * Hedge itself - but a `pub const` still needs one real exported JS
  * binding, since a plain-JS (non-Hedge) consumer importing it has no
  * inlining of its own. A non-`pub` const never lowers to one of these at
- * all (see `jsim.ts`'s `parseItem`) - it has no external consumer, so it
+ * all (see `items.ts`'s `parseItem`) - it has no external consumer, so it
  * erases completely, matching the no-runtime-storage semantics.
  */
 export interface ConstDecl {
@@ -160,7 +160,7 @@ export type Statement =
  * A `static` lowers to a module-private backing variable plus a
  * lazily-initializing accessor function of the static's own name - every
  * reference site is a `CallExpression` targeting that name (see
- * `semantics/analyzer.ts`'s `analyzeStaticReference`), not a plain
+ * `semantics/types/validate.ts`'s `analyzeStaticReference`), not a plain
  * `Identifier` read, so `backingName`/`initFlagName` are only ever touched
  * by this node's own codegen. `pub static` is rejected in semantic
  * analysis, so there is no `scope` field here (unlike `FunctionDef`) - a
@@ -439,9 +439,9 @@ export interface ArrowFunctionExpression {
 
 /**
  * `isArrayIndex` is `true` only when the object actually resolved to a real
- * `ArrayType` (see `jsim.ts`'s `jsimIndexExpression`) - `false` for the
- * Slice-1 ambiguous-`UnitType` placeholder case, so `codegen/generator.ts`'s
- * runtime bounds check only wraps a genuine array access, never a
+ * `ArrayType` (see `core.ts`'s `jsimIndexExpression`) - `false` for the
+ * a value whose type is not known, so `codegen/generator.ts`'s runtime
+ * bounds check only wraps a genuine array access, never a
  * generic/not-yet-typed indexable value.
  */
 export interface IndexExpression {

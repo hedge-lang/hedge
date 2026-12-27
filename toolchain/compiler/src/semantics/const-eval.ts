@@ -31,8 +31,8 @@ function getBasePrefix(base: 2 | 8 | 10 | 16): "0b" | "0o" | "0x" | "" {
 
 /**
  * Base-prefix-aware `IntLiteral` string-to-`bigint` conversion. Shared with
- * `analyzer.ts`, which needs the same conversion for array-length/range-check
- * literals that have nothing to do with const-folding.
+ * the analysis passes, which need the same conversion for array-length and
+ * range-check literals that have nothing to do with const-folding.
  */
 export function intLiteralValue(literal: {
   readonly base: 2 | 8 | 10 | 16;
@@ -48,10 +48,10 @@ type IntWidth =
   | { readonly kind: "bigint"; readonly signed: boolean }
   /**
    * No wrap at all - used for folding an array length/repeat-count
-   * (`analyzer.ts`'s `foldArrayLength`), which has no fixed runtime width
-   * of its own and must never silently wrap an oversized value down into a
-   * deceptively "valid" small one; the caller range-checks the exact
-   * result itself instead.
+   * (`semantics/types/validate.ts`'s `foldArrayLength`), which has no fixed
+   * runtime width of its own and must never silently wrap an oversized value
+   * down into a deceptively "valid" small one; the caller range-checks the
+   * exact result itself instead.
    */
   | { readonly kind: "unbounded" };
 
@@ -107,7 +107,7 @@ export type ConstFoldOutcome =
 
 /**
  * Resolves a bare-identifier reference inside a const-folded expression.
- * Supplied by the caller (`analyzer.ts`) since only it knows the set of
+ * Supplied by the caller (`types/validate.ts`) since only it knows the set of
  * declared consts/statics and can do cycle-safe recursive resolution.
  */
 export type ConstRefResolver = (

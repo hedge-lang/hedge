@@ -32,7 +32,8 @@ import {
   renderDiagnosticMessage,
   warningDiagnostic,
 } from "../diagnostics/index.js";
-import type { Span, Token } from "../lexer/token.js";
+import type { Token } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import { isSome, none, some, type Option } from "../option.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -1187,9 +1188,8 @@ function walkExpression(
       // Reached here only from a genuinely moving position (see this
       // function's own doc comment) - a non-`Copy` referent can't be moved
       // out through a reference, matching Rust's "cannot move out of a
-      // reference" rule. `UnitType` (the error-recovery placeholder for a
-      // deref of a non-reference type) is always `copy`, so a prior diagnostic
-      // there never cascades into this one.
+      // reference" rule. `ErrorType` is always `copy`, so an earlier diagnostic
+      // never cascades into this one.
       if (!hasCapability(expression.type, "copy")) {
         emitDiagnostic(
           ctx,
@@ -1310,7 +1310,7 @@ function patternRequiresScrutineeMove(pattern: Semantics.Pattern): boolean {
  * this file's own `PatternDeclaration`).
  * `SlicePattern` is real (against a fixed-length array
  * scrutinee); `TuplePattern` still isn't (no real tuple value type exists
- * yet) - `analyzer.ts`'s `analyzePattern` always substitutes a
+ * yet) - `semantics/patterns.ts`'s `analyzePattern` always substitutes a
  * `WildcardPattern` for it (see `analyzePatternGuardrail`), so that one case
  * alone stays unreached.
  */
@@ -1331,8 +1331,8 @@ function collectPatternDeclarations(
         : [];
       // A `byRef` binding's own `mutable` sigil (`&mut name`) means "this is
       // a mutable *borrow*", not "this local slot is reassignable" - see
-      // `analyzer.ts`'s `effectiveBindingType`, the single source of truth
-      // this mirrors (`localMutable: byRef ? false : mutable`).
+      // `semantics/patterns.ts`'s `effectiveBindingType`, the single source of
+      // truth this mirrors (`localMutable: byRef ? false : mutable`).
       return [
         {
           identifier: pattern.name,
@@ -2393,7 +2393,7 @@ function walkScope(
     // otherwise inherit whatever statement last ran, which can be a
     // completely unrelated point in the function. Untestable by real
     // analysis today, same as the rest of moveStatementTokenId's only
-    // consumer (ConditionalDrop, see its own doc comment): unlike jsim.ts,
+    // consumer (ConditionalDrop, see its own doc comment): unlike lowering,
     // this module has no injectable synthetic-ownership seam to construct
     // an adversarial case against directly.
     ctx.currentStatementTokenId = scope.trailingExpression.value.tokenId;

@@ -1,0 +1,12 @@
+enum Maybe {
+  Some(i32),
+  None,
+}
+
+fn main() {
+  let m = Maybe::Some(3);
+  match m {
+    Maybe::Some(0) => print("zero"),
+    Maybe::None => print("none"),
+  }
+}

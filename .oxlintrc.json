@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["unicorn", "vitest"],
+  "plugins": ["import", "unicorn", "vitest"],
   "jsPlugins": ["./tools/oxlint-hedge-plugin.mjs"],
   "categories": {
     "correctness": "off"
@@ -315,6 +315,84 @@
         "hedge/no-ast-mutation": "error",
         "hedge/no-type-assertion": "error"
       }
+    },
+    {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "rules": { "import/no-cycle": ["error", { "ignoreTypes": false }] }
+    },
+    {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "max-lines": ["error", 1500],
+        "hedge/layer-boundaries": [
+          "error",
+          {
+            "root": "toolchain/compiler/src/",
+            "layers": [
+              ["assert", "option", "result", "span"],
+              ["diagnostics"],
+              ["lexer"],
+              ["parser"],
+              ["semantics"],
+              ["ownership"],
+              ["optimization"],
+              ["jsim"],
+              ["codegen"],
+              ["prelude"],
+              ["driver"],
+              ["index", "testing"]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts", "**/semantics/names.ts"],
+      "rules": { "hedge/error-type-source": "error" }
+    },
+    {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "**/semantics/traits/slots.ts",
+        "**/semantics/traits/solver.ts"
+      ],
+      "rules": { "hedge/no-strict-type-equality": "error" }
+    },
+    {
+      "files": [
+        "toolchain/compiler/src/parser/expression.ts",
+        "toolchain/compiler/src/parser/item.ts",
+        "toolchain/compiler/src/parser/statement.ts",
+        "toolchain/compiler/src/parser/type.ts"
+      ],
+      "rules": { "import/no-cycle": "off" }
+    },
+    {
+      "files": ["toolchain/compiler/src/parser/expression.ts"],
+      "rules": { "max-lines": ["error", 2000] }
+    },
+    {
+      "files": ["toolchain/compiler/src/ownership/borrowck.ts"],
+      "rules": { "max-lines": ["error", 2700] }
+    },
+    {
+      "files": ["toolchain/compiler/src/ownership/move-check.ts"],
+      "rules": { "max-lines": ["error", 2600] }
+    },
+    {
+      "files": ["toolchain/compiler/src/jsim/core.ts"],
+      "rules": { "max-lines": ["error", 2300] }
+    },
+    {
+      "files": ["toolchain/compiler/src/parser/item.ts"],
+      "rules": { "max-lines": ["error", 2200] }
+    },
+    {
+      "files": ["toolchain/compiler/src/semantics/check/core.ts"],
+      "rules": { "max-lines": ["error", 2800] }
     }
   ]
 }

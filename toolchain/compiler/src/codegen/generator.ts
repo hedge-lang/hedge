@@ -969,7 +969,7 @@ function emitFunction(decl: FunctionDef): string {
  * (`??=` short-circuits after the first real assignment) - avoids the
  * ES-module init-order/circular-import hazard a plain top-level `const`
  * would have (spec 0008). Every reference site is already a `CallExpression`
- * targeting this same name (see `semantics/analyzer.ts`'s
+ * targeting this same name (see `semantics/types/validate.ts`'s
  * `analyzeStaticReference`), so no other codegen path needs to know about
  * statics at all.
  */

@@ -3533,7 +3533,7 @@ describe("partial moves by destructuring a struct", (): void => {
     ]);
   });
 
-  it("rejects a pattern with a literal leaf that moves a field out of a Drop type", (): void => {
+  it("reports only the refutable pattern when a let with a literal leaf also moves out of a Drop type", (): void => {
     const result = compile(`
       struct Loud { id: i32 }
       impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
@@ -3545,7 +3545,7 @@ describe("partial moves by destructuring a struct", (): void => {
       }
     `);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot move `g.a` out of `Guard` because it implements `Drop`",
+      "refutable patterns are not allowed in `let`/parameter position; use `if let` for a pattern that might not match",
     ]);
   });
 
@@ -4302,7 +4302,6 @@ describe("std prelude", (): void => {
     expect(result.diagnostics.map((d) => d.code)).toEqual([
       "HEDGE-PARSE-001",
       "HEDGE-NAME-001",
-      "HEDGE-TYPE-001",
     ]);
   });
 

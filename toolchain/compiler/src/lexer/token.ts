@@ -1,3 +1,5 @@
+import type { Span } from "../span.js";
+
 import { assertNever } from "../assert.js";
 import type { Option } from "../option.js";
 
@@ -13,12 +15,6 @@ export type IntSuffix =
   | "u64"
   | "usize";
 export type FloatSuffix = "f32" | "f64";
-
-/** A half-open source range, measured in UTF-16 code units, 0-based. */
-export interface Span {
-  readonly start: number;
-  readonly end: number;
-}
 
 /** A keyword token; `text` is the keyword itself. */
 export interface KeywordToken {

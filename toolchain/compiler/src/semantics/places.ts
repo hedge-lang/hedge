@@ -1,0 +1,265 @@
+import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
+import type { AnalysisContext } from "./model.js";
+import { emitError, getType, resolve } from "./context.js";
+import { type Option, isSome, none, some } from "../option.js";
+import { assert, assertNever } from "../assert.js";
+import type * as Parser from "../parser/ast.js";
+import type * as Semantics from "./ast.js";
+
+/**
+ * A borrow's operand is a legal place when it is a projection chain - any
+ * combination of `FieldAccessExpression`/`IndexExpression`/
+ * `DereferenceExpression` - grounded at its root in a bare local binding or
+ * parameter name (a single-segment, non-absolute `PathExpression`). This
+ * widens the original bare-local-only restriction on a borrow's operand;
+ * `resolveBorrowBases` in `ownership/borrowck.ts` and the place model in
+ * `ownership/place.ts` widen in lockstep to resolve the same root to a `BindingId` and walk the same
+ * projection chain for conflict-checking and write-capability checking, so
+ * accepting a wider set of operands here never outpaces what `borrowck.ts`
+ * can actually reason about - the soundness gap this guard originally
+ * existed to prevent.
+ */
+// eslint-disable-next-line complexity -- Routing function over the full Expression union
+export function isBorrowablePlace(expr: Parser.Expression): boolean {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1 && !expr.path.absolute;
+    case "FieldAccessExpression":
+      return isBorrowablePlace(expr.object);
+    case "IndexExpression":
+      return isBorrowablePlace(expr.object);
+    case "DereferenceExpression":
+      return isBorrowablePlace(expr.operand);
+    case "StringLiteral":
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "BoolLiteral":
+    case "CharLiteral":
+    case "CallExpression":
+    case "ReferenceExpression":
+    case "BinaryExpression":
+    case "UnaryExpression":
+    case "AssignExpression":
+    case "CompoundAssignExpression":
+    case "MethodCallExpression":
+    case "TupleExpression":
+    case "ArrayExpression":
+    case "ArrayRepeatExpression":
+    case "StructExpression":
+    case "RangeExpression":
+    case "IfExpression":
+    case "LetExpression":
+    case "MatchExpression":
+    case "WhileExpression":
+    case "Block":
+    case "Identifier":
+      // Not grounded in a binding, so there is no place to borrow.
+      return false;
+    default:
+      return assertNever(
+        expr,
+        `Unexpected expression: ${JSON.stringify(expr)}`,
+      );
+  }
+}
+
+/** A `&mut` borrow needs its root binding declared `mut`, wherever the
+ * borrow appears (a `let` initializer, a call argument, a `match`
+ * scrutinee). Borrowing through a shared reference is a separate rule,
+ * reported by the borrow checker. */
+export function checkMutBorrowRootDeclaredMut(
+  ctx: AnalysisContext,
+  operand: Semantics.Expression,
+  tokenId: number,
+): void {
+  const violation = placeMutabilityViolation(ctx, operand, true);
+  if (!isSome(violation) || violation.value !== "immutable-binding") return;
+  const place = rootPathName(operand);
+  if (place === undefined) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: place },
+    tokenId,
+  );
+}
+
+/** A const is inlined and a static is rewritten into an accessor call before the operand is analyzed, so the resolved operand no longer names them; the root has to be read from the parser operand. Neither has storage a `&mut` could write through, and there is no `static mut`. */
+export function checkMutBorrowRootIsNotItem(
+  ctx: AnalysisContext,
+  operand: Parser.Expression,
+  tokenId: number,
+): void {
+  const name = parserProjectionRootName(operand);
+  if (name === undefined) return;
+  if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
+  emitError(
+    ctx,
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
+    tokenId,
+  );
+}
+
+function parserProjectionRootName(expr: Parser.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1 && !expr.path.absolute
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return parserProjectionRootName(expr.object);
+    default:
+      return undefined;
+  }
+}
+
+function rootPathName(expr: Semantics.Expression): string | undefined {
+  switch (expr.kind) {
+    case "PathExpression":
+      return expr.path.segments.length === 1
+        ? expr.path.segments[0]
+        : undefined;
+    case "FieldAccessExpression":
+    case "IndexExpression":
+      return rootPathName(expr.object);
+    case "DereferenceExpression":
+      return rootPathName(expr.operand);
+    default:
+      return undefined;
+  }
+}
+
+type PlaceMutabilityViolation = "immutable-binding" | "shared-reference";
+
+/**
+ * A place expression's writability, checked recursively:
+ * - Any place reached *through* a projection (`isRoot: false`) whose own
+ *   type is a reference stops the walk immediately: write permission comes
+ *   from that reference's own mutability from that point on, regardless of
+ *   what contains it (`let mut r = &foo;` still can't write through the
+ *   shared `r`; conversely `foo.b.value = 2` is fine when `foo.b: &mut Bar`
+ *   even though `foo` itself isn't `mut` - the reference field's own
+ *   mutability is what governs, not the struct holding it).
+ * - A bare identifier at the *root* of the lhs (not reached through a
+ *   projection) is writable exactly when its own binding is `let mut` -
+ *   this is the "rebind the binding itself" case (`r = &mut y;`), which
+ *   never gets the reference-type bypass above since it's never `isRoot:
+ *   false`.
+ * - `place.field`/`place[index]` is writable exactly when `place` is
+ *   (falling through to the recursive call when the reference-type check
+ *   above didn't already resolve it).
+ * - `*r` is writable exactly when `r`'s own type is a mutable reference -
+ *   this doesn't recurse into whether `r` itself is a writable place, since
+ *   what matters is the pointer's type, not how it was produced. (`*r`'s
+ *   own type is always the referent, never a reference itself, so this
+ *   never overlaps with the reference-type check above.)
+ *
+ * Returns `undefined` for a genuinely writable place, or for any lhs shape
+ * this function doesn't track (multi-segment paths, an unresolved name) -
+ * matching this check's original permissive default.
+ */
+// eslint-disable-next-line complexity -- This is a routing function
+export function placeMutabilityViolation(
+  ctx: AnalysisContext,
+  expr: Semantics.Expression,
+  isRoot: boolean,
+): Option<PlaceMutabilityViolation> {
+  const exprType = getType(expr);
+  if (!isRoot && exprType.kind === "ReferenceType") {
+    return exprType.mutable ? none() : some("shared-reference");
+  }
+
+  switch (expr.kind) {
+    case "PathExpression": {
+      if (expr.path.segments.length !== 1) return none();
+      const name = expr.path.segments[0];
+      assert(name !== undefined, "Name segment missing");
+      const resolved = resolve(ctx, name);
+      if (!isSome(resolved)) return none();
+      return resolved.value.mutable ? none() : some("immutable-binding");
+    }
+    case "FieldAccessExpression":
+      return placeMutabilityViolation(ctx, expr.object, false);
+    case "IndexExpression":
+      return placeMutabilityViolation(ctx, expr.object, false);
+    case "DereferenceExpression": {
+      const operandType = getType(expr.operand);
+      if (operandType.kind === "ReferenceType" && !operandType.mutable) {
+        return some("shared-reference");
+      }
+      return none();
+    }
+    case "StringLiteral":
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "BoolLiteral":
+    case "CharLiteral":
+    case "CallExpression":
+    case "ReferenceExpression":
+    case "BinaryExpression":
+    case "UnaryExpression":
+    case "AssignExpression":
+    case "CompoundAssignExpression":
+    case "MethodCallExpression":
+    case "TupleExpression":
+    case "ArrayExpression":
+    case "ArrayRepeatExpression":
+    case "RangeExpression":
+    case "StructExpression":
+    case "IfExpression":
+    case "LetExpression":
+    case "MatchExpression":
+    case "Block":
+      // Not a place, so there is no binding whose mutability could be violated.
+      return none();
+    default:
+      return assertNever(
+        expr,
+        `Unexpected expression: ${JSON.stringify(expr)}`,
+      );
+  }
+}
+
+export function checkLhsMutability(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+  tokenId: number,
+): void {
+  const violation = placeMutabilityViolation(ctx, lhs, true);
+  if (isSome(violation)) {
+    switch (violation.value) {
+      case "immutable-binding":
+        emitError(ctx, { kind: "SemCannotAssignToImmutableBinding" }, tokenId);
+        break;
+      case "shared-reference":
+        emitError(
+          ctx,
+          { kind: "SemCannotAssignThroughSharedReference" },
+          tokenId,
+        );
+        break;
+      default:
+        assertNever(
+          violation.value,
+          `Unexpected place mutability violation: ${String(violation.value)}`,
+        );
+    }
+  }
+}
+
+/** `=`/`op=` both require the same syntactic shape on the left - a bare
+ * local/parameter, or a field/index/dereference projection of one - as a
+ * `&mut` borrow does (`isBorrowablePlace`), since either one ultimately
+ * needs a real assignable JS reference to lower to. Checked on the raw
+ * parser node, before mutability/operand validation, so a non-place LHS
+ * (`(x + 1) = 2`) gets exactly this one diagnostic instead of a
+ * nonsensical follow-on type/trait mismatch. */
+export function checkIsAssignablePlace(
+  ctx: AnalysisContext,
+  rawLhs: Parser.Expression,
+  tokenId: number,
+): boolean {
+  if (isBorrowablePlace(rawLhs)) return true;
+  emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
+  return false;
+}

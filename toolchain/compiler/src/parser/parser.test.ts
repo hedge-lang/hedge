@@ -2923,7 +2923,7 @@ describe("core patterns", (): void => {
     expect(result.diagnostics[0]?.span).toEqual(some(mutToken.span));
   });
 
-  it("parses a struct pattern in let position as a real StructPattern (semantic rejection is analyzer.ts's job now)", (): void => {
+  it("parses a struct pattern in let position as a real StructPattern (semantic rejection is the analyzer's job now)", (): void => {
     const ast = parseProgram("let Point { x, y } = p;");
     expect(ast).toMatchObject({
       items: [
@@ -2943,7 +2943,7 @@ describe("core patterns", (): void => {
     });
   });
 
-  it("parses a struct pattern in param position as a real StructPattern (semantic rejection is analyzer.ts's job now)", (): void => {
+  it("parses a struct pattern in param position as a real StructPattern (semantic rejection is the analyzer's job now)", (): void => {
     const ast = parseProgram("fn f(Point { x, y }: Point) {}");
     expect(ast).toMatchObject({
       items: [

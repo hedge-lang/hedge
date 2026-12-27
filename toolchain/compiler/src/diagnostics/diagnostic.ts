@@ -1,4 +1,4 @@
-import type { Span } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import type { Option } from "../option.js";
 
 import type { DiagnosticCode } from "./code.js";
