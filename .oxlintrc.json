@@ -369,8 +369,8 @@
       "rules": { "max-lines": ["error", 2600] }
     },
     {
-      "files": ["toolchain/compiler/src/jsim/jsim.ts"],
-      "rules": { "max-lines": ["error", 4900] }
+      "files": ["toolchain/compiler/src/jsim/core.ts"],
+      "rules": { "max-lines": ["error", 2300] }
     },
     {
       "files": ["toolchain/compiler/src/parser/item.ts"],
