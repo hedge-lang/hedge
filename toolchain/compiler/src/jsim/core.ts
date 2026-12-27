@@ -994,6 +994,41 @@ function jsimElseBranch(
   return elseShadows.length > 0 ? some(elseShadows) : none();
 }
 
+/** The pattern test and bindings of an `if let` around its then-branch, in a
+ * rename frame of their own: the bindings must be registered before the
+ * branch that reads them is lowered, and must not be visible to the else. */
+function jsimIfLetThenBranch(
+  ctx: JsimContext,
+  ifExpr: Semantics.IfExpression,
+  pattern: Semantics.Pattern,
+  scrutinee: MatchScrutinee,
+): readonly JSIM.Statement[] {
+  pushRenameFrame(ctx);
+  try {
+    ctx.patternBindings.mutRef = scrutinee.bindsMutRef;
+    const continuation = compilePatternInto(
+      ctx,
+      pattern,
+      scrutinee.expr,
+      false,
+    );
+    ctx.patternBindings.mutRef = false;
+    const thenBranch = [
+      ...branchAttributedDropDeclarations(ctx, ifExpr.tokenId, "then"),
+      ...jsimBranchBody(ctx, ifExpr.thenBranch),
+    ];
+    // `thenBranch` is user code, wrapped in its own block before entering
+    // the continuation - `fillMissingElseBranch` fills any elseless
+    // `IfStatement` it finds, and only pattern-generated guard `IfStatement`s
+    // may lack an else at this point. Splicing `thenBranch` in flat would let
+    // that same recursive fill reach into a user-written `if` with no else
+    // and wrongly attach this `if let`'s own else-branch to it.
+    return continuation([{ kind: "BlockStatement", body: thenBranch }]);
+  } finally {
+    popRenameFrame(ctx);
+  }
+}
+
 /**
  * The scrutinee is evaluated once into a synthesized temp - re-emitting it
  * at every condition/destructure site would re-run a side-effecting
@@ -1030,28 +1065,12 @@ function jsimIfLetStatement(
       type: none(),
     };
 
-    const thenBranch = [
-      ...branchAttributedDropDeclarations(ctx, ifExpr.tokenId, "then"),
-      ...jsimBranchBody(ctx, ifExpr.thenBranch),
-    ];
-    const scrutinee = matchScrutineeOf(scrutineeIdent, letExpr.scrutinee.type);
-    ctx.patternBindings.mutRef = scrutinee.bindsMutRef;
-    const continuation = compilePatternInto(
+    const compiled = jsimIfLetThenBranch(
       ctx,
+      ifExpr,
       letExpr.pattern,
-      scrutinee.expr,
-      false,
+      matchScrutineeOf(scrutineeIdent, letExpr.scrutinee.type),
     );
-    ctx.patternBindings.mutRef = false;
-    // `thenBranch` is user code, wrapped in its own block before entering
-    // the continuation - `fillMissingElseBranch` below fills any elseless
-    // `IfStatement` it finds, and only pattern-generated guard `IfStatement`s
-    // may lack an else at this point. Splicing `thenBranch` in flat would let
-    // that same recursive fill reach into a user-written `if` with no else
-    // and wrongly attach this `if let`'s own else-branch to it.
-    const compiled = continuation([
-      { kind: "BlockStatement", body: thenBranch },
-    ]);
 
     const elseBranch = jsimElseBranch(ctx, ifExpr);
     const withElse = fillMissingElseBranch(
