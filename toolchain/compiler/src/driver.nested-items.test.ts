@@ -106,14 +106,6 @@ describe("items nested in an expression", (): void => {
     ]);
   });
 
-  it("rejects a use after move in a function declared inside an associated const initializer", (): void => {
-    const nested = "fn twice(n: N) -> i32 { let first = take(n); take(n) }";
-    const source = `${DECLARATIONS}
-      impl H { const C: i32 = { ${nested} 1 }; }
-      fn main() {}`;
-    expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
-  });
-
   it.each([
     ["a `let` of an enclosing function", "a", "fn main() { let a = 1; BODY }"],
     [
@@ -169,20 +161,6 @@ describe("items nested in an expression", (): void => {
     expect(errorsOf(compile(source))).toEqual([]);
   });
 
-  it("emits no method for an impl that is never registered inside an associated const initializer", (): void => {
-    const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
-    const source = `${DECLARATIONS}
-      impl H { const C: i32 = { ${nested} 1 }; }
-      impl Show for P { fn show(&self) -> i32 { 2 } }
-      fn main() {}`;
-    const result = compile(source);
-    const javascript = isSome(result.code)
-      ? result.code.value.javascript
-      : none<string>();
-    const emitted = isSome(javascript) ? javascript.value : "";
-    expect(emitted.match(/function P\$Show\$show/g)).toHaveLength(1);
-  });
-
   it("emits the method of an impl declared directly inside another impl body", (): void => {
     const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
     const source = `${DECLARATIONS}
@@ -224,37 +202,6 @@ describe("items nested in an expression", (): void => {
     expect(isSome(javascript) ? javascript.value : "").toContain("using d = ");
   });
 
-  it("rejects a use after move in a function declared inside a trait const initializer", (): void => {
-    const nested = "fn twice(n: N) -> i32 { let first = take(n); take(n) }";
-    const source = `${DECLARATIONS}
-      trait Limit { const C: i32 = { ${nested} 1 }; }
-      fn main() {}`;
-    expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
-  });
-
-  it("accepts a trait const that names the trait's own generic parameter", (): void => {
-    const source = "trait Buffer<T> { const EMPTY: [T; 0] = []; } fn main() {}";
-    expect(errorsOf(compile(source))).toEqual([]);
-  });
-
-  it.each(["impl H", "trait Limit"])(
-    "emits no disposer call for an unregistered Drop impl in a const of `%s`",
-    (owner: string): void => {
-      const drop = "impl Drop for D { fn drop(&mut self) {} }";
-      const source = `struct D { v: i32 } struct H { v: i32 }
-        ${owner} { const C: i32 = { ${drop} 1 }; }
-        fn main() { let d = D { v: 1 }; }`;
-      const result = compile(source);
-      expect(errorsOf(result)).toEqual([]);
-      const javascript = isSome(result.code)
-        ? result.code.value.javascript
-        : none<string>();
-      expect(isSome(javascript) ? javascript.value : "").not.toContain(
-        "D$Drop$drop(",
-      );
-    },
-  );
-
   it("rejects a call to a method whose impl sits in a trait declared inside an impl body", (): void => {
     const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
     const source = `${DECLARATIONS}
@@ -262,6 +209,37 @@ describe("items nested in an expression", (): void => {
       fn main() { let p = P { x: 1 }; p.show(); }`;
     expect(errorsOf(compile(source))).toEqual([
       "no method `show` found for type `P`",
+    ]);
+  });
+
+  it.each(["impl H", "trait Limit"])(
+    "rejects a block as an associated const initializer in `%s`",
+    (owner: string): void => {
+      const nested = "fn twice(n: N) -> i32 { let first = take(n); take(n) }";
+      const source = `${DECLARATIONS}
+        ${owner} { const C: i32 = { ${nested} 1 }; }
+        fn main() {}`;
+      expect(errorsOf(compile(source))).toEqual([
+        "const `C`'s initializer must be a compile-time constant expression",
+      ]);
+    },
+  );
+
+  it.each(["impl H", "trait Limit"])(
+    "accepts a constant expression as an associated const initializer in `%s`",
+    (owner: string): void => {
+      const source = `${DECLARATIONS}
+        const BASE: i32 = 1;
+        ${owner} { const C: i32 = BASE + 2; }
+        fn main() {}`;
+      expect(errorsOf(compile(source))).toEqual([]);
+    },
+  );
+
+  it("resolves a trait's own generic parameter in the type of its associated const", (): void => {
+    const source = "trait Buffer<T> { const EMPTY: T = 1; } fn main() {}";
+    expect(errorsOf(compile(source))).toEqual([
+      "const `EMPTY`'s initializer does not match its declared type T",
     ]);
   });
 });

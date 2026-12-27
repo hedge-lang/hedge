@@ -2483,6 +2483,65 @@ function resolveConstRef(
   return { kind: "Undeclared", tokenId, name };
 }
 
+/** The value a const's initializer folded to, reporting why when there is
+ * none. */
+function acceptConstFold(
+  ctx: AnalysisContext,
+  name: string,
+  declaredType: Semantics.Type,
+  outcome: ConstFoldOutcome,
+  initializerTokenId: number,
+): Option<Semantics.ConstValue> {
+  let value: Option<Semantics.ConstValue> = none();
+  switch (outcome.kind) {
+    case "Ok":
+      if (valueMatchesDeclaredType(outcome.value, declaredType)) {
+        value = some(outcome.value);
+      } else {
+        emitError(
+          ctx,
+          {
+            kind: "SemConstInitializerTypeMismatch",
+            name,
+            declaredType: describeType(declaredType),
+          },
+          initializerTokenId,
+        );
+      }
+      break;
+    case "NotFoldable":
+      emitError(
+        ctx,
+        { kind: "SemConstInitializerNotConstExpr", name },
+        outcome.tokenId,
+      );
+      break;
+    case "DivideByZero":
+      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
+      break;
+    case "InvalidShift":
+      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
+      break;
+    case "Undeclared":
+      emitError(
+        ctx,
+        { kind: "SemCannotFindName", name: outcome.name },
+        outcome.tokenId,
+      );
+      break;
+    case "AlreadyDiagnosed":
+      // The failure was already reported where it actually happened (the
+      // cycle's own reference, or a broken dependency) - no new diagnostic.
+      break;
+    default:
+      assertNever(
+        outcome,
+        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
+      );
+  }
+  return value;
+}
+
 /**
  * Resolves (and memoizes) a const's folded value, in whichever scope frame
  * innermost-shadows `name`. Safe to call in any order - forward references
@@ -2526,53 +2585,13 @@ function resolveConstDecl(ctx: AnalysisContext, name: string): ConstEntry {
   );
   ctx.constResolving.delete(name);
 
-  let value: Option<Semantics.ConstValue> = none();
-  switch (outcome.kind) {
-    case "Ok":
-      if (valueMatchesDeclaredType(outcome.value, declaredType)) {
-        value = some(outcome.value);
-      } else {
-        emitError(
-          ctx,
-          {
-            kind: "SemConstInitializerTypeMismatch",
-            name,
-            declaredType: describeType(declaredType),
-          },
-          decl.value.tokenId,
-        );
-      }
-      break;
-    case "NotFoldable":
-      emitError(
-        ctx,
-        { kind: "SemConstInitializerNotConstExpr", name },
-        outcome.tokenId,
-      );
-      break;
-    case "DivideByZero":
-      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
-      break;
-    case "InvalidShift":
-      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
-      break;
-    case "Undeclared":
-      emitError(
-        ctx,
-        { kind: "SemCannotFindName", name: outcome.name },
-        outcome.tokenId,
-      );
-      break;
-    case "AlreadyDiagnosed":
-      // The failure was already reported where it actually happened (the
-      // cycle's own reference, or a broken dependency) - no new diagnostic.
-      break;
-    default:
-      assertNever(
-        outcome,
-        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
-      );
-  }
+  const value = acceptConstFold(
+    ctx,
+    name,
+    declaredType,
+    outcome,
+    decl.value.tokenId,
+  );
 
   const entry: ConstEntry = { declaredType, value };
   valueFrame.set(name, entry);
@@ -3207,7 +3226,6 @@ function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
     resolvedMethods: [],
     associatedTypeDefs: new Map(),
     methodBodies: [],
-    associatedConstValues: [],
     nestedImpls: [],
   };
 }
@@ -3264,7 +3282,6 @@ function buildTraitDecl(item: Parser.TraitDecl): Semantics.TraitDecl {
     }),
     associatedTypes: requiredAssociatedTypeNames(item.items),
     methodBodies: [],
-    associatedConstValues: [],
   };
 }
 
@@ -3652,12 +3669,12 @@ function analyzeTraitDecl(
     },
   );
   pushGenericParams(ctx, item.generics, item.whereClause);
-  const associatedConstValues = item.items.flatMap((decl) =>
-    decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
-  );
+  for (const decl of item.items) {
+    if (decl.kind === "Const") checkAssociatedConst(ctx, decl);
+  }
   popGenericParams(ctx);
   popSelfContext(ctx);
-  return { ...shallow, methods, methodBodies, associatedConstValues };
+  return { ...shallow, methods, methodBodies };
 }
 
 /** The impl's own concrete `Self` type, resolved from the impl's own
@@ -3939,18 +3956,14 @@ function analyzeImplDecl(
           registeredImpl?.traitTypeArguments ?? [],
           shallow.isBlanket,
         );
-        // An impl that was never registered emits no methods, so nothing may
-        // dispose through it.
-        if (registeredImpl !== undefined) {
-          recordDropImpl(
-            ctx,
-            decl,
-            targetType,
-            traitName,
-            registeredImpl.traitTypeArguments,
-            registeredImpl.targetTypeArguments,
-          );
-        }
+        recordDropImpl(
+          ctx,
+          decl,
+          targetType,
+          traitName,
+          registeredImpl?.traitTypeArguments ?? [],
+          registeredImpl?.targetTypeArguments ?? [],
+        );
       }
       return [
         {
@@ -3962,9 +3975,9 @@ function analyzeImplDecl(
       ];
     },
   );
-  const associatedConstValues = item.items.flatMap((decl) =>
-    decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
-  );
+  for (const decl of item.items) {
+    if (decl.kind === "Const") checkAssociatedConst(ctx, decl);
+  }
   popSelfContext(ctx);
   const nestedImpls = item.items.flatMap((decl) =>
     decl.kind === "Impl" ? [analyzeImplDecl(ctx, decl)] : [],
@@ -3975,39 +3988,31 @@ function analyzeImplDecl(
     resolvedMethods,
     associatedTypeDefs,
     methodBodies,
-    associatedConstValues,
     nestedImpls,
   };
 }
 
-/** Type-checks an associated const's initializer against its declared type,
- * under the enclosing impl's or trait's `Self`-context. The index publishes an
- * impl's `T::N` from the declared type regardless (recover-as-declared), so a bad
- * initializer is one diagnostic, not two. */
+/** Holds an associated const's initializer to the same constant-expression
+ * rule as any other const. The index publishes an impl's `T::N` from the
+ * declared type regardless (recover-as-declared), so a bad initializer is one
+ * diagnostic, not two. */
 function checkAssociatedConst(
   ctx: AnalysisContext,
   decl: Parser.ConstDecl,
-): Semantics.Expression {
+): void {
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
-  const { expr, mismatch } = reconcileExpressionType(
-    ctx,
-    analyzeExpression(ctx, decl.value),
-    declaredType,
-    decl.value.tokenId,
-    false,
+  const outcome = foldConstExpression(
+    decl.value,
+    foldWidthOf(declaredType),
+    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
   );
-  if (mismatch) {
-    emitError(
-      ctx,
-      {
-        kind: "SemConstInitializerTypeMismatch",
-        name: decl.name.text,
-        declaredType: describeType(declaredType),
-      },
-      decl.value.tokenId,
-    );
-  }
-  return expr;
+  acceptConstFold(
+    ctx,
+    decl.name.text,
+    declaredType,
+    outcome,
+    decl.value.tokenId,
+  );
 }
 
 /** `TargetArgSlot` with every `Wildcard.paramName` made globally unique

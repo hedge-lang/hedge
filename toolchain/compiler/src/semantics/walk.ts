@@ -130,7 +130,6 @@ function eachItemNode(
         visitBlock(node.body);
       } else if (node.kind === "Impl" || node.kind === "Trait") {
         onNode(node);
-        visitAssociatedConstValues(node, onNode);
         if (node.kind === "Impl") visitStatements(node.nestedImpls);
         for (const method of node.methodBodies) {
           onNode(method);
@@ -146,33 +145,6 @@ function eachItemNode(
     }
   };
   visitStatements(program.items);
-
-  function visitAssociatedConstValues(
-    owner: Semantics.ImplDecl | Semantics.TraitDecl,
-    report: (node: ItemNode) => void,
-  ): void {
-    // Associated consts are never emitted and an impl inside one is never
-    // registered, so only its functions matter, for the ownership passes.
-    for (const value of owner.associatedConstValues) {
-      eachItemNode(
-        { ...program, items: [constValueStatement(value)] },
-        (node) => {
-          if (node.kind === "Function") report(node);
-        },
-      );
-    }
-  }
-}
-
-function constValueStatement(
-  expression: Semantics.Expression,
-): Semantics.Statement {
-  return {
-    kind: "ExpressionStatement",
-    tokenId: expression.tokenId,
-    expression,
-    type: { kind: "UnitType", tokenId: expression.tokenId },
-  };
 }
 
 /**

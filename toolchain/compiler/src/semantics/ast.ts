@@ -310,9 +310,6 @@ export interface TraitDecl extends AstNode {
   /** A `FunctionDef` view of each bodied (default) method, `self` prepended
    * as a parameter, for the ownership passes to walk. */
   readonly methodBodies: readonly FunctionDef[];
-  /** Each associated const's default initializer, which can declare functions
-   * the ownership passes must walk. */
-  readonly associatedConstValues: readonly Expression[];
 }
 
 /** One impl-provided method's own resolved signature - mirrors `TraitMethod`
@@ -359,9 +356,6 @@ export interface ImplDecl extends AstNode {
   /** A `FunctionDef` view of each bodied method, `self` prepended as a
    * parameter, for the ownership passes to walk. */
   readonly methodBodies: readonly FunctionDef[];
-  /** Each associated const's initializer, which can declare functions the
-   * ownership passes must walk. */
-  readonly associatedConstValues: readonly Expression[];
   /** Impls declared directly in this body, which apply program-wide like any
    * other. */
   readonly nestedImpls: readonly ImplDecl[];
