@@ -73,7 +73,7 @@ type BorrowSite =
 /**
  * Flatten a borrow operand's expression tree into its base identifier and
  * projection chain, or `undefined` if `expr` isn't a place expression at
- * all (mirrors `semantics/analyzer.ts`'s `isBorrowablePlace`, which already
+ * all (mirrors `semantics/places.ts`'s `isBorrowablePlace`, which already
  * guarantees every `&`/`&mut` operand reaching this pass is one). Projections
  * are discovered outer-to-inner while descending toward the base, so they're
  * collected in reverse application order and reversed once before returning.
@@ -271,7 +271,7 @@ function samePlaceBase(a: Place, b: Place): boolean {
 
 /**
  * Whether a `&mut` borrow's operand is actually writable, mirroring
- * `semantics/analyzer.ts`'s `placeMutabilityViolation` (used for assignment
+ * `semantics/places.ts`'s `placeMutabilityViolation` (used for assignment
  * lhs) - taking `&mut` of a place and assigning through it require the same
  * capability, so the recursion shape is identical: a non-root place whose
  * own type is a reference decides write permission from that reference's

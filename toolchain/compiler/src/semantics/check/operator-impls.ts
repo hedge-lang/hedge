@@ -23,7 +23,7 @@ const BINARY_OPERATOR_TRAIT_NAMES: ReadonlySet<string> = new Set([
   "Shr",
 ]);
 
-/** Every prelude trait whose result type `analyzer.ts` assumes is `Self`
+/** Every prelude trait whose result type analysis assumes is `Self`
  * (the homogeneous case: unary `Neg`/`Not`, plus `BINARY_OPERATOR_TRAIT_NAMES`)
  * - an impl declaring a different `Output` for any of these would silently
  * mistype the result rather than reflect what the impl body actually

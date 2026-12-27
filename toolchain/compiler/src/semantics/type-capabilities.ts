@@ -44,7 +44,7 @@ const INTEGER_KINDS: readonly Semantics.PrimitiveIntegerTypeKind[] = [
  * the ambiguous placeholder type hard-coded onto Slice-1-not-yet-implemented
  * constructs (`TupleExpression`, `IndexExpression`, `MethodCallExpression`,
  * `ReferenceExpression`, `RangeExpression`, see `isAmbiguousUnitExpr` in
- * `analyzer.ts`). None of those constructs' codegen emits a `[Symbol.
+ * `type-equality.ts`). None of those constructs' codegen emits a `[Symbol.
  * dispose]` method, so without this entry `recordDrops` (ownership/move-
  * check.ts) would mark a `let`-bound value of one of these kinds for
  * scope-end `using`, producing a runtime `TypeError` on drop.
@@ -60,7 +60,7 @@ const INTEGER_KINDS: readonly Semantics.PrimitiveIntegerTypeKind[] = [
  *
  * `UnitType` is also `equality`: every unit value is trivially equal to
  * every other. This only matters for the genuine-unit-value bucket above -
- * `inferBinaryType` (analyzer.ts) already skips the capability check
+ * `inferBinaryType` (operators.ts) already skips the capability check
  * entirely for the ambiguous-placeholder bucket via `isAmbiguousUnitExpr`,
  * so this entry doesn't change those constructs' behavior at all.
  */

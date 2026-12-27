@@ -298,9 +298,9 @@ function simpleBindingIdentity(pattern: Semantics.Pattern): {
  * binding's own `mutable` sigil (`&mut name`) means "this is a mutable
  * *borrow*", not "this local slot is reassignable" - there's no sigil
  * combination that makes a `&`/`&mut` binding's own local slot separately
- * rebindable (see `analyzer.ts`'s `effectiveBindingType`, the single source
- * of truth this mirrors: `localMutable: byRef ? false : mutable`). Only a
- * plain `mut name` (no `byRef`) actually makes the local slot mutable. */
+ * rebindable (see `semantics/patterns.ts`'s `effectiveBindingType`, the single
+ * source of truth this mirrors: `localMutable: byRef ? false : mutable`). Only
+ * a plain `mut name` (no `byRef`) actually makes the local slot mutable. */
 function simpleBindingMutable(pattern: Semantics.Pattern): boolean {
   return pattern.kind === "BindingPattern" && !pattern.byRef && pattern.mutable;
 }
@@ -1723,9 +1723,9 @@ function parseItem(
   if (item.kind === "Struct") return parseStruct(item);
   if (item.kind === "Enum") return [jsimEnumDecl(item)];
   // Every reference to a const already lowered to a literal at analysis
-  // time (see `analyzer.ts`'s `analyzeConstReference`), so a non-pub
-  // const's own declaration has no external consumer and erases entirely
-  // (spec 0008: no runtime storage). A pub const still needs one real
+  // time (see `semantics/types/validate.ts`'s `analyzeConstReference`), so a
+  // non-pub const's own declaration has no external consumer and erases
+  // entirely (spec 0008: no runtime storage). A pub const still needs one real
   // exported JS binding for a plain-JS consumer, built the same way a
   // reference site's literal is (`constValueToLiteralExpression`).
   if (item.kind === "Const") {
@@ -1961,7 +1961,7 @@ function signatureFields(
   returnType: Option<JSIM.PrimitiveType>;
 } {
   // A declared, non-unit return type. When Some, Gap-A's return-type-mismatch
-  // check (checkFunctionReturnType in analyzer.ts) already guarantees
+  // check (checkFunctionReturnType in check/signature.ts) already guarantees
   // fn.body.trailingExpression is Some and its type matches - no defensive
   // handling needed here for "declared return type but missing/wrong trailing
   // expression."
@@ -4412,8 +4412,8 @@ function parseTraitOrderingComparison(
 }
 
 /** The trait method an arithmetic/bitwise/shift operator dispatches to once
- * resolved - `analyzer.ts`'s per-operator `OperatorTraitFallback` literals
- * mirror this same fixed mapping for diagnostics/witness-recording. */
+ * resolved - `semantics/operators.ts`'s per-operator `OperatorTraitFallback`
+ * literals mirror this same fixed mapping for diagnostics/witness-recording. */
 const ARITHMETIC_OPERATOR_METHODS: ReadonlyMap<
   Semantics.BinaryExpression["operator"],
   string

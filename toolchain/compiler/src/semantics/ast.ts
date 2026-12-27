@@ -268,7 +268,7 @@ export interface BoundTraitRef {
  * false for a bodiless required one (an impl must provide it). `params`/
  * `returnType` are the method's own resolved signature types - a `Self`/
  * `Self::Assoc` mention resolves within this trait's own abstract Self
- * context (see analyzer.ts's `SelfContext`). */
+ * context (see semantics/model.ts's `SelfContext`). */
 export interface TraitMethod {
   readonly name: string;
   readonly isDefault: boolean;
@@ -337,8 +337,8 @@ export interface ImplMethod {
  * lists usable during coherence's own flat prepass, before real resolution
  * exists. `resolvedMethods`/`associatedTypeDefs` carry the real, resolved
  * counterparts (`Self`/`Self::Assoc` already substituted against a concrete
- * impl target - see analyzer.ts's `SelfContext`), populated only once this
- * impl reaches its own real analysis pass.
+ * impl target - see semantics/model.ts's `SelfContext`), populated only once
+ * this impl reaches its own real analysis pass.
  */
 export interface ImplDecl extends AstNode {
   readonly kind: "Impl";
@@ -430,9 +430,10 @@ export interface MatchArm extends AstNode {
  * A single `Pattern` union shared by match arms, `let` statements, and
  * function parameters - mirrors `Parser.Pattern` structurally.
  * `let`/`Param` only ever bind an irrefutable pattern (enforced by semantic
- * analysis, not the type system - see `analyzer.ts`'s refutability check),
- * but there's no separate reduced pattern shape for that position anymore:
- * a `let`/`Param` pattern is a real `Pattern`, exactly like a match arm's.
+ * analysis, not the type system - see `semantics/patterns.ts`'s refutability
+ * check), but there's no separate reduced pattern shape for that position
+ * anymore: a `let`/`Param` pattern is a real `Pattern`, exactly like a match
+ * arm's.
  */
 export type Pattern =
   | BindingPattern
@@ -483,9 +484,9 @@ export interface OrPattern extends DecoratedAstNode {
 }
 
 /** Not exported: `Pattern` never actually constructs this kind today - a
- * `TuplePattern` in match position always falls through `analyzer.ts`'s
- * `analyzePatternGuardrail` (mirrors `let`/`Param`'s own scope boundary).
- * Exporting an unused declaration trips `knip`. */
+ * `TuplePattern` in match position always falls through
+ * `semantics/patterns.ts`'s `analyzePatternGuardrail` (mirrors `let`/`Param`'s
+ * own scope boundary). Exporting an unused declaration trips `knip`. */
 interface TuplePattern extends DecoratedAstNode {
   readonly kind: "TuplePattern";
   readonly elements: readonly Pattern[];
@@ -529,9 +530,9 @@ export interface PathPattern extends DecoratedAstNode {
 
 /** A slice pattern's own rest element (`..`, `..tail`, `..&rest`,
  * `..&mut rest`) - real only ever constructed against a
- * fixed-length `ArrayType` scrutinee (see `analyzer.ts`'s `analyzePattern`
- * `SlicePattern` case; a dynamic-length scrutinee still has no real type to
- * destructure against, so it stays guardrailed). */
+ * fixed-length `ArrayType` scrutinee (see `semantics/patterns.ts`'s
+ * `analyzePattern` `SlicePattern` case; a dynamic-length scrutinee still has no
+ * real type to destructure against, so it stays guardrailed). */
 export interface RestPattern extends AstNode {
   readonly kind: "RestPattern";
   readonly byRef: boolean;
@@ -612,8 +613,8 @@ export type Type =
  * producing this node at all - a `ProjectionType` only ever represents the
  * genuinely-unresolved case. `selfType` is always either `NamedType{path:
  * ["Self"]}` or `NamedType{path:[paramName]}`, the same representation
- * `analyzer.ts`'s `resolveDeclaredGenericParam` already gives a declared
- * generic parameter, rather than a dedicated marker type.
+ * `semantics/types/resolve.ts`'s `resolveDeclaredGenericParam` already gives a
+ * declared generic parameter, rather than a dedicated marker type.
  */
 interface ProjectionType extends AstNode {
   readonly kind: "Projection";
@@ -624,8 +625,8 @@ interface ProjectionType extends AstNode {
 
 /**
  * `dyn Trait` - a trait object type. `traitId` is the trait's scope-qualified
- * `traitRegistry` key (`analyzer.ts`'s `scopedTypeName`), so a `dyn` of a
- * shadowed trait keeps a distinct identity - stripped to the bare name for
+ * `traitRegistry` key (`semantics/context.ts`'s `scopedTypeName`), so a `dyn`
+ * of a shadowed trait keeps a distinct identity - stripped to the bare name for
  * diagnostics, the same way `StructType`/`EnumType` handle `name`. No runtime
  * representation exists yet, so a program using this type passes analysis but
  * does not lower to JavaScript (`jsim.ts` throws).
@@ -655,7 +656,8 @@ export interface FunctionType {
    * Whether `params` is a stand-in rather than a signature a call site must
    * satisfy. True only for a builtin whose real signature cannot be
    * expressed yet, in which case calls to it are not argument-checked; every
-   * user-declared function is `false`. See `BUILTIN_SCOPE` in `analyzer.ts`.
+   * user-declared function is `false`. See `BUILTIN_SCOPE` in
+   * `semantics/context.ts`.
    */
   readonly paramsArePlaceholder: boolean;
   readonly genericParams: readonly string[];

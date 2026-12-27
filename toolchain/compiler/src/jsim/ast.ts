@@ -91,7 +91,7 @@ export type EnumDeclVariant =
 
 /**
  * A `pub const`'s exported shape. Every *reference* to a const is inlined
- * to a literal at analysis time (see `semantics/analyzer.ts`'s
+ * to a literal at analysis time (see `semantics/types/validate.ts`'s
  * `analyzeConstReference`) since a const has no runtime storage inside
  * Hedge itself - but a `pub const` still needs one real exported JS
  * binding, since a plain-JS (non-Hedge) consumer importing it has no
@@ -160,7 +160,7 @@ export type Statement =
  * A `static` lowers to a module-private backing variable plus a
  * lazily-initializing accessor function of the static's own name - every
  * reference site is a `CallExpression` targeting that name (see
- * `semantics/analyzer.ts`'s `analyzeStaticReference`), not a plain
+ * `semantics/types/validate.ts`'s `analyzeStaticReference`), not a plain
  * `Identifier` read, so `backingName`/`initFlagName` are only ever touched
  * by this node's own codegen. `pub static` is rejected in semantic
  * analysis, so there is no `scope` field here (unlike `FunctionDef`) - a

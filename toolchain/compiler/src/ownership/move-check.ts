@@ -1311,7 +1311,7 @@ function patternRequiresScrutineeMove(pattern: Semantics.Pattern): boolean {
  * this file's own `PatternDeclaration`).
  * `SlicePattern` is real (against a fixed-length array
  * scrutinee); `TuplePattern` still isn't (no real tuple value type exists
- * yet) - `analyzer.ts`'s `analyzePattern` always substitutes a
+ * yet) - `semantics/patterns.ts`'s `analyzePattern` always substitutes a
  * `WildcardPattern` for it (see `analyzePatternGuardrail`), so that one case
  * alone stays unreached.
  */
@@ -1332,8 +1332,8 @@ function collectPatternDeclarations(
         : [];
       // A `byRef` binding's own `mutable` sigil (`&mut name`) means "this is
       // a mutable *borrow*", not "this local slot is reassignable" - see
-      // `analyzer.ts`'s `effectiveBindingType`, the single source of truth
-      // this mirrors (`localMutable: byRef ? false : mutable`).
+      // `semantics/patterns.ts`'s `effectiveBindingType`, the single source of
+      // truth this mirrors (`localMutable: byRef ? false : mutable`).
       return [
         {
           identifier: pattern.name,

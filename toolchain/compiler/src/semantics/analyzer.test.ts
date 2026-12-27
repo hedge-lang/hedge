@@ -3572,7 +3572,7 @@ describe("array types", (): void => {
     expect(result.diagnostics).toHaveLength(1);
     assert(result.diagnostics[0] !== undefined, "Expected a diagnostic");
     // `n` is a real, declared local shadowing nothing - `resolveConstRef`'s
-    // shadow check (see `analyzer.ts`) resolves it to an ordinary binding
+    // shadow check (see `types/validate.ts`) resolves it to an ordinary binding
     // and reports the generic "not a constant expression" message, which
     // never actually names `n`. Assert the real message text, not a
     // substring that happens to match by coincidence (a prior version of
