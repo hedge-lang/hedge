@@ -4006,13 +4006,41 @@ function checkAssociatedConst(
     foldWidthOf(declaredType),
     (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
   );
-  acceptConstFold(
+  const value = acceptConstFold(
     ctx,
     decl.name.text,
     declaredType,
     outcome,
     decl.value.tokenId,
   );
+  // Folding wraps to the declared width, so only type-checking the expression
+  // itself catches a literal of another width or out of range.
+  if (isSome(value)) checkConstInitializerType(ctx, decl, declaredType);
+}
+
+function checkConstInitializerType(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+  declaredType: Semantics.Type,
+): void {
+  const { mismatch } = reconcileExpressionType(
+    ctx,
+    analyzeExpression(ctx, decl.value),
+    declaredType,
+    decl.value.tokenId,
+    false,
+  );
+  if (mismatch) {
+    emitError(
+      ctx,
+      {
+        kind: "SemConstInitializerTypeMismatch",
+        name: decl.name.text,
+        declaredType: describeType(declaredType),
+      },
+      decl.value.tokenId,
+    );
+  }
 }
 
 /** `TargetArgSlot` with every `Wildcard.paramName` made globally unique

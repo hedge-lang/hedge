@@ -5572,6 +5572,32 @@ describe("associated types and trait projections", (): void => {
       );
     });
 
+    it.each([
+      [
+        "impl P",
+        "i32 = 1i64",
+        "const `N`'s initializer does not match its declared type i32",
+      ],
+      [
+        "trait Q",
+        "i32 = 1i64",
+        "const `N`'s initializer does not match its declared type i32",
+      ],
+      ["impl P", "u8 = 256u8", "out of range for u8"],
+      ["trait Q", "u8 = 256u8", "out of range for u8"],
+    ])(
+      "rejects a constant initializer of the wrong width or range in `%s` (%s)",
+      (owner: string, declaration: string, message: string): void => {
+        const result = diagnose(`
+        struct P { v: i32 }
+        ${owner} { const N: ${declaration}; }
+      `);
+        expect(result.diagnostics.map((found) => messageOf(found))).toEqual([
+          message,
+        ]);
+      },
+    );
+
     it("resolves `Self::CONST` inside a method body", (): void => {
       const result = diagnose(`
         struct P { v: i32 }
