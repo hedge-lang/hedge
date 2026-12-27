@@ -1,0 +1,174 @@
+import { analyzeAssociatedItemPath } from "./traits/methods.js";
+import { constructionResultType } from "./substitute.js";
+import { UNIT } from "./names.js";
+import type {
+  AnalysisContext,
+  DeclGenerics,
+  GenericBindings,
+} from "./model.js";
+import {
+  resolveOrReportGenericTypeArguments,
+  seedConstructionExpectedType,
+  seedTurbofishBindingsFromArgs,
+} from "./infer.js";
+import {
+  emitError,
+  lookupEnum,
+  resolve,
+  isOutsideEnclosingMethod,
+} from "./context.js";
+import { type Option, isSome, none, some } from "../option.js";
+import type { DiagnosticKind } from "../diagnostics/index.js";
+import type * as Parser from "../parser/ast.js";
+import type * as Semantics from "./ast.js";
+
+/** A generic enum's unit-variant type for a bare path reference
+ * (`Option::None`, no call syntax) - the path-expression counterpart to
+ * `checkGenericPositionalConstruction`'s own unit-variant handling, minus
+ * positional-argument seeding (a bare variant path has none). An explicit
+ * turbofish (`Option::None::<i32>`) takes priority over `expectedType`,
+ * matching call-syntax construction's own precedence - a disagreement
+ * between the two is then reported against the turbofish, not silently
+ * resolved by whichever ran last. Falls back to
+ * `resolveOrReportGenericTypeArguments`'s own "cannot infer" diagnostic
+ * when neither resolves a parameter. A non-generic enum returns its
+ * declared type unchanged, skipping all of this. */
+function resolveUnitVariantPathType(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+  enumDecl: Semantics.EnumDecl,
+  expectedType: Semantics.Type | undefined,
+): Semantics.Type {
+  if (enumDecl.generics.length === 0) return enumDecl.type;
+  const calleeNameText = path.path.segments.join("::");
+  const generics: DeclGenerics = {
+    params: enumDecl.generics,
+    defaults: enumDecl.genericParamDefaults,
+  };
+  const bindings: GenericBindings = new Map();
+  seedTurbofishBindingsFromArgs(
+    ctx,
+    path.tokenId,
+    path.typeArguments,
+    calleeNameText,
+    generics,
+    bindings,
+  );
+  const expectedTypeConflicted =
+    expectedType !== undefined &&
+    seedConstructionExpectedType(
+      ctx,
+      path.tokenId,
+      calleeNameText,
+      enumDecl.type,
+      expectedType,
+      enumDecl.generics,
+      bindings,
+    );
+  const typeArguments = resolveOrReportGenericTypeArguments(
+    ctx,
+    path.tokenId,
+    generics,
+    bindings,
+  );
+  return constructionResultType(
+    expectedTypeConflicted,
+    expectedType,
+    enumDecl.type,
+    typeArguments,
+  );
+}
+
+/**
+ * `Enum::Variant`-shaped construction paths - the construction-side
+ * counterpart to the pattern-position resolvers above, name-driven off the
+ * path's segments rather than type-driven off a scrutinee. `none()` when
+ * `segments[0]` isn't a known enum, falling through to the generic
+ * multi-segment-path placeholder.
+ *
+ * Only resolves a bare unit-variant reference (`Message::Quit`) -
+ * `analyzeCall`/`analyzeStructExpression` handle the call/struct-literal
+ * forms themselves, since only they know the syntactic context. A bare
+ * tuple/struct variant reference (`let x = Message::Move;`) still falls to
+ * `none()` - real constructor-function-value semantics are out of scope.
+ * `expectedType` seeds a generic enum's otherwise-unresolvable type
+ * arguments - see `resolveUnitVariantPathType`.
+ */
+function analyzeEnumVariantPathConstruction(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+  segments: readonly string[],
+  expectedType: Semantics.Type | undefined,
+): Option<Semantics.PathExpression> {
+  const [enumName, variantName] = segments;
+  if (enumName === undefined || variantName === undefined) return none();
+  // A `Self`-headed path in a trait body is an associated-item reference
+  // against an abstract `Self`, not an enum variant - don't claim it with a
+  // misleading "cannot find enum `Self`".
+  if (enumName === "Self") return none();
+  const enumDecl = lookupEnum(ctx, enumName);
+  if (enumDecl === undefined) {
+    emitError(ctx, { kind: "SemCannotFindEnum", name: enumName }, path.tokenId);
+    return some({ ...path, type: UNIT });
+  }
+  const variant = enumDecl.variants.find((v) => v.name.text === variantName);
+  if (variant === undefined) {
+    emitError(
+      ctx,
+      { kind: "SemNoVariantOnEnum", variant: variantName, enumName },
+      path.tokenId,
+    );
+    return some({ ...path, type: enumDecl.type });
+  }
+  if (isSome(variant.body)) return none();
+  return some({
+    ...path,
+    type: resolveUnitVariantPathType(ctx, path, enumDecl, expectedType),
+  });
+}
+
+export function analyzePath(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+  expectedType?: Semantics.Type,
+): Semantics.PathExpression {
+  const { segments } = path.path;
+  if (segments.length === 2) {
+    const associated = analyzeAssociatedItemPath(ctx, path, segments);
+    if (isSome(associated)) return associated.value;
+    const construction = analyzeEnumVariantPathConstruction(
+      ctx,
+      path,
+      segments,
+      expectedType,
+    );
+    if (isSome(construction)) return construction.value;
+  }
+  // Multi-segment paths (modules, associated items) are a later slice.
+  if (segments.length !== 1) {
+    return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+  }
+  const name = segments[0];
+  if (name === undefined) {
+    return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+  }
+  const resolvedType = resolve(ctx, name);
+  if (isSome(resolvedType)) {
+    if (isOutsideEnclosingMethod(ctx, name)) {
+      emitError(
+        ctx,
+        { kind: "SemMethodUsesEnclosingLocal", name },
+        path.tokenId,
+      );
+    }
+    return { ...path, type: resolvedType.value.type };
+  }
+  // Post-parser-gate, a bare `self` can only appear inside a trait/impl method
+  // body; unbound there means the method has no receiver.
+  const unresolvedKind: DiagnosticKind =
+    name === "self"
+      ? { kind: "SemSelfWithoutReceiver" }
+      : { kind: "SemCannotFindName", name };
+  emitError(ctx, unresolvedKind, path.tokenId);
+  return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+}

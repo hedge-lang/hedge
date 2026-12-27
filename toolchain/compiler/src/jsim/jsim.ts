@@ -13,13 +13,13 @@ import {
   type FunctionOwnership,
   type PartialDrop,
 } from "../ownership/move-check.js";
+import { findDropTarget } from "../semantics/traits/slots.js";
 import {
-  traitDeclarationId,
-  unscopedTypeName,
-  constValueToLiteralExpression,
-  findDropTarget,
   witnessParamName,
-} from "../semantics/analyzer.js";
+  unscopedTypeName,
+  traitDeclarationId,
+} from "../semantics/names.js";
+import { constValueToLiteralExpression } from "../semantics/literals.js";
 import type * as Semantics from "../semantics/ast.js";
 import type {
   DowncastForm,

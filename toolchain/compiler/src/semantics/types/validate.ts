@@ -1,0 +1,1118 @@
+import {
+  bareGenericArrayElementName,
+  emitUnresolvedAssociatedType,
+  materializeTrailingGenericDefaults,
+  mergedGenericScope,
+  resolveAbstractProjection,
+  resolveBoundNames,
+  resolveDeclaredGenericParam,
+  resolveGenericParamDefaults,
+  resolveSlice1Type,
+  toMethodReceiver,
+} from "./resolve.js";
+import { resolveAssociatedTypeViaSupertrait } from "../traits/solver.js";
+import { withTypeArguments } from "../substitute.js";
+import { bareTypeName, describeType, namedTypeToPrimitive } from "../names.js";
+import type {
+  AnalysisContext,
+  ConstEntry,
+  SelfArgMethod,
+  SelfContext,
+} from "../model.js";
+import { INT_BOUNDS, constValueToLiteralExpression } from "../literals.js";
+import {
+  currentSelfContext,
+  declaredGenericParamBounds,
+  emitError,
+  frameIndexOf,
+  genericParamBoundNames,
+  genericParamNames,
+  isDeclaredGenericParam,
+  lookupEnum,
+  lookupStruct,
+  lookupStructOrEnumType,
+  lookupTrait,
+  popGenericParams,
+  pushGenericParams,
+  resolve,
+} from "../context.js";
+import {
+  type ConstFoldOutcome,
+  type FoldWidth,
+  foldConstExpression,
+} from "../const-eval.js";
+import { type Option, isSome, mapSome, none, some } from "../../option.js";
+import type { DiagnosticKind } from "../../diagnostics/index.js";
+import { assert, assertNever } from "../../assert.js";
+import type * as Parser from "../../parser/ast.js";
+import type * as Semantics from "../ast.js";
+
+/** Rejects a trait reference (a generic bound, an impl's own trait-ref)
+ * whose own type-argument count doesn't fit the trait's declared
+ * parameters, accounting for any trailing ones with a default
+ * (`trait Shl<Rhs = Self>` accepts 0 or 1 arguments, not just 1) -
+ * `resolveBoundNames`'s own per-argument resolution validates each
+ * argument's own type but never checks the count against what the trait
+ * actually declares, so `Convert<i32, str>` against `trait Convert<U>`
+ * would otherwise persist silently. */
+export function checkTraitArgCount(
+  ctx: AnalysisContext,
+  traitId: string,
+  bareName: string,
+  supplied: number,
+  tokenId: number,
+): void {
+  const trait = ctx.traitRegistry.get(traitId);
+  if (trait === undefined) return;
+  const declared = trait.genericParams.length;
+  const required = trait.genericParams.filter(
+    (name) => !trait.genericParamDefaults.has(name),
+  ).length;
+  if (supplied > declared || supplied < required) {
+    emitError(
+      ctx,
+      { kind: "SemTraitArgCountMismatch", name: bareName, declared, supplied },
+      tokenId,
+    );
+  }
+}
+
+/** Rejects any trait bound naming a trait that isn't declared, or whose own
+ * type-argument count doesn't fit the trait's declared parameters (see
+ * `checkTraitArgCount`) - a sibling of `traitBoundRefs`, which only
+ * extracts names and never checks them. Callers run this once
+ * `ctx.traitRegistry` is known to be fully populated for whatever it's
+ * checking against (immediately for a bound list that can't forward-
+ * reference anything still being registered, or after a dedicated first
+ * pass when it can, as trait supertraits do) - exactly once per
+ * declaration, so this is the only place a bound's own existence/arity
+ * gets checked, not every place a bound gets resolved
+ * (`resolveBoundNames` runs repeatedly, for different purposes, and must
+ * never also emit here). `resolveTraitName` defaults to live-frame
+ * `lookupTrait`; a prepass caller with no live scope yet
+ * (`registerTraits`'s own supertrait pass, `registerOneImpl`'s own bound
+ * validation) passes a `StructuralScope`-based resolver instead.
+ * Deliberately *not* a bare scan of every registered trait's own key
+ * regardless of nesting - that would wrongly accept a name only an
+ * unrelated, inaccessible nested trait happens to share, passing
+ * validation for a reference that would then fail to resolve for real. */
+export function validateTraitBoundNames(
+  ctx: AnalysisContext,
+  bounds: readonly Parser.TraitBound[],
+  resolveTraitName: (name: string) => string = (n) => lookupTrait(ctx, n) ?? n,
+): void {
+  for (const bound of bounds) {
+    if (bound.kind !== "PathTraitBound") continue;
+    const name = bound.path.segments.at(-1) ?? "";
+    const resolvedName = resolveTraitName(name);
+    if (ctx.traitRegistry.has(resolvedName)) {
+      checkTraitArgCount(
+        ctx,
+        resolvedName,
+        name,
+        bound.typeArguments.length,
+        bound.tokenId,
+      );
+      for (const arg of bound.typeArguments) {
+        validateSlice1Type(ctx, arg, arg.tokenId);
+      }
+      continue;
+    }
+    emitError(ctx, { kind: "SemCannotFindTrait", name }, bound.tokenId);
+  }
+}
+
+/** Validates every trait bound named across `generics`' own inline bounds
+ * and `whereClause`'s predicates - the same two sources
+ * `genericParamBoundNames` merges names from, checked here instead of
+ * silently trusted. `ctx.traitRegistry` must already be fully populated
+ * when this runs. */
+export function validateGenericParamBounds(
+  ctx: AnalysisContext,
+  generics: readonly Parser.GenericParam[],
+  whereClause: Option<Parser.WhereClause>,
+  resolveTraitName?: (name: string) => string,
+): void {
+  for (const param of generics) {
+    if (param.kind !== "TypeParam") continue;
+    validateTraitBoundNames(ctx, param.bounds, resolveTraitName);
+  }
+  for (const predicate of isSome(whereClause)
+    ? whereClause.value.predicates
+    : []) {
+    validateTraitBoundNames(ctx, predicate.bounds, resolveTraitName);
+  }
+}
+
+/** Validates each declared generic parameter's own default type name, the
+ * same way `validateGenericParamBounds` validates bound names - called
+ * wherever that is (fn signatures, impls), not for struct/enum generics,
+ * which don't validate bound names either. The resolved value itself still
+ * comes from `resolveGenericParamDefaults`'s silent resolver; this call
+ * exists purely for the diagnostic side effect. */
+export function validateGenericParamDefaults(
+  ctx: AnalysisContext,
+  generics: readonly Parser.GenericParam[],
+): void {
+  for (const param of generics) {
+    if (param.kind !== "TypeParam" || !isSome(param.default)) continue;
+    validateSlice1Type(ctx, param.default.value, param.default.value.tokenId);
+  }
+}
+
+/**
+ * Const-folds an array type's length, or an array-repeat expression's
+ * count, to a resolved `number` - `none()` if it isn't a compile-time
+ * integer constant (after emitting the appropriate diagnostic; a
+ * dependency-already-failed `AlreadyDiagnosed` outcome emits nothing new,
+ * matching `resolveConstDecl`'s own cascade suppression). Folds unbounded
+ * (no wrap) rather than at any fixed width - an array length has no
+ * runtime width of its own, and wrapping an oversized value would turn it
+ * into a deceptively "valid" small one instead of rejecting it. This
+ * function range-checks the exact unwrapped result itself, before
+ * `Number(bigint)` has a chance to silently produce `Infinity` or an
+ * imprecise value - which would otherwise surface far from the mistake, as
+ * a confusing runtime `RangeError` from `new Array(Infinity)` in the
+ * *compiled* program rather than here.
+ */
+export function foldArrayLength(
+  ctx: AnalysisContext,
+  length: Parser.Expression,
+): Option<number> {
+  const outcome = foldConstExpression(
+    length,
+    some({ kind: "unbounded" }),
+    (name, tokenId) => resolveConstRef(ctx, name, tokenId),
+  );
+  switch (outcome.kind) {
+    case "NotFoldable":
+      emitError(ctx, { kind: "SemArrayLengthNotConstExpr" }, outcome.tokenId);
+      return none();
+    case "Undeclared":
+      emitError(
+        ctx,
+        { kind: "SemCannotFindName", name: outcome.name },
+        outcome.tokenId,
+      );
+      return none();
+    case "DivideByZero":
+      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
+      return none();
+    case "InvalidShift":
+      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
+      return none();
+    case "AlreadyDiagnosed":
+      return none();
+    case "Ok":
+      break;
+    default:
+      assertNever(
+        outcome,
+        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
+      );
+  }
+  if (outcome.value.kind !== "Int") {
+    emitError(ctx, { kind: "SemArrayLengthNotInteger" }, length.tokenId);
+    return none();
+  }
+  if (outcome.value.value < 0n) {
+    emitError(ctx, { kind: "SemArrayLengthNegative" }, length.tokenId);
+    return none();
+  }
+  // An index is a `usize`, so a longer array could not be indexed by the type
+  // that describes its own length. Derived from `usize`'s own bounds rather
+  // than restating a literal, so the two cannot drift apart.
+  const usizeMax = INT_BOUNDS.get("PrimitiveUsizeType")?.[1];
+  assert(usizeMax !== undefined, "usize has no declared bounds");
+  if (outcome.value.value > usizeMax) {
+    emitError(
+      ctx,
+      {
+        kind: "SemArrayLengthExceedsMax",
+        value: String(outcome.value.value),
+        max: String(usizeMax),
+      },
+      length.tokenId,
+    );
+    return none();
+  }
+  return some(Number(outcome.value.value));
+}
+
+/** `Self::assocName` when `self` is a concrete impl - direct hit on this
+ * impl's own definitions, else a supertrait's own separate impl (see
+ * `resolveAssociatedTypeViaSupertrait`), else the "not found" error. Split
+ * out of `validateProjectionType` purely to keep that function's own
+ * branching under the complexity cap - no shared behavior with anything
+ * else. */
+function validateSelfProjectionInImpl(
+  ctx: AnalysisContext,
+  self: SelfContext & { kind: "Impl" },
+  assocName: string,
+  tokenId: number,
+): Semantics.Type {
+  const resolved =
+    self.associatedTypes.get(assocName) ??
+    (isSome(self.traitName)
+      ? resolveAssociatedTypeViaSupertrait(
+          ctx,
+          self.traitName.value,
+          self.targetType,
+          assocName,
+        )
+      : undefined);
+  return (
+    resolved ??
+    emitUnresolvedAssociatedType(ctx, tokenId, {
+      kind: "SemAssocTypeNotFoundOnType",
+      assocName,
+      typeName: describeType(self.targetType),
+    })
+  );
+}
+
+function emitUnsupportedQualifiedPath(
+  ctx: AnalysisContext,
+  tokenId: number,
+): Semantics.Type {
+  emitError(ctx, { kind: "SemQualifiedTypePathsUnsupported" }, tokenId);
+  return { kind: "UnitType", tokenId };
+}
+
+/** `Self::assocName`, resolved against whichever trait or impl body is open
+ * (`HEDGE-NAME-006` when none is). An impl that concretely defines the
+ * associated type substitutes straight to it (`validateSelfProjectionInImpl`);
+ * an abstract trait `Self` goes through the same trait-set search
+ * `paramName::assocName` does. */
+function validateSelfProjection(
+  ctx: AnalysisContext,
+  assocName: string,
+  tokenId: number,
+): Semantics.Type {
+  const self = currentSelfContext(ctx);
+  if (self === undefined) {
+    emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
+    return { kind: "UnitType", tokenId };
+  }
+  if (self.kind === "Impl") {
+    return validateSelfProjectionInImpl(ctx, self, assocName, tokenId);
+  }
+  return resolveAbstractProjection(ctx, {
+    seedTraitNames: [self.traitName],
+    projectionBaseName: "Self",
+    assocName,
+    tokenId,
+    notFoundKind: {
+      kind: "SemAssocTypeNotFoundOnTrait",
+      assocName,
+      trait: bareTypeName(self.traitName),
+    },
+  });
+}
+
+/** `Self::assocName` or `paramName::assocName` - a projection. Only ever
+ * reached from `validateNamedType` for a real 2-segment path. A base that is
+ * neither `Self` nor a bound generic parameter falls through to the same
+ * "unsupported qualified path" diagnostic a concrete `Foo::Bar` gets. */
+function validateProjectionType(
+  ctx: AnalysisContext,
+  type: Parser.NamedType,
+  tokenId: number,
+): Semantics.Type {
+  const baseName = type.path.segments[0];
+  const assocName = type.path.segments[1];
+  assert(
+    baseName !== undefined && assocName !== undefined,
+    "Projection path missing a segment",
+  );
+
+  if (baseName === "Self") {
+    return validateSelfProjection(ctx, assocName, tokenId);
+  }
+
+  const bounds = isDeclaredGenericParam(ctx, baseName)
+    ? declaredGenericParamBounds(ctx, baseName)
+    : [];
+  if (bounds.length === 0) {
+    return emitUnsupportedQualifiedPath(ctx, tokenId);
+  }
+  return resolveAbstractProjection(ctx, {
+    seedTraitNames: bounds,
+    projectionBaseName: baseName,
+    assocName,
+    tokenId,
+    notFoundKind: {
+      kind: "SemAssocTypeNotFoundAmongBounds",
+      assocName,
+      baseName,
+    },
+  });
+}
+
+/** Resolves each of a struct/enum reference's own type arguments, emitting
+ * their diagnostics and returning the resolved list so the caller can
+ * attach it to the returned `StructType`/`EnumType`'s own `typeArguments`. */
+function validateTypeArguments(
+  ctx: AnalysisContext,
+  typeArguments: readonly Parser.Type[],
+): readonly Semantics.Type[] {
+  return typeArguments.map((arg) => validateSlice1Type(ctx, arg, arg.tokenId));
+}
+
+/** Rejects a nominal type reference (`Wrapper<i32, str>`) whose own
+ * type-argument count doesn't fit the struct/enum's declared parameters,
+ * accounting for any trailing ones with a default - mirrors
+ * `checkTraitArgCount`'s identical need for a trait reference. */
+function checkNominalArgCount(
+  ctx: AnalysisContext,
+  name: string,
+  supplied: number,
+  tokenId: number,
+): void {
+  const decl = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
+  if (decl === undefined) return;
+  const declared = decl.generics.length;
+  const required = decl.generics.filter(
+    (paramName) => !decl.genericParamDefaults.has(paramName),
+  ).length;
+  if (supplied > declared || supplied < required) {
+    emitError(
+      ctx,
+      { kind: "SemTypeArgCountMismatch", name, declared, supplied },
+      tokenId,
+    );
+  }
+}
+
+function validateNamedType(
+  ctx: AnalysisContext,
+  type: Parser.NamedType,
+  tokenId: number,
+): Semantics.Type {
+  if (type.path.segments.length === 2) {
+    return validateProjectionType(ctx, type, tokenId);
+  }
+  if (type.path.segments.length !== 1) {
+    emitError(ctx, { kind: "SemQualifiedTypePathsUnsupported" }, tokenId);
+    return { kind: "UnitType", tokenId };
+  }
+  const name = type.path.segments[0];
+  assert(name !== undefined, "Name segment missing");
+  if (name === "Self") {
+    const self = currentSelfContext(ctx);
+    if (self === undefined) {
+      emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
+      return { kind: "UnitType", tokenId };
+    }
+    return self.kind === "Impl"
+      ? self.targetType
+      : {
+          kind: "NamedType",
+          tokenId,
+          path: { absolute: false, segments: ["Self"] },
+        };
+  }
+  if (isDeclaredGenericParam(ctx, name)) {
+    if (type.typeArguments.length > 0) {
+      emitError(ctx, { kind: "SemGenericTypeParamNoArguments", name }, tokenId);
+      return { kind: "UnitType", tokenId };
+    }
+    return resolveDeclaredGenericParam(ctx, name, tokenId, type.path);
+  }
+  const prim = namedTypeToPrimitive(name);
+  if (isSome(prim)) {
+    return prim.value;
+  }
+  const resolved = lookupStructOrEnumType(ctx, name);
+  if (resolved !== undefined) {
+    checkNominalArgCount(ctx, name, type.typeArguments.length, tokenId);
+    const suppliedTypeArguments = validateTypeArguments(
+      ctx,
+      type.typeArguments,
+    );
+    const decl = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
+    const typeArguments =
+      decl === undefined
+        ? suppliedTypeArguments
+        : materializeTrailingGenericDefaults(
+            decl,
+            suppliedTypeArguments,
+            tokenId,
+          );
+    return withTypeArguments(resolved, typeArguments);
+  }
+  emitError(ctx, { kind: "SemCannotFindType", name }, tokenId);
+  return { kind: "UnitType", tokenId };
+}
+
+/**
+ * `validateSlice1Type`'s own `ReferenceType` case for a referent that's
+ * itself an `ArrayType` - split out so the array's length can be folded
+ * exactly once. Folding it here first (rather than deferring to a plain
+ * recursive call into the `ArrayType` case) means a malformed length
+ * (undeclared name, non-constant expression) gets its own specific
+ * diagnostic even when the element is also the deliberately-unsupported
+ * generic-behind-reference shape - reporting the combined-shape rejection
+ * on top would both be a real cascade and hide the array's own genuine
+ * problem behind an unrelated one.
+ */
+function validateReferenceToArrayType(
+  ctx: AnalysisContext,
+  type: Parser.ReferenceType,
+  arrayReferent: Parser.ArrayType,
+  tokenId: number,
+): Semantics.Type {
+  const genericElementName = bareGenericArrayElementName(
+    ctx,
+    arrayReferent.elementType,
+  );
+  if (isSome(genericElementName)) {
+    // The length is folded before this rejection, deliberately - a
+    // malformed length gets its own specific diagnostic, and the
+    // behind-reference rejection isn't added on top of it once that's
+    // already reported. A non-generic element (below) skips this ordering
+    // entirely and validates unconditionally, matching plain array
+    // validation.
+    if (!isSome(foldArrayLength(ctx, arrayReferent.length))) {
+      return { kind: "UnitType", tokenId };
+    }
+    emitError(
+      ctx,
+      {
+        kind: "SemGenericArrayElementBehindReference",
+        name: genericElementName.value,
+      },
+      tokenId,
+    );
+    return { kind: "UnitType", tokenId };
+  }
+  const elementType = validateSlice1Type(
+    ctx,
+    arrayReferent.elementType,
+    arrayReferent.elementType.tokenId,
+  );
+  const length = foldArrayLength(ctx, arrayReferent.length);
+  return isSome(length)
+    ? {
+        kind: "ReferenceType",
+        tokenId,
+        mutable: type.mutable,
+        referent: { kind: "ArrayType", elementType, length: length.value },
+      }
+    : { kind: "UnitType", tokenId };
+}
+
+export function validateSlice1Type(
+  ctx: AnalysisContext,
+  type: Parser.Type,
+  tokenId: number,
+): Semantics.Type {
+  switch (type.kind) {
+    case "NamedType":
+      return validateNamedType(ctx, type, tokenId);
+    case "UnitType":
+      return type;
+    case "ReferenceType": {
+      if (type.referent.kind === "ArrayType") {
+        return validateReferenceToArrayType(ctx, type, type.referent, tokenId);
+      }
+      return {
+        kind: "ReferenceType",
+        tokenId,
+        mutable: type.mutable,
+        referent: validateSlice1Type(ctx, type.referent, type.referent.tokenId),
+      };
+    }
+    case "ArrayType": {
+      const elementType = validateSlice1Type(
+        ctx,
+        type.elementType,
+        type.elementType.tokenId,
+      );
+      const length = foldArrayLength(ctx, type.length);
+      return isSome(length)
+        ? { kind: "ArrayType", elementType, length: length.value }
+        : { kind: "UnitType", tokenId };
+    }
+    case "DynType":
+      return validateDynType(ctx, type, tokenId);
+    default:
+      assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
+}
+
+function validateDynType(
+  ctx: AnalysisContext,
+  type: Parser.DynType,
+  tokenId: number,
+): Semantics.Type {
+  const bareName = type.bound.path.segments.at(-1) ?? "";
+  const traitId = lookupTrait(ctx, bareName);
+  const registered =
+    traitId === undefined ? undefined : ctx.traitRegistry.get(traitId);
+  if (registered === undefined || traitId === undefined) {
+    const namesSomethingElse =
+      isSome(namedTypeToPrimitive(bareName)) ||
+      lookupStructOrEnumType(ctx, bareName) !== undefined;
+    emitError(
+      ctx,
+      namesSomethingElse
+        ? { kind: "SemNameIsNotATrait", name: bareName }
+        : { kind: "SemCannotFindTrait", name: bareName },
+      tokenId,
+    );
+    return { kind: "UnitType", tokenId };
+  }
+  if (isSome(registered.notObjectSafe)) {
+    emitError(
+      ctx,
+      notObjectSafeKind(bareName, registered.notObjectSafe.value),
+      tokenId,
+    );
+    return { kind: "UnitType", tokenId };
+  }
+  return { kind: "DynType", tokenId, traitId };
+}
+
+function notObjectSafeKind(
+  traitName: string,
+  offender: SelfArgMethod,
+): DiagnosticKind {
+  const method =
+    offender.declaringTrait === traitName
+      ? `method \`${offender.methodName}\``
+      : `supertrait \`${offender.declaringTrait}\`'s method \`${offender.methodName}\``;
+  return { kind: "SemTraitNotObjectSafe", trait: traitName, offender: method };
+}
+
+/** Maps a resolved declared type to the width const-folding wraps/rounds at; `none()` for a non-numeric type. */
+// eslint-disable-next-line complexity -- This is a routing function
+export function foldWidthOf(type: Semantics.Type): Option<FoldWidth> {
+  switch (type.kind) {
+    case "PrimitiveI8Type":
+      return some({ kind: "signed", bits: 8 });
+    case "PrimitiveI16Type":
+      return some({ kind: "signed", bits: 16 });
+    case "PrimitiveI32Type":
+    case "PrimitiveIsizeType":
+      return some({ kind: "signed", bits: 32 });
+    case "PrimitiveU8Type":
+      return some({ kind: "unsigned", bits: 8 });
+    case "PrimitiveU16Type":
+      return some({ kind: "unsigned", bits: 16 });
+    case "PrimitiveU32Type":
+    case "PrimitiveUsizeType":
+      return some({ kind: "unsigned", bits: 32 });
+    case "PrimitiveI64Type":
+      return some({ kind: "bigint", signed: true });
+    case "PrimitiveU64Type":
+      return some({ kind: "bigint", signed: false });
+    case "PrimitiveF32Type":
+      return some({ kind: "float", bits: 32 });
+    case "PrimitiveF64Type":
+      return some({ kind: "float", bits: 64 });
+    case "PrimitiveBooleanType":
+    case "PrimitiveCharType":
+    case "PrimitiveStringType":
+    case "NamedType":
+    case "UnitType":
+    case "StructType":
+    case "EnumType":
+    case "FunctionType":
+    case "ReferenceType":
+    case "ArrayType":
+    case "Projection":
+    case "DynType":
+      return none();
+    default:
+      return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
+}
+
+function valueMatchesDeclaredType(
+  value: Semantics.ConstValue,
+  declaredType: Semantics.Type,
+): boolean {
+  const width = foldWidthOf(declaredType);
+  switch (value.kind) {
+    case "Int":
+      return isSome(width) && width.value.kind !== "float";
+    case "Float":
+      return isSome(width) && width.value.kind === "float";
+    case "Bool":
+      return declaredType.kind === "PrimitiveBooleanType";
+    case "Char":
+      return declaredType.kind === "PrimitiveCharType";
+    case "Str":
+      return declaredType.kind === "PrimitiveStringType";
+    default:
+      return assertNever(
+        value,
+        `Unexpected const value: ${JSON.stringify(value)}`,
+      );
+  }
+}
+
+/** Innermost-to-outermost frame index declaring `name`, or -1 if none does. */
+function findConstFrameIndex(ctx: AnalysisContext, name: string): number {
+  return frameIndexOf(ctx, name, (frame) => frame.constDecls);
+}
+
+/**
+ * Innermost frame index where `name` resolves as an ordinary binding
+ * (let/param/function/static), or -1. Comparing this against
+ * `findConstFrameIndex`'s result tells `analyzeConstReference` whether a
+ * closer ordinary binding shadows an outer const of the same name - a
+ * const's own name is never `bind()`-ed into `vars`, so without this check
+ * a same-named parameter or local `let` would be silently ignored in favor
+ * of the const's inlined value. Both indices address the same `frames`
+ * stack, so they are directly comparable by construction.
+ */
+function scopeFrameIndexOf(ctx: AnalysisContext, name: string): number {
+  return frameIndexOf(ctx, name, (frame) => frame.vars);
+}
+
+function findStaticFrameIndex(ctx: AnalysisContext, name: string): number {
+  return frameIndexOf(ctx, name, (frame) => frame.staticTypes);
+}
+
+/** The declared type `registerConstsAndStatics` already resolved for a static - avoids re-validating it (and re-diagnosing a bad type) in `analyzeStaticDecl`. */
+export function resolveStaticType(
+  ctx: AnalysisContext,
+  name: string,
+): Semantics.Type {
+  const frameIndex = findStaticFrameIndex(ctx, name);
+  assert(
+    frameIndex >= 0,
+    `resolveStaticType called for undeclared static \`${name}\``,
+  );
+  const type = ctx.frames[frameIndex]?.staticTypes.get(name);
+  assert(
+    type !== undefined,
+    `resolveStaticType found no type for \`${name}\` in its own frame`,
+  );
+  return type;
+}
+
+/**
+ * Resolves a bare-identifier reference inside a const-folded expression to
+ * another const's value, a "references a static" rejection, or "undeclared"
+ * - cycle-safe via `ctx.constResolving`. Shared by `resolveConstDecl`'s own
+ * initializer fold and, later, array-length const-folding for `[T; N]`.
+ */
+export function resolveConstRef(
+  ctx: AnalysisContext,
+  name: string,
+  tokenId: number,
+): ConstFoldOutcome {
+  if (ctx.constResolving.has(name)) {
+    emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
+    return { kind: "AlreadyDiagnosed", tokenId };
+  }
+  const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
+  if (resolvesToConst(ctx, name)) {
+    const entry = resolveConstDecl(ctx, name);
+    return isSome(entry.value)
+      ? { kind: "Ok", value: entry.value.value }
+      : { kind: "AlreadyDiagnosed", tokenId };
+  }
+  if (scopeFrameIndex >= 0) {
+    // Shadowed by (or resolves only to) an ordinary binding - a function,
+    // parameter, or `let` - none of which is usable in a constant
+    // expression.
+    return { kind: "NotFoldable", tokenId };
+  }
+  if (findStaticFrameIndex(ctx, name) >= 0) {
+    return { kind: "NotFoldable", tokenId };
+  }
+  return { kind: "Undeclared", tokenId, name };
+}
+
+/** The value a const's initializer folded to, reporting why when there is
+ * none. */
+export function acceptConstFold(
+  ctx: AnalysisContext,
+  name: string,
+  declaredType: Semantics.Type,
+  outcome: ConstFoldOutcome,
+  initializerTokenId: number,
+): Option<Semantics.ConstValue> {
+  let value: Option<Semantics.ConstValue> = none();
+  switch (outcome.kind) {
+    case "Ok":
+      if (valueMatchesDeclaredType(outcome.value, declaredType)) {
+        value = some(outcome.value);
+      } else {
+        emitError(
+          ctx,
+          {
+            kind: "SemConstInitializerTypeMismatch",
+            name,
+            declaredType: describeType(declaredType),
+          },
+          initializerTokenId,
+        );
+      }
+      break;
+    case "NotFoldable":
+      emitError(
+        ctx,
+        { kind: "SemConstInitializerNotConstExpr", name },
+        outcome.tokenId,
+      );
+      break;
+    case "DivideByZero":
+      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
+      break;
+    case "InvalidShift":
+      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
+      break;
+    case "Undeclared":
+      emitError(
+        ctx,
+        { kind: "SemCannotFindName", name: outcome.name },
+        outcome.tokenId,
+      );
+      break;
+    case "AlreadyDiagnosed":
+      // The failure was already reported where it actually happened (the
+      // cycle's own reference, or a broken dependency) - no new diagnostic.
+      break;
+    default:
+      assertNever(
+        outcome,
+        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
+      );
+  }
+  return value;
+}
+
+/**
+ * Resolves (and memoizes) a const's folded value, in whichever scope frame
+ * innermost-shadows `name`. Safe to call in any order - forward references
+ * and const-to-const chains resolve recursively via `resolveConstRef`, with
+ * `ctx.constResolving` guarding against cycles. Emits exactly one diagnostic
+ * for a genuinely broken const, at the point the problem actually is;
+ * anything that transitively depends on a broken const inherits
+ * `value: none()` silently (no cascade).
+ */
+export function resolveConstDecl(
+  ctx: AnalysisContext,
+  name: string,
+): ConstEntry {
+  const frameIndex = findConstFrameIndex(ctx, name);
+  assert(
+    frameIndex >= 0,
+    `resolveConstDecl called for undeclared const \`${name}\``,
+  );
+  const valueFrame = ctx.frames[frameIndex]?.constValues;
+  assert(valueFrame !== undefined, "const value scope frame missing");
+
+  const cached = valueFrame.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const decl = ctx.frames[frameIndex]?.constDecls.get(name);
+  assert(
+    decl !== undefined,
+    `resolveConstDecl found no decl for \`${name}\` in its own frame`,
+  );
+
+  // A local const is its own item, not a closure - it doesn't inherit an
+  // enclosing function's generics any more than a nested fn/struct/enum
+  // does (see genericParamStack's own doc comment).
+  pushGenericParams(ctx, []);
+  const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
+  popGenericParams(ctx);
+  const width = foldWidthOf(declaredType);
+  ctx.constResolving.add(name);
+  const outcome = foldConstExpression(
+    decl.value,
+    width,
+    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
+  );
+  ctx.constResolving.delete(name);
+
+  const value = acceptConstFold(
+    ctx,
+    name,
+    declaredType,
+    outcome,
+    decl.value.tokenId,
+  );
+
+  const entry: ConstEntry = { declaredType, value };
+  valueFrame.set(name, entry);
+  return entry;
+}
+
+/**
+ * Whether `name` resolves to a declared const rather than an ordinary binding.
+ * A const's own name is never `bind()`-ed into `vars`, so any ordinary binding
+ * found in the same frame or a closer one is a shadowing `let`/param/function.
+ */
+export function resolvesToConst(ctx: AnalysisContext, name: string): boolean {
+  const constFrameIndex = findConstFrameIndex(ctx, name);
+  return constFrameIndex >= 0 && scopeFrameIndexOf(ctx, name) < constFrameIndex;
+}
+
+/**
+ * If `path` is a single-segment reference to a declared const, resolves and
+ * inlines it - `none()` for anything else (a static, a function, an
+ * undeclared name, a multi-segment path), so the caller falls back to
+ * ordinary `analyzePath` scope resolution.
+ */
+export function analyzeConstReference(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+): Option<Semantics.Expression> {
+  if (path.path.absolute || path.path.segments.length !== 1) {
+    return none();
+  }
+  const name = path.path.segments[0];
+  if (name === undefined) {
+    return none();
+  }
+  if (!resolvesToConst(ctx, name)) {
+    // Not a const, or a let/param/function in the same or a closer frame
+    // shadows it - fall back to ordinary scope resolution instead of
+    // inlining the const's value.
+    return none();
+  }
+  const entry = resolveConstDecl(ctx, name);
+  return isSome(entry.value)
+    ? some(
+        constValueToLiteralExpression(
+          entry.value.value,
+          entry.declaredType,
+          path.tokenId,
+        ),
+      )
+    : some({ ...path, type: { kind: "UnitType", tokenId: path.tokenId } });
+}
+
+/**
+ * Whether `name` resolves (innermost-first, matching `resolve()`'s own
+ * search order) to a static's binding specifically, not a same-named local
+ * variable shadowing it. A static is only ever declared at the top level,
+ * which holds no `let`/param, so a `staticTypes` entry in the frame where
+ * `name` is first found in `vars` means that binding is the static. This
+ * stops holding if a static can ever share a frame with a `let`/param.
+ */
+export function resolvedNameIsStatic(
+  ctx: AnalysisContext,
+  name: string,
+): boolean {
+  for (let i = ctx.frames.length - 1; i >= 0; i -= 1) {
+    const frame = ctx.frames[i];
+    if (frame?.vars.has(name) === true) {
+      return frame.staticTypes.has(name);
+    }
+  }
+  return false;
+}
+
+/**
+ * If `path` is a single-segment reference to a static (and not shadowed by
+ * a same-named local), rewrites it into a zero-argument call to the
+ * static's own name - a static has no plain-value JS binding (it's a
+ * lazily-initialized accessor function, see `codegen/generator.ts`), so
+ * every reference site needs to *call* it. Reuses the ordinary
+ * `CallExpression` lowering/codegen path entirely; no new AST node needed.
+ * `none()` for anything else, so the caller falls back to `analyzePath`.
+ */
+export function analyzeStaticReference(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+): Option<Semantics.Expression> {
+  if (path.path.absolute || path.path.segments.length !== 1) {
+    return none();
+  }
+  const name = path.path.segments[0];
+  if (name === undefined || !resolvedNameIsStatic(ctx, name)) {
+    return none();
+  }
+  const resolved = resolve(ctx, name);
+  if (!isSome(resolved)) {
+    return none();
+  }
+  const type = resolved.value.type;
+  const callee: Semantics.PathExpression = {
+    kind: "PathExpression",
+    tokenId: path.tokenId,
+    path: path.path,
+    type,
+  };
+  return some({
+    kind: "CallExpression",
+    tokenId: path.tokenId,
+    callee,
+    arguments: [],
+    type,
+  });
+}
+
+/** Extracts an `impl`'s trait/target identity from the parse tree, without
+ * emitting any diagnostic - duplicate/coherence checking happens once, in
+ * `registerImpls`, against the whole program's impl set. `resolvedMethods`/
+ * `associatedTypeDefs` are left empty here - real resolution happens only in
+ * `analyzeImplDecl`, once this impl reaches its own analysis pass with a
+ * real `SelfContext` to resolve against. */
+export function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
+  const targetTypeName: Option<string> =
+    item.type.kind === "NamedType"
+      ? some(item.type.path.segments.at(-1) ?? "")
+      : none();
+  return {
+    kind: "Impl",
+    tokenId: item.tokenId,
+    traitRef: mapSome(item.traitRef, (traitRef) => ({
+      name: traitRef.path.segments.at(-1) ?? "",
+      tokenId: traitRef.tokenId,
+    })),
+    targetTypeName,
+    isBlanket:
+      isSome(targetTypeName) &&
+      genericParamNames(item.generics).includes(targetTypeName.value),
+    blanketBounds: isSome(targetTypeName)
+      ? (genericParamBoundNames(item.generics, item.whereClause)
+          .get(targetTypeName.value)
+          ?.map((ref) => ref.name) ?? [])
+      : [],
+    providedMethods: item.items
+      .filter((decl): decl is Parser.FunctionDef => decl.kind === "Function")
+      .map((decl) => decl.signature.name.text),
+    providedAssociatedTypes: item.items.flatMap((decl) =>
+      decl.kind === "TypeAlias" && isSome(decl.value) ? [decl.name.text] : [],
+    ),
+    resolvedMethods: [],
+    associatedTypeDefs: new Map(),
+    methodBodies: [],
+    nestedImpls: [],
+  };
+}
+
+/** A method signature's `params`/`returnType`, resolved against the merged
+ * outer-item/method generic scope. `resolveType` defaults to the emitting
+ * `validateSlice1Type`; the trait-registry prepass passes the quiet
+ * `resolveSlice1Type` so it doesn't double-report with `analyzeTraitDecl`. */
+export function resolveMethodSignatureTypes(
+  ctx: AnalysisContext,
+  outerGenerics: readonly Parser.GenericParam[],
+  outerWhereClause: Option<Parser.WhereClause>,
+  signature: Parser.FunctionSignature,
+  resolveType: (
+    ctx: AnalysisContext,
+    type: Parser.Type,
+    fallbackTokenId: number,
+  ) => Semantics.Type = validateSlice1Type,
+  resolveTraitName?: (name: string) => string,
+): {
+  params: readonly Semantics.Type[];
+  returnType: Semantics.Type;
+  genericParamBounds: ReadonlyMap<string, readonly Semantics.BoundTraitRef[]>;
+} {
+  const merged = mergedGenericScope(
+    outerGenerics,
+    outerWhereClause,
+    signature.generics,
+    signature.whereClause,
+  );
+  pushGenericParams(ctx, merged.generics, merged.whereClause);
+  const result: {
+    params: readonly Semantics.Type[];
+    returnType: Semantics.Type;
+    genericParamBounds: ReadonlyMap<string, readonly Semantics.BoundTraitRef[]>;
+  } = {
+    params: signature.params.map((p) =>
+      resolveType(ctx, p.type, p.type.tokenId),
+    ),
+    returnType: isSome(signature.returnType)
+      ? resolveType(
+          ctx,
+          signature.returnType.value,
+          signature.returnType.value.tokenId,
+        )
+      : { kind: "UnitType", tokenId: signature.tokenId },
+    // Resolved here, while `merged`'s own scope is still pushed - a bound
+    // naming a sibling generic parameter (`V: Convert<U>`) only resolves
+    // correctly with that scope active, and every caller of this function
+    // needs the identical merged scope this function already computes.
+    genericParamBounds: resolveBoundNames(
+      ctx,
+      genericParamBoundNames(merged.generics, merged.whereClause),
+      resolveTraitName,
+    ),
+  };
+  popGenericParams(ctx);
+  return result;
+}
+
+export function resolveTraitMethodSignature(
+  ctx: AnalysisContext,
+  outerGenerics: readonly Parser.GenericParam[],
+  outerWhereClause: Option<Parser.WhereClause>,
+  signature: Parser.FunctionSignature,
+  isDefault: boolean,
+  resolveType?: (
+    ctx: AnalysisContext,
+    type: Parser.Type,
+    fallbackTokenId: number,
+  ) => Semantics.Type,
+  resolveTraitName?: (name: string) => string,
+): Semantics.TraitMethod {
+  return {
+    name: signature.name.text,
+    isDefault,
+    receiver: toMethodReceiver(signature.receiver),
+    genericParams: genericParamNames(signature.generics),
+    // genericParamBounds comes from the spread below, resolved under
+    // resolveMethodSignatureTypes's own pushed scope - resolving it here
+    // instead, before that scope exists, left a bound naming a sibling
+    // generic parameter (or an outer trait/impl parameter) unresolved.
+    ...resolveMethodSignatureTypes(
+      ctx,
+      outerGenerics,
+      outerWhereClause,
+      signature,
+      resolveType,
+      resolveTraitName,
+    ),
+  };
+}
+
+export function fnSignatureType(
+  ctx: AnalysisContext,
+  signature: Parser.FunctionSignature,
+): Semantics.FunctionType {
+  pushGenericParams(ctx, signature.generics, signature.whereClause);
+  validateGenericParamBounds(ctx, signature.generics, signature.whereClause);
+  validateGenericParamDefaults(ctx, signature.generics);
+  const type: Semantics.FunctionType = {
+    kind: "FunctionType",
+    params: signature.params.map((p) =>
+      resolveSlice1Type(ctx, p.type, p.type.tokenId),
+    ),
+    returnType: isSome(signature.returnType)
+      ? resolveSlice1Type(
+          ctx,
+          signature.returnType.value,
+          signature.returnType.value.tokenId,
+        )
+      : { kind: "UnitType", tokenId: signature.tokenId },
+    paramsArePlaceholder: false,
+    genericParams: genericParamNames(signature.generics),
+    genericParamBounds: resolveBoundNames(
+      ctx,
+      genericParamBoundNames(signature.generics, signature.whereClause),
+    ),
+    genericParamDefaults: resolveGenericParamDefaults(ctx, signature.generics),
+    monomorphizeDeclTokenId: signature.attributes.some(
+      (attr) => attr.name.text === "monomorphize",
+    )
+      ? some(signature.tokenId)
+      : none(),
+  };
+  popGenericParams(ctx);
+  return type;
+}
