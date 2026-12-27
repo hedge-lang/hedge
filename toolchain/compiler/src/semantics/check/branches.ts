@@ -110,6 +110,14 @@ function checkIfBranches(
   return { thenBranch: checkedThen, elseBranch: checkedElse };
 }
 
+/** The `then` branch's type, unless it failed and the other can stand in. */
+function inferredIfType(
+  thenBranch: Semantics.Block,
+  elseBranch: Semantics.IfExpression | Semantics.Block,
+): Semantics.Type {
+  return mentionsErrorType(thenBranch.type) ? elseBranch.type : thenBranch.type;
+}
+
 /**
  * Shared tail for `analyzeIfExpression` / `analyzeIfLetExpression` once the
  * condition and both raw branches are analyzed: checked mode
@@ -145,9 +153,7 @@ export function finishIfExpression(
     checkBranchTypesAgree(ctx, rawThen, rawElse.value, ifExpression.tokenId);
   }
   const type: Semantics.Type = isSome(rawElse)
-    ? mentionsErrorType(rawThen.type)
-      ? rawElse.value.type
-      : rawThen.type
+    ? inferredIfType(rawThen, rawElse.value)
     : { kind: "UnitType", tokenId: ifExpression.tokenId };
   return {
     ...ifExpression,
