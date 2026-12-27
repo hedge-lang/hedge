@@ -168,4 +168,18 @@ describe("items nested in an expression", (): void => {
       fn main() { const C: i32 = 1; impl Show for P { fn show(&self) -> i32 { C } } }`;
     expect(errorsOf(compile(source))).toEqual([]);
   });
+
+  it("emits no method for an impl that is never registered inside an associated const initializer", (): void => {
+    const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
+    const source = `${DECLARATIONS}
+      impl H { const C: i32 = { ${nested} 1 }; }
+      impl Show for P { fn show(&self) -> i32 { 2 } }
+      fn main() {}`;
+    const result = compile(source);
+    const javascript = isSome(result.code)
+      ? result.code.value.javascript
+      : none<string>();
+    const emitted = isSome(javascript) ? javascript.value : "";
+    expect(emitted.match(/function P\$Show\$show/g)).toHaveLength(1);
+  });
 });
