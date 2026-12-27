@@ -1,0 +1,18 @@
+struct Held {
+  value: i32,
+}
+
+fn consume(held: Held) {
+  print(held.value);
+}
+
+fn main() {
+  let pick = Held { value: 1 };
+  consume(pick);
+  {
+    fn pick() -> i32 {
+      2
+    }
+    print(pick());
+  }
+}

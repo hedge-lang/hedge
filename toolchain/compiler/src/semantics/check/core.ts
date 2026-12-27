@@ -233,6 +233,10 @@ function analyzeMethodItem(
           selfParam.pattern.kind === "BindingPattern"
             ? selfParam.pattern.mutable
             : false,
+        declaration:
+          selfParam.pattern.kind === "BindingPattern"
+            ? some(selfParam.pattern.name.tokenId)
+            : none(),
       });
     }
     const body = checkFunctionReturnType(
@@ -708,7 +712,7 @@ function analyzeFunction(
   decl: Parser.FunctionDef,
 ): Semantics.FunctionDef {
   checkGenericDefaultForwardReferences(ctx, decl.signature.generics);
-  pushFrame(ctx);
+  pushFrame(ctx, "fn");
   pushGenericParams(ctx, decl.signature.generics, decl.signature.whereClause);
   recordWitnessParams(
     ctx,
@@ -801,6 +805,7 @@ function analyzeStatement(
       bind(ctx, statement.signature.name.text, {
         type: fnSignatureType(ctx, statement.signature),
         mutable: false,
+        declaration: none(),
       });
       return analyzeFunction(ctx, statement);
     }
@@ -809,6 +814,7 @@ function analyzeStatement(
       bind(ctx, statement.name.text, {
         type: fnSignatureType(ctx, statement),
         mutable: false,
+        declaration: none(),
       });
       return analyzeFunctionSignature(ctx, statement);
     }

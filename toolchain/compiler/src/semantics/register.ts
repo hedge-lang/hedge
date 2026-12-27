@@ -1085,7 +1085,11 @@ function registerStatic(
   const declaredType = validateSlice1Type(ctx, item.type, item.type.tokenId);
   popGenericParams(ctx);
   staticFrame.set(item.name.text, declaredType);
-  bind(ctx, item.name.text, { type: declaredType, mutable: false });
+  bind(ctx, item.name.text, {
+    type: declaredType,
+    mutable: false,
+    declaration: none(),
+  });
 }
 
 /**

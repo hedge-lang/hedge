@@ -77,17 +77,19 @@ export interface JsimContext {
    * own bind site (a `LetStatement` in `parseStatement`, or a parameter in
    * `parseFunction`). A drop site needs to resolve the exact binding
    * instance a `Declaration` names, not whatever its source name currently
-   * resolves to via `lookupLocalName` -- that's name-based and can find a
-   * shadow instead of the original if one with the same source name is
-   * currently in scope. See `emittedNameForBinding`.
+   * is read as -- for a parameter that has a `using` shadow, a use reads the
+   * shadow rather than the original. See `emittedNameForBinding`.
    */
   readonly emittedNameByBindingId: Map<BindingId, string>[];
+  /** Per-function name a use of each binding is emitted as: the bound name,
+   * or the `using` shadow a parameter is rebound to. */
+  readonly useNameByBindingId: Map<BindingId, string>[];
   /**
    * Per-function map from a hidden witness parameter's raw synthesized name
    * (`_witness_T_Draw`) to its actual collision-safe emitted name. Reserved
    * via `reserveLocalName`, not `bindLocalName` - the raw name has no real
    * Hedge-level identity a source `let`/param could shadow (same reasoning
-   * as `emittedNameByBindingId`: resolving through `lookupLocalName` would
+   * as `emittedNameByBindingId`: resolving by source name would
    * find a same-spelled body-local instead of the witness param it's not
    * related to). See `resolvedWitnessParamName`.
    */
@@ -167,6 +169,7 @@ export function createJsimContext(
     branchDrops: [],
     allConditionalDrops: [],
     emittedNameByBindingId: [],
+    useNameByBindingId: [],
     witnessParamNames: [],
     topLevelNames,
     facts,
@@ -185,7 +188,7 @@ export function createJsimContext(
  * Null outside function bodies (top-level items are not renamed).
  */
 export interface RenameCtx {
-  frames: Map<string, string>[];
+  frames: Set<string>[];
   counters: Map<string, number>;
   emittedNames: Set<string>;
 }

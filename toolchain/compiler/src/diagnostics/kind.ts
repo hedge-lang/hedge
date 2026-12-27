@@ -235,6 +235,7 @@ export type DiagnosticKind =
   | { readonly kind: "SemSelfOutsideTraitOrImpl" }
   | { readonly kind: "SemSelfWithoutReceiver" }
   | { readonly kind: "SemMethodUsesEnclosingLocal"; readonly name: string }
+  | { readonly kind: "SemFnUsesEnclosingLocal"; readonly name: string }
   | { readonly kind: "SemMutMethodThroughSharedRef"; readonly method: string }
   | { readonly kind: "SemGenericParamShadowsType"; readonly name: string }
   | { readonly kind: "SemBlanketImplGlobalScope"; readonly trait: string }
@@ -780,6 +781,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemSelfOutsideTraitOrImpl", "HEDGE-NAME-006"],
   ["SemSelfWithoutReceiver", "HEDGE-NAME-007"],
   ["SemMethodUsesEnclosingLocal", "HEDGE-NAME-008"],
+  ["SemFnUsesEnclosingLocal", "HEDGE-NAME-008"],
   ["SemMutMethodThroughSharedRef", "HEDGE-BORROW-CHECK-007"],
   ["SemGenericParamShadowsType", "HEDGE-LINT-002"],
   ["SemBlanketImplGlobalScope", "HEDGE-LINT-003"],

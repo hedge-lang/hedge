@@ -32,7 +32,7 @@ import {
 } from "./signatures.js";
 import {
   bindLocalName,
-  lookupLocalName,
+  emittedNameForUse,
   popRenameFrame,
   pushRenameFrame,
   recordEmittedName,
@@ -322,7 +322,7 @@ function parseFunctionBody(
   const docComment = isSome(innerDoc) ? innerDoc : outerDoc;
 
   // Param shadows must be computed (and their `bindLocalName` side effects
-  // applied) before the body is lowered, so `lookupLocalName` inside the
+  // applied) before the body is lowered, so a use inside the
   // body resolves references to the shadow, not the original parameter.
   const rootDrops = scopeDrops(ctx, block.tokenId);
   const paramDestructures = destructureFunctionParams(ctx, emittedParams);
@@ -607,7 +607,7 @@ function parseExpressionDispatch(
         assert(value !== undefined, "Unexpected undefined segment");
         return {
           kind: "Identifier",
-          value: lookupLocalName(ctx, value),
+          value: emittedNameForUse(ctx, expression.tokenId, value),
           type: none(),
         };
       }

@@ -41,7 +41,8 @@ export function reserveWitnessParamName(
 
 /** The emitted name a hidden witness parameter's raw synthesized name
  * (`_witness_T_Draw`) resolves to in the current function - see
- * `witnessParamNames`'s own doc comment for why this isn't `lookupLocalName`.
+ * `witnessParamNames`'s own doc comment for why this isn't resolved by
+ * source name.
  * Falls back to `rawName` itself if nothing reserved it (a test lowering a
  * body in isolation, with no enclosing `reserveWitnessParamName` call). */
 export function resolvedWitnessParamName(

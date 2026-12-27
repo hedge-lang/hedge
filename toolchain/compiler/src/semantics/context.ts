@@ -298,6 +298,7 @@ export const BUILTIN_SCOPE: [string, ScopedVariable][] = [
         monomorphizeDeclTokenId: none(),
       },
       mutable: false,
+      declaration: none(),
     },
   ],
 ];
@@ -335,19 +336,19 @@ export function resolve(
   return none();
 }
 
-/** Whether `name` resolves to a local declared outside the innermost method
- * that is being analyzed. */
-export function isOutsideEnclosingMethod(
+/** The function boundaries between a use of `name` and the frame declaring
+ * it, none for a name declared at the root. */
+export function boundariesCrossed(
   ctx: AnalysisContext,
   name: string,
-): boolean {
-  let leftMethod = false;
+): ReadonlySet<ScopeFrame["kind"]> {
+  const crossed = new Set<ScopeFrame["kind"]>();
   for (let i = ctx.frames.length - 1; i > 0; i -= 1) {
     const frame = ctx.frames[i];
-    if (frame?.vars.has(name) === true) return leftMethod;
-    leftMethod ||= frame?.kind === "method";
+    if (frame?.vars.has(name) === true) return crossed;
+    if (frame !== undefined && frame.kind !== "block") crossed.add(frame.kind);
   }
-  return false;
+  return new Set();
 }
 
 /**

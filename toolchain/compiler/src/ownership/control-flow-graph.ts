@@ -1,3 +1,4 @@
+import type { SemanticFacts } from "../semantics/facts.js";
 /**
  * @module
  *
@@ -25,6 +26,9 @@ import type * as Semantics from "../semantics/ast.js";
  * id even though the source name repeats.
  */
 export type BindingId = number;
+
+/** The analyzer's resolution of each use of a local binding. */
+export type Bindings = SemanticFacts["bindings"];
 
 export interface Declaration {
   readonly id: BindingId;
@@ -83,6 +87,7 @@ export interface BasicBlock {
 export interface ControlFlowGraph {
   readonly entry: number;
   readonly blocks: readonly BasicBlock[];
+  readonly bindings: Bindings;
 }
 
 /**
@@ -111,45 +116,12 @@ interface MutableBlock {
   defs: Set<BindingId>;
 }
 
-/** Lexical scope stack for resolving a `PathExpression` to a `BindingId`; innermost frame wins (matches move-check.ts's `resolve`). */
-type ScopeStack = Map<string, BindingId>[];
-
-function resolveName(
-  scopeStack: ScopeStack,
-  name: string,
-): BindingId | undefined {
-  for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-    const id = scopeStack[i]?.get(name);
-    if (id !== undefined) {
-      return id;
-    }
-  }
-  return undefined;
-}
-
-function registerScopeName(
-  scopeStack: ScopeStack,
-  name: string,
-  id: BindingId,
-): void {
-  const frame = scopeStack.at(-1);
-  if (frame === undefined) {
-    throw new Error("No active scope frame");
-  }
-  frame.set(name, id);
-}
-
-/**
- * There's no module system yet, so a multi-segment path never resolves to a
- * local binding anyway (mirrors move-check.ts's `singleSegmentName`).
- */
+/** `undefined` for a use that names no local of the enclosing function. */
 function resolvePathExpression(
   pathExpr: Semantics.PathExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): BindingId | undefined {
-  const { segments } = pathExpr.path;
-  const name = segments.length === 1 ? segments[0] : undefined;
-  return name === undefined ? undefined : resolveName(scopeStack, name);
+  return bindings.get(pathExpr.tokenId);
 }
 
 /** Standard forward GEN/KILL: a read only contributes to `uses` (GEN) if not already defined (KILL) earlier in this block. */
@@ -166,116 +138,106 @@ function recordDef(block: MutableBlock, id: BindingId): void {
 /** Uses in a call-like expression's callee/receiver and its arguments - shared by `CallExpression` and `MethodCallExpression`. */
 function recordCallLikeUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   callee: Semantics.Expression,
   args: readonly Semantics.Expression[],
 ): void {
-  recordExpressionUses(target, scopeStack, callee);
+  recordExpressionUses(target, bindings, callee);
   for (const argument of args) {
-    recordExpressionUses(target, scopeStack, argument);
+    recordExpressionUses(target, bindings, argument);
   }
 }
 
 function recordAssignExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.AssignExpression,
 ): void {
   // A bare-path lhs is a def only (mirrors move-check.ts's `reassign`);
   // anything else (e.g. a field target) is an ordinary read.
-  recordExpressionUses(target, scopeStack, expression.rhs);
+  recordExpressionUses(target, bindings, expression.rhs);
   if (expression.lhs.kind === "PathExpression") {
-    const id = resolvePathExpression(expression.lhs, scopeStack);
+    const id = resolvePathExpression(expression.lhs, bindings);
     if (id !== undefined) {
       recordDef(target, id);
     }
   } else {
-    recordExpressionUses(target, scopeStack, expression.lhs);
+    recordExpressionUses(target, bindings, expression.lhs);
   }
 }
 
 function recordCompoundAssignExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.CompoundAssignExpression,
 ): void {
   // `x += expr` reads then writes `x`; the use must land before the def.
-  recordExpressionUses(target, scopeStack, expression.rhs);
+  recordExpressionUses(target, bindings, expression.rhs);
   if (expression.lhs.kind === "PathExpression") {
-    const id = resolvePathExpression(expression.lhs, scopeStack);
+    const id = resolvePathExpression(expression.lhs, bindings);
     if (id !== undefined) {
       recordUse(target, id);
       recordDef(target, id);
     }
   } else {
-    recordExpressionUses(target, scopeStack, expression.lhs);
+    recordExpressionUses(target, bindings, expression.lhs);
   }
 }
 
 function recordRangeExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.RangeExpression,
 ): void {
   if (isSome(expression.start)) {
-    recordExpressionUses(target, scopeStack, expression.start.value);
+    recordExpressionUses(target, bindings, expression.start.value);
   }
   if (isSome(expression.end)) {
-    recordExpressionUses(target, scopeStack, expression.end.value);
+    recordExpressionUses(target, bindings, expression.end.value);
   }
 }
 
 function recordStructExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.StructExpression,
 ): void {
   for (const field of expression.fields) {
-    recordExpressionUses(target, scopeStack, field.value);
+    recordExpressionUses(target, bindings, field.value);
   }
   if (isSome(expression.base)) {
-    recordExpressionUses(target, scopeStack, expression.base.value);
+    recordExpressionUses(target, bindings, expression.base.value);
   }
 }
 
 function recordIfExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.IfExpression,
 ): void {
-  recordExpressionUses(target, scopeStack, expression.condition);
-  if (expression.condition.kind === "LetExpression") {
-    scopeStack.push(new Map());
-    registerPatternBindings(scopeStack, expression.condition.pattern);
-    recordConfinedScope(target, scopeStack, expression.thenBranch);
-    scopeStack.pop();
-  } else {
-    recordConfinedScope(target, scopeStack, expression.thenBranch);
-  }
+  recordExpressionUses(target, bindings, expression.condition);
+  recordConfinedScope(target, bindings, expression.thenBranch);
   if (isSome(expression.elseBranch)) {
     const elseBranch = expression.elseBranch.value;
     if (elseBranch.kind === "Block") {
-      recordConfinedScope(target, scopeStack, elseBranch);
+      recordConfinedScope(target, bindings, elseBranch);
     } else {
-      recordExpressionUses(target, scopeStack, elseBranch);
+      recordExpressionUses(target, bindings, elseBranch);
     }
   }
 }
 
 function recordMatchExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.MatchExpression,
 ): void {
-  recordExpressionUses(target, scopeStack, expression.scrutinee);
+  recordExpressionUses(target, bindings, expression.scrutinee);
   for (const arm of expression.arms) {
-    scopeStack.push(new Map());
-    registerPatternBindings(scopeStack, arm.pattern);
     if (isSome(arm.guard)) {
-      recordExpressionUses(target, scopeStack, arm.guard.value);
+      recordExpressionUses(target, bindings, arm.guard.value);
     }
-    recordExpressionUses(target, scopeStack, arm.body);
-    scopeStack.pop();
+    recordExpressionUses(target, bindings, arm.body);
   }
 }
 
@@ -287,12 +249,12 @@ function recordMatchExpressionUses(
 // eslint-disable-next-line complexity -- routing function
 function recordExpressionUses(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   expression: Semantics.Expression,
 ): void {
   switch (expression.kind) {
     case "PathExpression": {
-      const id = resolvePathExpression(expression, scopeStack);
+      const id = resolvePathExpression(expression, bindings);
       if (id !== undefined) {
         recordUse(target, id);
       }
@@ -301,73 +263,73 @@ function recordExpressionUses(
     case "CallExpression":
       recordCallLikeUses(
         target,
-        scopeStack,
+        bindings,
         expression.callee,
         expression.arguments,
       );
       return;
     case "ReferenceExpression":
     case "DereferenceExpression":
-      recordExpressionUses(target, scopeStack, expression.operand);
+      recordExpressionUses(target, bindings, expression.operand);
       return;
     case "BinaryExpression":
-      recordExpressionUses(target, scopeStack, expression.left);
-      recordExpressionUses(target, scopeStack, expression.right);
+      recordExpressionUses(target, bindings, expression.left);
+      recordExpressionUses(target, bindings, expression.right);
       return;
     case "UnaryExpression":
-      recordExpressionUses(target, scopeStack, expression.operand);
+      recordExpressionUses(target, bindings, expression.operand);
       return;
     case "AssignExpression":
-      recordAssignExpressionUses(target, scopeStack, expression);
+      recordAssignExpressionUses(target, bindings, expression);
       return;
     case "CompoundAssignExpression":
-      recordCompoundAssignExpressionUses(target, scopeStack, expression);
+      recordCompoundAssignExpressionUses(target, bindings, expression);
       return;
     case "FieldAccessExpression":
       // The object is a use, not a def - Slice 1/2 don't track field-level
       // places (mirrors move-check.ts).
-      recordExpressionUses(target, scopeStack, expression.object);
+      recordExpressionUses(target, bindings, expression.object);
       return;
     case "MethodCallExpression":
       recordCallLikeUses(
         target,
-        scopeStack,
+        bindings,
         expression.receiver,
         expression.arguments,
       );
       return;
     case "IndexExpression":
-      recordExpressionUses(target, scopeStack, expression.object);
-      recordExpressionUses(target, scopeStack, expression.index);
+      recordExpressionUses(target, bindings, expression.object);
+      recordExpressionUses(target, bindings, expression.index);
       return;
     case "TupleExpression":
     case "ArrayExpression":
       for (const element of expression.elements) {
-        recordExpressionUses(target, scopeStack, element);
+        recordExpressionUses(target, bindings, element);
       }
       return;
     case "ArrayRepeatExpression":
-      recordExpressionUses(target, scopeStack, expression.value);
+      recordExpressionUses(target, bindings, expression.value);
       return;
     case "RangeExpression":
-      recordRangeExpressionUses(target, scopeStack, expression);
+      recordRangeExpressionUses(target, bindings, expression);
       return;
     case "StructExpression":
-      recordStructExpressionUses(target, scopeStack, expression);
+      recordStructExpressionUses(target, bindings, expression);
       return;
     case "IfExpression":
-      recordIfExpressionUses(target, scopeStack, expression);
+      recordIfExpressionUses(target, bindings, expression);
       return;
     case "LetExpression":
       // Only the scrutinee's uses are recorded here - the pattern's names
       // aren't in scope until IfExpression pushes a frame for thenBranch.
-      recordExpressionUses(target, scopeStack, expression.scrutinee);
+      recordExpressionUses(target, bindings, expression.scrutinee);
       return;
     case "MatchExpression":
-      recordMatchExpressionUses(target, scopeStack, expression);
+      recordMatchExpressionUses(target, bindings, expression);
       return;
     case "Block":
-      recordConfinedScope(target, scopeStack, expression);
+      recordConfinedScope(target, bindings, expression);
       return;
     case "StringLiteral":
     case "IntLiteral":
@@ -384,93 +346,6 @@ function recordExpressionUses(
 }
 
 /**
- * Registers every name a match-arm pattern binds into the current
- * (innermost) `scopeStack` frame, so a guard/body reference to a
- * pattern-bound name resolves to that fresh binding rather than falling
- * through to an outer binding of the same name (see `resolvePathExpression`).
- * Mirrors `declarationOf` below, generalized to the richer
- * `Semantics.Pattern` union - a `let`/`Param`'s `BindingPattern` binds at
- * most one name, so that helper only ever needs one.
- * `SlicePattern` is real (against a fixed-length array
- * scrutinee); `TuplePattern` still isn't (no real tuple value type exists
- * yet) - `semantics/patterns.ts`'s `analyzePattern` always substitutes a
- * `WildcardPattern` for it (see `analyzePatternGuardrail`), so that one case
- * alone stays unreached.
- */
-function registerStructPatternBindings(
-  scopeStack: ScopeStack,
-  pattern: Semantics.StructPattern,
-): void {
-  for (const field of pattern.fields) {
-    if (isSome(field.pattern)) {
-      registerPatternBindings(scopeStack, field.pattern.value);
-    } else {
-      registerScopeName(scopeStack, field.name.text, field.name.tokenId);
-    }
-  }
-}
-
-function registerSlicePatternBindings(
-  scopeStack: ScopeStack,
-  pattern: Semantics.SlicePattern,
-): void {
-  for (const element of pattern.elements) {
-    if (element.kind === "RestPattern") {
-      if (isSome(element.name)) {
-        registerScopeName(
-          scopeStack,
-          element.name.value.text,
-          element.name.value.tokenId,
-        );
-      }
-    } else {
-      registerPatternBindings(scopeStack, element);
-    }
-  }
-}
-
-// eslint-disable-next-line complexity -- Routing function over the full Pattern union
-function registerPatternBindings(
-  scopeStack: ScopeStack,
-  pattern: Semantics.Pattern,
-): void {
-  switch (pattern.kind) {
-    case "WildcardPattern":
-    case "LiteralPattern":
-    case "RangePattern":
-    case "PathPattern":
-      return;
-    case "BindingPattern":
-      if (pattern.name.text !== "_") {
-        registerScopeName(scopeStack, pattern.name.text, pattern.name.tokenId);
-      }
-      if (isSome(pattern.subpattern)) {
-        registerPatternBindings(scopeStack, pattern.subpattern.value);
-      }
-      return;
-    case "OrPattern":
-      for (const alt of pattern.alternatives) {
-        registerPatternBindings(scopeStack, alt);
-      }
-      return;
-    case "TuplePattern":
-    case "TupleStructPattern":
-      for (const element of pattern.elements) {
-        registerPatternBindings(scopeStack, element);
-      }
-      return;
-    case "StructPattern":
-      registerStructPatternBindings(scopeStack, pattern);
-      return;
-    case "SlicePattern":
-      registerSlicePatternBindings(scopeStack, pattern);
-      return;
-    default:
-      assertNever(pattern, `Unexpected pattern: ${JSON.stringify(pattern)}`);
-  }
-}
-
-/**
  * Confined counterpart of `lowerStatements`, for a value-position scope that
  * never forks the graph. A new `Semantics.Statement` kind needs a case here
  * too, not just in `lowerStatements` - the two dispatches don't share code
@@ -479,22 +354,21 @@ function registerPatternBindings(
 // eslint-disable-next-line complexity -- Routing function over the full Statement union
 function recordConfinedStatement(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   statement: Semantics.Statement,
 ): void {
   switch (statement.kind) {
     case "LetStatement": {
       if (isSome(statement.initializer)) {
-        recordExpressionUses(target, scopeStack, statement.initializer.value);
+        recordExpressionUses(target, bindings, statement.initializer.value);
       }
       for (const declaration of declarationsOf(statement.pattern)) {
         recordDef(target, declaration.id);
-        registerScopeName(scopeStack, declaration.name, declaration.id);
       }
       return;
     }
     case "ExpressionStatement":
-      recordExpressionUses(target, scopeStack, statement.expression);
+      recordExpressionUses(target, bindings, statement.expression);
       return;
     case "Function":
     case "FunctionSignature":
@@ -521,17 +395,15 @@ function recordConfinedStatement(
  */
 function recordConfinedScope(
   target: MutableBlock,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   scope: Semantics.Block,
 ): void {
-  scopeStack.push(new Map());
   for (const statement of scope.statements) {
-    recordConfinedStatement(target, scopeStack, statement);
+    recordConfinedStatement(target, bindings, statement);
   }
   if (isSome(scope.trailingExpression)) {
-    recordExpressionUses(target, scopeStack, scope.trailingExpression.value);
+    recordExpressionUses(target, bindings, scope.trailingExpression.value);
   }
-  scopeStack.pop();
 }
 
 function blockAt(blocks: MutableBlock[], id: number): MutableBlock {
@@ -672,18 +544,17 @@ function lowerLet(
   blocks: MutableBlock[],
   currentId: number,
   declarations: Declaration[],
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   const current = blockAt(blocks, currentId);
   current.statements.push(statement);
   if (isSome(statement.initializer)) {
-    recordExpressionUses(current, scopeStack, statement.initializer.value);
+    recordExpressionUses(current, bindings, statement.initializer.value);
   }
   for (const declaration of declarationsOf(statement.pattern)) {
     current.declarations.push(declaration);
     declarations.push(declaration);
     recordDef(current, declaration.id);
-    registerScopeName(scopeStack, declaration.name, declaration.id);
   }
 }
 
@@ -699,9 +570,9 @@ function lowerNestedBlock(
   scope: Semantics.Block,
   blocks: MutableBlock[],
   currentId: number,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): number {
-  const scopeExitId = lowerScope(scope, blocks, currentId, scopeStack);
+  const scopeExitId = lowerScope(scope, blocks, currentId, bindings);
   const nextId = pushBlock(blocks);
   blockAt(blocks, scopeExitId).successors.push(nextId);
   return nextId;
@@ -715,17 +586,17 @@ function lowerExpressionStatement(
   statement: Semantics.ExpressionStatement,
   blocks: MutableBlock[],
   currentId: number,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): number {
   const { expression } = statement;
   if (expression.kind === "IfExpression") {
-    return lowerIf(expression, blocks, currentId, scopeStack);
+    return lowerIf(expression, blocks, currentId, bindings);
   }
   if (expression.kind === "Block") {
-    return lowerNestedBlock(expression, blocks, currentId, scopeStack);
+    return lowerNestedBlock(expression, blocks, currentId, bindings);
   }
   const current = blockAt(blocks, currentId);
-  recordExpressionUses(current, scopeStack, expression);
+  recordExpressionUses(current, bindings, expression);
   current.statements.push(statement);
   return currentId;
 }
@@ -747,20 +618,20 @@ function lowerStatements(
   blocks: MutableBlock[],
   startId: number,
   declarations: Declaration[],
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): number {
   let currentId = startId;
   for (const statement of statements) {
     switch (statement.kind) {
       case "LetStatement":
-        lowerLet(statement, blocks, currentId, declarations, scopeStack);
+        lowerLet(statement, blocks, currentId, declarations, bindings);
         break;
       case "ExpressionStatement":
         currentId = lowerExpressionStatement(
           statement,
           blocks,
           currentId,
-          scopeStack,
+          bindings,
         );
         break;
       case "Function":
@@ -798,22 +669,22 @@ function lowerTrailingExpression(
   scope: Semantics.Block,
   blocks: MutableBlock[],
   currentId: number,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): number {
   if (!isSome(scope.trailingExpression)) {
     return currentId;
   }
   const trailing = scope.trailingExpression.value;
   if (trailing.kind === "IfExpression") {
-    return lowerIf(trailing, blocks, currentId, scopeStack);
+    return lowerIf(trailing, blocks, currentId, bindings);
   }
   if (trailing.kind === "Block") {
-    return lowerNestedBlock(trailing, blocks, currentId, scopeStack);
+    return lowerNestedBlock(trailing, blocks, currentId, bindings);
   }
   const current = blockAt(blocks, currentId);
   if (current.trailingExpression.kind === "None") {
     current.trailingExpression = scope.trailingExpression;
-    recordExpressionUses(current, scopeStack, trailing);
+    recordExpressionUses(current, bindings, trailing);
   }
   return currentId;
 }
@@ -835,13 +706,9 @@ function lowerScope(
   scope: Semantics.Block,
   blocks: MutableBlock[],
   currentId: number,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   initialDeclarations: readonly Declaration[] = [],
-  pushFrame: boolean = true,
 ): number {
-  if (pushFrame) {
-    scopeStack.push(new Map());
-  }
   const declarations: Declaration[] = [...initialDeclarations];
   const exitId = lowerTrailingExpression(
     scope,
@@ -851,18 +718,15 @@ function lowerScope(
       blocks,
       currentId,
       declarations,
-      scopeStack,
+      bindings,
     ),
-    scopeStack,
+    bindings,
   );
   const exitBlock = blockAt(blocks, exitId);
   exitBlock.scopeExit = some({
     scopeTokenId: scope.tokenId,
     declarations: [...declarations],
   });
-  if (pushFrame) {
-    scopeStack.pop();
-  }
   return exitId;
 }
 
@@ -879,35 +743,26 @@ function lowerIf(
   expression: Semantics.IfExpression,
   blocks: MutableBlock[],
   preId: number,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): number {
   const pre = blockAt(blocks, preId);
   pre.forkCondition = some(expression.condition);
-  recordExpressionUses(pre, scopeStack, expression.condition);
+  recordExpressionUses(pre, bindings, expression.condition);
 
   const thenId = pushBlock(blocks);
   pre.successors.push(thenId);
   let thenExitId: number;
   if (expression.condition.kind === "LetExpression") {
-    // Pattern bindings are declarations of thenBranch alone - pushed here
-    // (mirrors buildControlFlowGraph's param registration), popped after
-    // thenBranch, invisible to elseBranch below.
-    scopeStack.push(new Map());
-    const patternDeclarations = declarationsOf(expression.condition.pattern);
-    for (const declaration of patternDeclarations) {
-      registerScopeName(scopeStack, declaration.name, declaration.id);
-    }
+    // Pattern bindings are declarations of thenBranch alone.
     thenExitId = lowerScope(
       expression.thenBranch,
       blocks,
       thenId,
-      scopeStack,
-      patternDeclarations,
-      false,
+      bindings,
+      declarationsOf(expression.condition.pattern),
     );
-    scopeStack.pop();
   } else {
-    thenExitId = lowerScope(expression.thenBranch, blocks, thenId, scopeStack);
+    thenExitId = lowerScope(expression.thenBranch, blocks, thenId, bindings);
   }
 
   let elseExitId: number | undefined;
@@ -917,8 +772,8 @@ function lowerIf(
     const elseBranch = expression.elseBranch.value;
     elseExitId =
       elseBranch.kind === "Block"
-        ? lowerScope(elseBranch, blocks, elseId, scopeStack)
-        : lowerIf(elseBranch, blocks, elseId, scopeStack);
+        ? lowerScope(elseBranch, blocks, elseId, bindings)
+        : lowerIf(elseBranch, blocks, elseId, bindings);
   }
 
   const joinId = pushBlock(blocks);
@@ -938,14 +793,11 @@ function lowerIf(
  */
 export function buildControlFlowGraph(
   fn: Semantics.FunctionDef,
+  bindings: Bindings,
 ): ControlFlowGraph {
   const blocks: MutableBlock[] = [];
   const entry = pushBlock(blocks);
-  const scopeStack: ScopeStack = [new Map<string, BindingId>()];
   const paramDecls = paramDeclarations(fn.signature.params);
-  for (const declaration of paramDecls) {
-    registerScopeName(scopeStack, declaration.name, declaration.id);
-  }
-  lowerScope(fn.body, blocks, entry, scopeStack, paramDecls, false);
-  return { entry, blocks };
+  lowerScope(fn.body, blocks, entry, bindings, paramDecls);
+  return { entry, blocks, bindings };
 }

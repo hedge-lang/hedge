@@ -23,6 +23,7 @@ import {
   newScopeFrame,
 } from "./context.js";
 import { analyzeItem } from "./check/core.js";
+import { none } from "../option.js";
 import type { Token } from "../lexer/token.js";
 import type { Diagnostic } from "../diagnostics/index.js";
 import type * as Parser from "../parser/ast.js";
@@ -96,6 +97,7 @@ export function analyze(
       bind(ctx, signature.name.text, {
         type: fnSignatureType(ctx, signature),
         mutable: false,
+        declaration: none(),
       });
     }
   }

@@ -1,0 +1,1 @@
+error[HEDGE-NAME-008]: `offset` belongs to an enclosing function, which a nested `fn` cannot use

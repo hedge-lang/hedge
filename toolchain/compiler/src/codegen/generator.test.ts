@@ -29,7 +29,12 @@ function genLoose(source: string): Code {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return generate(toJsim(analysis.program, tokens, new Map(), emptyFacts()));
+  return generate(
+    toJsim(analysis.program, tokens, new Map(), {
+      ...emptyFacts(),
+      bindings: analysis.facts.bindings,
+    }),
+  );
 }
 
 /**
@@ -38,13 +43,15 @@ function genLoose(source: string): Code {
  * `using`/dispose codegen.
  */
 function genWithOwnership(source: string): Code {
-  const { program, tokens } = analyzeSource(source);
-  const ownership = analyzeOwnership(program, tokens);
+  const { program, tokens, bindings } = analyzeSource(source);
+  const ownership = analyzeOwnership(program, tokens, bindings);
   assert(
     ownership.diagnostics.every((d) => d.severity !== "error"),
     ownership.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  return generate(toJsim(program, tokens, ownership.functions, emptyFacts()));
+  return generate(
+    toJsim(program, tokens, ownership.functions, { ...emptyFacts(), bindings }),
+  );
 }
 
 function js(code: Code): string | null {

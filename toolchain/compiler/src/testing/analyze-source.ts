@@ -10,6 +10,7 @@ import type * as Semantics from "../semantics/ast.js";
 export interface AnalyzedSource {
   readonly tokens: readonly Token[];
   readonly program: Semantics.Program;
+  readonly bindings: ReadonlyMap<number, number>;
 }
 
 /** Tokenize, parse, and semantically analyze `source`, asserting no parse or semantic-analysis error along the way. */
@@ -25,5 +26,9 @@ export function analyzeSource(source: string): AnalyzedSource {
     analysis.diagnostics.every((d) => d.severity !== "error"),
     analysis.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  return { tokens, program: analysis.program };
+  return {
+    tokens,
+    program: analysis.program,
+    bindings: analysis.facts.bindings,
+  };
 }

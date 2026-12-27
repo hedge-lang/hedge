@@ -226,6 +226,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return "`self` is only valid in a method that has a `self` receiver";
     case "SemMethodUsesEnclosingLocal":
       return `\`${kind.name}\` belongs to an enclosing function, which a method of an \`impl\` or \`trait\` cannot use`;
+    case "SemFnUsesEnclosingLocal":
+      return `\`${kind.name}\` belongs to an enclosing function, which a nested \`fn\` cannot use`;
     case "SemMutMethodThroughSharedRef":
       return `cannot call \`&mut self\` method \`${kind.method}\` through a shared reference`;
     case "SemGenericParamShadowsType":

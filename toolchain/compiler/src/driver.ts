@@ -57,10 +57,14 @@ export function compile(
   }
   const program = programOpt.value;
   const analysis = analyze(program, tokens);
-  const borrowChecked = checkBorrows(analysis.program, tokens);
+  const borrowChecked = checkBorrows(
+    analysis.program,
+    tokens,
+    analysis.facts.bindings,
+  );
   const ownership = hasError(analysis.diagnostics)
     ? { diagnostics: [], functions: new Map() }
-    : analyzeOwnership(analysis.program, tokens, {
+    : analyzeOwnership(analysis.program, tokens, analysis.facts.bindings, {
         ...options,
         hasDropImpl: analysis.dropImplApplies,
       });

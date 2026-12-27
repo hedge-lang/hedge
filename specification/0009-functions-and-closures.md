@@ -12,6 +12,10 @@ let op: fn(i32, i32) -> i32 = add;
 
 A value of type `fn(T) -> R` captures nothing, so it is `Copy`.
 
+A `fn` declared inside a function captures nothing either: its body cannot use the
+enclosing function's locals. It can still name the enclosing items, including
+sibling functions and constants. A closure is what captures.
+
 ## Closures
 
 A closure is written `|params| body`, with either an expression body or a block,

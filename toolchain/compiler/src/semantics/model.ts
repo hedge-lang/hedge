@@ -23,9 +23,10 @@ export interface ScopeFrame {
    * to the lexically-visible declaration and `traitRegistry` (keyed by
    * `scopedTypeName`) is looked up by identity, not bare name. */
   readonly traits: Map<string, number>;
-  /** A method is emitted at module scope, so it cannot reach a binding in
-   * any frame between its own and the top-level one. */
-  readonly kind: "block" | "method";
+  /** Where a function body starts. Neither a `fn` nor a method can use a
+   * local declared outside it, and a method, emitted at module scope, cannot
+   * reach a local `fn` there either. */
+  readonly kind: "block" | "fn" | "method";
 }
 
 /**
@@ -217,6 +218,9 @@ export interface ConstEntry {
 export interface ScopedVariable {
   readonly type: Semantics.Type;
   readonly mutable: boolean;
+  /** The declaring identifier's `tokenId`, which is what names a local
+   * binding after analysis. `none()` for a name that is not a local. */
+  readonly declaration: Option<number>;
 }
 
 /**
