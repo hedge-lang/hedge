@@ -36,13 +36,13 @@ import type { Span, Token } from "../lexer/token.js";
 import { isSome, none, some, type Option } from "../option.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type * as Semantics from "../semantics/ast.js";
+import { collectOwnedFunctions } from "../semantics/walk.js";
 import type {
   BindingId,
   ControlFlowGraph,
   Declaration,
 } from "./control-flow-graph.js";
 import { buildControlFlowGraph } from "./control-flow-graph.js";
-import { collectOwnedFunctions } from "./owned-functions.js";
 
 /**
  * A binding's move state within one function body. This vocabulary is

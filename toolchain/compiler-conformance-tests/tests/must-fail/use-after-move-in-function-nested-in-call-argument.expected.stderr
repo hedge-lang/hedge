@@ -1,0 +1,2 @@
+error[HEDGE-BORROW-CHECK-003]: use of moved value `ticket`
+  = note: moved here at offset 204

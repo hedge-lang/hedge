@@ -2,11 +2,12 @@ import { assertNever } from "../assert.js";
 import type { Diagnostic } from "../diagnostics/index.js";
 import { errorDiagnostic } from "../diagnostics/index.js";
 import type { Span, Token } from "../lexer/token.js";
-import { isSome, none, some, type Option } from "../option.js";
+import { isSome, mapSome, none, some, type Option } from "../option.js";
 import type {
   Block,
   ConstDecl,
   EnumDecl,
+  Expression,
   FunctionDef,
   FunctionSignature,
   GenericParam,
@@ -29,6 +30,7 @@ import type {
   Variant,
   LifetimeParam,
 } from "./ast.js";
+import { mapChildExpressions } from "./walk.js";
 
 function spanOf(tokens: readonly Token[], tokenId: number): Option<Span> {
   const token = tokens[tokenId];
@@ -178,22 +180,17 @@ function resolveNestedReferenceTypes(
 }
 
 /**
- * Elides every statement in `block`, in place at this nesting level - used
- * both for a function's own body and for a `Block` expression used directly
- * as a `let` initializer (see `elideLetStatement`), so a locally-declared
- * `fn`/`struct` inside either gets the same treatment. Does not descend into
- * any other expression position (an `if`-expression's branches, a call
- * argument, ...) - see the out-of-scope note on `elideLifetimes` below.
+ * Elides every statement in `block`, and those of every block nested in one
+ * of its expressions.
  *
  * `outerNames` is every lifetime name already bound in the enclosing
  * function's own signature (declared generics + its params/return type) -
  * threaded down purely so a nested `let` annotation's synthesized
  * placeholder can avoid colliding with it (see `elideLetStatement`). A
- * nested `fn`/`struct` declaration ignores it: per Rust's own scoping
- * rules, a nested declaration is a fresh, independent lifetime scope, not
- * a continuation of its enclosing function's.
+ * nested `fn`/`struct` declaration ignores it: it is a fresh, independent
+ * lifetime scope, not a continuation of its enclosing function's.
  */
-function elideBlockStatements(
+function elideBlock(
   block: Block,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
@@ -204,7 +201,24 @@ function elideBlockStatements(
     statements: block.statements.map((stmt: Statement): Statement =>
       elideStatement(stmt, tokens, diagnostics, outerNames),
     ),
+    trailingExpression: mapSome(block.trailingExpression, (expression) =>
+      elideExpression(expression, tokens, diagnostics, outerNames),
+    ),
   };
+}
+
+/** Reaches the statements of every block nested in `expression`. */
+function elideExpression(
+  expression: Expression,
+  tokens: readonly Token[],
+  diagnostics: Diagnostic[],
+  outerNames: ReadonlySet<string>,
+): Expression {
+  return mapChildExpressions(expression, {
+    expression: (child) =>
+      elideExpression(child, tokens, diagnostics, outerNames),
+    block: (block) => elideBlock(block, tokens, diagnostics, outerNames),
+  });
 }
 
 function elideLetStatement(
@@ -231,17 +245,9 @@ function elideLetStatement(
         ),
       )
     : stmt.type;
-  const initializer =
-    isSome(stmt.initializer) && stmt.initializer.value.kind === "Block"
-      ? some(
-          elideBlockStatements(
-            stmt.initializer.value,
-            tokens,
-            diagnostics,
-            localNames,
-          ),
-        )
-      : stmt.initializer;
+  const initializer = mapSome(stmt.initializer, (expression) =>
+    elideExpression(expression, tokens, diagnostics, localNames),
+  );
   return { ...stmt, type, initializer };
 }
 
@@ -446,7 +452,7 @@ function elideFunction(
   return {
     ...decl,
     signature,
-    body: elideBlockStatements(decl.body, tokens, diagnostics, names),
+    body: elideBlock(decl.body, tokens, diagnostics, names),
   };
 }
 
@@ -522,18 +528,13 @@ function elideEnumDecl(
 }
 
 /**
- * `Const`/`Static` items have their own, standalone `type` field (not
- * optional, unlike `LetStatement`'s) that can hold a `ReferenceType` just
- * like a `let`'s annotation can - elides it the same way, but doesn't walk
- * into `value` (an initializer `Block` isn't given the same special-cased
- * elision `LetStatement`'s own initializer gets; see this file's own note on
- * that being a deliberate, narrow scope boundary).
+ * A `Const`/`Static` item's own `type` can hold a `ReferenceType` just like
+ * a `let`'s annotation can, and its initializer can declare items in a
+ * nested block.
  */
-function elideConstOrStaticDecl<T extends { readonly type: Type }>(
-  decl: T,
-  tokens: readonly Token[],
-  diagnostics: Diagnostic[],
-): T {
+function elideConstOrStaticDecl<
+  T extends { readonly type: Type; readonly value: Expression },
+>(decl: T, tokens: readonly Token[], diagnostics: Diagnostic[]): T {
   const names = new Set<string>();
   collectTypeLifetimeNames(decl.type, names);
   return {
@@ -544,6 +545,7 @@ function elideConstOrStaticDecl<T extends { readonly type: Type }>(
       diagnostics,
       createSynthesizer(names),
     ),
+    value: elideExpression(decl.value, tokens, diagnostics, names),
   };
 }
 
@@ -666,7 +668,15 @@ function elideStatement(
     case "LetStatement":
       return elideLetStatement(stmt, tokens, diagnostics, outerNames);
     case "ExpressionStatement":
-      return stmt;
+      return {
+        ...stmt,
+        expression: elideExpression(
+          stmt.expression,
+          tokens,
+          diagnostics,
+          outerNames,
+        ),
+      };
     case "Function":
       return elideFunction(stmt, tokens, diagnostics);
     case "FunctionSignature":
@@ -698,14 +708,6 @@ function elideStatement(
  * exhaustive: `Item` includes every `Expression` variant, so a catch-all
  * default there would either need ~20 no-op cases or silently accept kinds
  * nobody's checked.
- *
- * This also means elision deliberately does not descend into arbitrary
- * expression subtrees (an `if`-expression's branches, a call argument, ...)
- * - only a `Block` used directly as a `let` initializer gets walked (via
- * `elideLetStatement`/`elideBlockStatements`). A locally-declared `fn`/
- * `struct`/`enum` nested inside some other expression position is not
- * reached; see the plan's documented out-of-scope note for this narrower
- * remaining gap.
  */
 function isTypeBearingItem(
   item: Item,

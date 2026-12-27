@@ -19,6 +19,7 @@ import {
   unwrapSomeOr,
 } from "../option.js";
 import type * as Parser from "../parser/ast.js";
+import { childExpressions } from "../parser/walk.js";
 import type * as Semantics from "./ast.js";
 import {
   foldConstExpression,
@@ -5106,13 +5107,10 @@ interface DepthedItem {
 
 /**
  * Walks the whole program looking for every item, including one nested
- * inside a function body, an `impl`/`trait` body, or an `if`/`match`/
- * `while` block - not just top-level items, since `impl`/`trait` are valid
- * statements and take program-wide effect regardless of where they're
- * declared. Does not descend into an arbitrary expression position beyond
- * these (a call argument's own block-valued sub-expression, for instance) -
- * a known, narrow gap, matching `parser/lifetime-elision.ts`'s own
- * similarly-scoped walk.
+ * inside a function body, an `impl`/`trait` body, or a block in any
+ * expression position - not just top-level items, since `impl`/`trait` are
+ * valid statements and take program-wide effect regardless of where they're
+ * declared.
  */
 function collectAllItems(
   items: readonly (Parser.Item | Parser.Statement)[],
@@ -5144,6 +5142,9 @@ function collectItemsWithScope(
     if (item.kind === "ExpressionStatement") {
       return [self, ...collectExpressionItems(item.expression, depth, scope)];
     }
+    if (item.kind === "Static") {
+      return [self, ...collectExpressionItems(item.value, depth, scope)];
+    }
     if (item.kind === "LetStatement" && isSome(item.initializer)) {
       return [
         self,
@@ -5174,29 +5175,11 @@ function collectExpressionItems(
   depth: number,
   scope: StructuralScope,
 ): readonly DepthedItem[] {
-  switch (expr.kind) {
-    case "Block":
-      return collectBlockItems(expr, depth + 1, scope);
-    case "IfExpression": {
-      const thenItems = collectBlockItems(expr.thenBranch, depth + 1, scope);
-      if (!isSome(expr.elseBranch)) return thenItems;
-      const elseBranch = expr.elseBranch.value;
-      return [
-        ...thenItems,
-        ...(elseBranch.kind === "IfExpression"
-          ? collectExpressionItems(elseBranch, depth, scope)
-          : collectBlockItems(elseBranch, depth + 1, scope)),
-      ];
-    }
-    case "WhileExpression":
-      return collectBlockItems(expr.body, depth + 1, scope);
-    case "MatchExpression":
-      return expr.arms.flatMap((arm) =>
-        collectExpressionItems(arm.body, depth + 1, scope),
+  return expr.kind === "Block"
+    ? collectBlockItems(expr, depth + 1, scope)
+    : childExpressions(expr).flatMap((child) =>
+        collectExpressionItems(child, depth, scope),
       );
-    default:
-      return [];
-  }
 }
 
 /** True when `Self` names the trait's own implementing type here (`Self`,

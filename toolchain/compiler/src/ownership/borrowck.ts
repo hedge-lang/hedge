@@ -21,6 +21,7 @@ import { type Diagnostic, errorDiagnostic } from "../diagnostics/index.js";
 import type { Span, Token } from "../lexer/token.js";
 import { isSome, none, some, type Option } from "../option.js";
 import type * as Semantics from "../semantics/ast.js";
+import { childExpressions, collectOwnedFunctions } from "../semantics/walk.js";
 import type {
   BasicBlock,
   BindingId,
@@ -33,7 +34,6 @@ import {
   declarationsOf,
 } from "./control-flow-graph.js";
 import { computeLiveness, type Liveness } from "./liveness.js";
-import { collectOwnedFunctions } from "./owned-functions.js";
 
 /**
  * A single step in a place's projection chain, applied outward from the
@@ -2568,93 +2568,6 @@ function offsetOf(tokens: readonly Token[], id: number): number {
   const token = tokens[id];
   assert(token !== undefined, `Unknown token ${String(id)}`);
   return token.span.start;
-}
-
-/** The direct sub-expressions of `expression`, including those held in a nested block's statements and a match arm. A nested function or impl is not entered: `collectOwnedFunctions` already visits each one on its own. */
-// eslint-disable-next-line complexity -- Routing function over the full Expression union
-function childExpressions(
-  expression: Semantics.Expression,
-): readonly Semantics.Expression[] {
-  switch (expression.kind) {
-    case "CallExpression":
-      return [expression.callee, ...expression.arguments];
-    case "MethodCallExpression":
-      return [expression.receiver, ...expression.arguments];
-    case "AssignExpression":
-    case "CompoundAssignExpression":
-      return [expression.lhs, expression.rhs];
-    case "BinaryExpression":
-      return [expression.left, expression.right];
-    case "UnaryExpression":
-    case "ReferenceExpression":
-    case "DereferenceExpression":
-      return [expression.operand];
-    case "FieldAccessExpression":
-      return [expression.object];
-    case "IndexExpression":
-      return [expression.object, expression.index];
-    case "TupleExpression":
-    case "ArrayExpression":
-      return expression.elements;
-    case "ArrayRepeatExpression":
-      return [expression.value];
-    case "RangeExpression":
-      return [
-        ...(isSome(expression.start) ? [expression.start.value] : []),
-        ...(isSome(expression.end) ? [expression.end.value] : []),
-      ];
-    case "StructExpression":
-      return [
-        ...expression.fields.map((field) => field.value),
-        ...(isSome(expression.base) ? [expression.base.value] : []),
-      ];
-    case "IfExpression":
-      return [
-        expression.condition,
-        expression.thenBranch,
-        ...(isSome(expression.elseBranch) ? [expression.elseBranch.value] : []),
-      ];
-    case "LetExpression":
-      return [expression.scrutinee];
-    case "MatchExpression":
-      return [
-        expression.scrutinee,
-        ...expression.arms.flatMap((arm) => [
-          ...(isSome(arm.guard) ? [arm.guard.value] : []),
-          arm.body,
-        ]),
-      ];
-    case "Block":
-      return [
-        ...expression.statements.flatMap((statement) => {
-          switch (statement.kind) {
-            case "LetStatement":
-              return isSome(statement.initializer)
-                ? [statement.initializer.value]
-                : [];
-            case "ExpressionStatement":
-              return [statement.expression];
-            default:
-              return [];
-          }
-        }),
-        ...(isSome(expression.trailingExpression)
-          ? [expression.trailingExpression.value]
-          : []),
-      ];
-    case "PathExpression":
-    case "StringLiteral":
-    case "IntLiteral":
-    case "FloatLiteral":
-    case "BoolLiteral":
-    case "CharLiteral":
-      return [];
-    default:
-      return assertNever(
-        expression,
-        `Unexpected expression: ${JSON.stringify(expression)}`,
-      );
-  }
 }
 
 /**

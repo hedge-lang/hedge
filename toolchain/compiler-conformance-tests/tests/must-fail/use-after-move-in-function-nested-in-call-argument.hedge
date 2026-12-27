@@ -1,0 +1,15 @@
+struct Ticket { id: i32 }
+
+fn redeem(ticket: Ticket) -> i32 { ticket.id }
+
+fn double(n: i32) -> i32 { n + n }
+
+fn main() {
+  double({
+    fn redeem_twice(ticket: Ticket) -> i32 {
+      let first = redeem(ticket);
+      redeem(ticket)
+    }
+    1
+  });
+}
