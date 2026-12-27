@@ -1,3 +1,4 @@
+import { mentionsErrorType } from "../type-equality.js";
 import {
   bareGenericArrayElementName,
   emitUnresolvedAssociatedType,
@@ -747,7 +748,7 @@ export function acceptConstFold(
     case "Ok":
       if (valueMatchesDeclaredType(outcome.value, declaredType)) {
         value = some(outcome.value);
-      } else {
+      } else if (!mentionsErrorType(declaredType)) {
         emitError(
           ctx,
           {

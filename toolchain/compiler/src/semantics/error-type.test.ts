@@ -191,3 +191,12 @@ describe("a path with more than two segments", (): void => {
     ]);
   });
 });
+
+describe("a const whose declared type failed to resolve", (): void => {
+  it.each([
+    ["a top-level const", "const X: Typo = 1; fn main() {}"],
+    ["an associated const", "impl P { const X: Typo = 1; } fn main() {}"],
+  ])("reports only the type for %s", (_: string, source: string): void => {
+    expect(messages(source)).toEqual([UNKNOWN_TYPE]);
+  });
+});
