@@ -866,8 +866,8 @@ function recordReassignedToPlace(
 ): void {
   const { bindings, resolved, aliases } = state;
   const path = placeOf(reassigned.operand);
-  const rootId =
-    path === undefined ? undefined : bindings.get(path.rootTokenId);
+  let rootId: BindingId | undefined;
+  if (path !== undefined) rootId = bindings.get(path.rootTokenId);
   const operands = resolveBorrowedOperand(
     reassigned.operand,
     bindings,

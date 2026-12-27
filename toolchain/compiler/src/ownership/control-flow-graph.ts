@@ -770,10 +770,11 @@ function lowerIf(
     const elseId = pushBlock(blocks);
     pre.successors.push(elseId);
     const elseBranch = expression.elseBranch.value;
-    elseExitId =
-      elseBranch.kind === "Block"
-        ? lowerScope(elseBranch, blocks, elseId, bindings)
-        : lowerIf(elseBranch, blocks, elseId, bindings);
+    if (elseBranch.kind === "Block") {
+      elseExitId = lowerScope(elseBranch, blocks, elseId, bindings);
+    } else {
+      elseExitId = lowerIf(elseBranch, blocks, elseId, bindings);
+    }
   }
 
   const joinId = pushBlock(blocks);

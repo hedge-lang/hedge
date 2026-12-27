@@ -297,7 +297,8 @@ function resolveBinding(
 ): ResolvedBinding | undefined {
   const id = bindings.get(pathExpr.tokenId);
   const name = pathExpr.path.segments[0];
-  return id === undefined || name === undefined ? undefined : { id, name };
+  if (id === undefined || name === undefined) return undefined;
+  return { id, name };
 }
 
 /**

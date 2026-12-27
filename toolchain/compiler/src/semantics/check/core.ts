@@ -112,6 +112,7 @@ import type {
   GenericBinding,
   GenericBindings,
   PatternBindingMode,
+  ScopedVariable,
 } from "../model.js";
 import {
   analyzeBoolLiteral,
@@ -187,6 +188,15 @@ interface AnalyzedMethod {
   >;
 }
 
+function selfBinding(
+  pattern: Parser.Pattern,
+): Pick<ScopedVariable, "mutable" | "declaration"> {
+  if (pattern.kind !== "BindingPattern") {
+    return { mutable: false, declaration: none() };
+  }
+  return { mutable: pattern.mutable, declaration: some(pattern.name.tokenId) };
+}
+
 /** Resolves a trait/impl method's signature types and, for a bodied method,
  * analyzes its body with `self` bound to the receiver type
  * (`Target`/`&Target`/`&mut Target` for an impl, an abstract `Self` for a
@@ -229,14 +239,7 @@ function analyzeMethodItem(
     if (selfParam !== undefined) {
       bind(ctx, "self", {
         type: selfParam.type,
-        mutable:
-          selfParam.pattern.kind === "BindingPattern"
-            ? selfParam.pattern.mutable
-            : false,
-        declaration:
-          selfParam.pattern.kind === "BindingPattern"
-            ? some(selfParam.pattern.name.tokenId)
-            : none(),
+        ...selfBinding(selfParam.pattern),
       });
     }
     const body = checkFunctionReturnType(
