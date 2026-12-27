@@ -73,7 +73,7 @@ function arrayShape(
     if (element.kind === "RestPattern") {
       restCount += 1;
     } else {
-      (restCount === 0 ? front : back).push(shapeOf(ctx, element));
+      (restCount === 0 ? front : back).push(nestedShapeOf(ctx, element));
     }
   }
   // Several rests are ill-formed and already reported; matching everything
@@ -112,9 +112,22 @@ function namedFieldShapes(
   return pattern.ownerFields.map((owner) => {
     const field = pattern.fields.find((f) => f.name.text === owner.name);
     return field !== undefined && isSome(field.pattern)
-      ? shapeOf(ctx, field.pattern.value)
+      ? nestedShapeOf(ctx, field.pattern.value)
       : ANY;
   });
+}
+
+/** The shape of a pattern inside another. Alternatives that together match
+ * every value are a wildcard: kept apart, each such position doubles the work
+ * of checking coverage. */
+function nestedShapeOf(
+  ctx: AnalysisContext,
+  pattern: Semantics.Pattern,
+): Shape {
+  const shape = shapeOf(ctx, pattern);
+  if (shape.kind !== "Or") return shape;
+  const rows = shape.alternatives.map((alternative): Row => [alternative]);
+  return isUseful(rows, [ANY]) ? shape : ANY;
 }
 
 function shapeOf(ctx: AnalysisContext, pattern: Semantics.Pattern): Shape {
@@ -137,7 +150,7 @@ function shapeOf(ctx: AnalysisContext, pattern: Semantics.Pattern): Shape {
         ctx,
         pattern.type,
         pattern.path,
-        pattern.elements.map((element) => shapeOf(ctx, element)),
+        pattern.elements.map((element) => nestedShapeOf(ctx, element)),
       );
     case "StructPattern":
       return constructorShape(

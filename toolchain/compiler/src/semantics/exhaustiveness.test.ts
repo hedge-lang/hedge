@@ -245,3 +245,13 @@ describe("pattern coverage", (): void => {
     },
   );
 });
+
+describe("coverage of nested or-patterns", (): void => {
+  it("checks a long array of exhaustive alternatives without doubling per element", (): void => {
+    const length = 30;
+    const elements = Array.from({ length }, () => "true | false").join(", ");
+    expect(
+      matchMessages(`[bool; ${String(length)}]`, [`[${elements}]`]),
+    ).toEqual([]);
+  });
+});
