@@ -231,4 +231,9 @@ describe("items nested in an expression", (): void => {
       fn main() {}`;
     expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
   });
+
+  it("accepts a trait const that names the trait's own generic parameter", (): void => {
+    const source = "trait Buffer<T> { const EMPTY: [T; 0] = []; } fn main() {}";
+    expect(errorsOf(compile(source))).toEqual([]);
+  });
 });

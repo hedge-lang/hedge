@@ -3651,9 +3651,11 @@ function analyzeTraitDecl(
       ];
     },
   );
+  pushGenericParams(ctx, item.generics, item.whereClause);
   const associatedConstValues = item.items.flatMap((decl) =>
     decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
   );
+  popGenericParams(ctx);
   popSelfContext(ctx);
   return { ...shallow, methods, methodBodies, associatedConstValues };
 }
