@@ -5137,7 +5137,10 @@ function collectItemsWithScope(
       return [self, ...collectBlockItems(item.body, depth + 1, scope)];
     }
     if (item.kind === "Impl" || item.kind === "Trait") {
-      return [self, ...collectAllItems(item.items, depth + 1, scope)];
+      // A static here is dropped after parsing, so an impl inside its
+      // initializer would resolve but never be emitted.
+      const lowered = item.items.filter((member) => member.kind !== "Static");
+      return [self, ...collectAllItems(lowered, depth + 1, scope)];
     }
     if (item.kind === "ExpressionStatement") {
       return [self, ...collectExpressionItems(item.expression, depth, scope)];
