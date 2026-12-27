@@ -440,8 +440,8 @@ export interface ArrowFunctionExpression {
 /**
  * `isArrayIndex` is `true` only when the object actually resolved to a real
  * `ArrayType` (see `core.ts`'s `jsimIndexExpression`) - `false` for the
- * Slice-1 ambiguous-`UnitType` placeholder case, so `codegen/generator.ts`'s
- * runtime bounds check only wraps a genuine array access, never a
+ * a value whose type is not known, so `codegen/generator.ts`'s runtime
+ * bounds check only wraps a genuine array access, never a
  * generic/not-yet-typed indexable value.
  */
 export interface IndexExpression {

@@ -79,20 +79,19 @@ export function constValueToLiteralExpression(
 /** Placeholder for an `Expression` variant with no `Semantics` counterpart
  * yet - same "parser accepts it, semantics doesn't yet" pattern as
  * `analyzeEnumPlaceholder`, at expression rather than item
- * granularity. Reuses the zero-element `TupleExpression` shape, which is
- * already in {@link AMBIGUOUS_UNIT_EXPR_KINDS}'s error-recovery bucket, so no
- * new `Semantics.Expression` kind - and no new bucket entry - is needed. */
+ * granularity. Reuses the zero-element `TupleExpression` shape, typed
+ * `ErrorType`, so no new `Semantics.Expression` kind is needed. */
 export function analyzeExpressionPlaceholder(
   ctx: AnalysisContext,
   tokenId: number,
   kind: DiagnosticKind,
 ): Semantics.Expression {
-  emitError(ctx, kind, tokenId);
+  const type = emitError(ctx, kind, tokenId);
   return {
     kind: "TupleExpression",
     tokenId,
     elements: [],
-    type: { kind: "UnitType", tokenId },
+    type,
   };
 }
 

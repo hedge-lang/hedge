@@ -56,6 +56,26 @@ export function witnessParamName(
 /** Synthetic unit type used for nodes that produce no value. */
 export const UNIT: Semantics.UnitType = { kind: "UnitType", tokenId: 0 };
 
+/**
+ * The ways to get an `ErrorType` without calling `emitError`, which returns
+ * one. Each names why nothing is reported at the point of use.
+ */
+/** An earlier step reported the failure and kept only the fact of it. */
+export const ALREADY_REPORTED: Semantics.ErrorType = {
+  kind: "ErrorType",
+  reported: true,
+};
+/** A signature resolved ahead of its declaration's own check, which reports. */
+export const REPORTED_LATER: Semantics.ErrorType = {
+  kind: "ErrorType",
+  reported: true,
+};
+/** Accepted code whose type the type system cannot express yet. */
+export const NO_TYPE_YET: Semantics.ErrorType = {
+  kind: "ErrorType",
+  reported: false,
+};
+
 // eslint-disable-next-line complexity -- Routing function
 export function namedTypeToPrimitive(
   name: string,
@@ -314,6 +334,8 @@ export function describeType(type: Semantics.Type): string {
     }
     case "UnitType":
       return "()";
+    case "ErrorType":
+      return "{unknown}";
     case "ReferenceType":
       return `&${type.mutable ? "mut " : ""}${describeType(type.referent)}`;
     case "ArrayType":

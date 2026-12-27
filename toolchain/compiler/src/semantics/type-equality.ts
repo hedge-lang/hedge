@@ -1,4 +1,3 @@
-import type { AnalysisContext } from "./model.js";
 import { assertNever } from "../assert.js";
 import type * as Semantics from "./ast.js";
 
@@ -66,6 +65,7 @@ export function typesEqual(a: Semantics.Type, b: Semantics.Type): boolean {
       return b.kind === "DynType" && a.traitId === b.traitId;
     case "FunctionType":
     case "UnitType":
+    case "ErrorType":
     case "PrimitiveI8Type":
     case "PrimitiveI16Type":
     case "PrimitiveI32Type":
@@ -103,68 +103,53 @@ export function isIntegerType(type: Semantics.Type): boolean {
 }
 
 /**
- * Kinds whose `UnitType` result can only be the error-recovery placeholder
- * for a failed sub-analysis (unresolved name/field/struct, or a Slice-1
- * not-yet-implemented construct), or a type inherited/propagated from such
- * a placeholder (`BinaryExpression`/`UnaryExpression`, which never compute
- * `UnitType` themselves - only ever pass one through from an operand) -
- * never a genuine unit value. A `UnitType` from one of these suppresses a
- * redundant diagnostic, since the failure already reported its own error
- * (or, for not-yet-implemented constructs, isn't a reliable type signal
- * yet). A `UnitType` from anything else (`CallExpression`, `Block`,
- * `AssignExpression`, `CompoundAssignExpression`, `IfExpression`, ...) is
- * genuine and must be compared normally.
+ * Whether `type` is, or is built from, a type that is not
+ * known, so nothing more can be checked against it.
  */
-const AMBIGUOUS_UNIT_EXPR_KINDS: ReadonlySet<Semantics.ExpressionKind> =
-  new Set([
-    "PathExpression",
-    "FieldAccessExpression",
-    "StructExpression",
-    "MethodCallExpression",
-    "IndexExpression",
-    "BinaryExpression",
-    "UnaryExpression",
-    "TupleExpression",
-    "RangeExpression",
-    "ReferenceExpression",
-    "DereferenceExpression",
-    "ArrayRepeatExpression",
-  ]);
-
-export function isAmbiguousUnitExpr(expr: Semantics.Expression): boolean {
-  return AMBIGUOUS_UNIT_EXPR_KINDS.has(expr.kind);
+// eslint-disable-next-line complexity -- Routing function over the full Type union
+export function mentionsErrorType(type: Semantics.Type): boolean {
+  switch (type.kind) {
+    case "ErrorType":
+      return true;
+    case "ReferenceType":
+      return mentionsErrorType(type.referent);
+    case "ArrayType":
+      return mentionsErrorType(type.elementType);
+    case "StructType":
+    case "EnumType":
+      return type.typeArguments.some(mentionsErrorType);
+    case "Projection":
+      return mentionsErrorType(type.selfType);
+    case "FunctionType":
+    case "NamedType":
+    case "UnitType":
+    case "DynType":
+    case "PrimitiveI8Type":
+    case "PrimitiveI16Type":
+    case "PrimitiveI32Type":
+    case "PrimitiveI64Type":
+    case "PrimitiveIsizeType":
+    case "PrimitiveU8Type":
+    case "PrimitiveU16Type":
+    case "PrimitiveU32Type":
+    case "PrimitiveU64Type":
+    case "PrimitiveUsizeType":
+    case "PrimitiveF32Type":
+    case "PrimitiveF64Type":
+    case "PrimitiveBooleanType":
+    case "PrimitiveCharType":
+    case "PrimitiveStringType":
+      return false;
+    default:
+      return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
 }
 
-/** Whether `expr` is a real, source-parsed `()` literal - a genuine unit
- * value - rather than the zero-element `TupleExpression` shape
- * `analyzeExpressionPlaceholder` reuses as an error-recovery substitute for
- * an unsupported construct. Both share the same kind, element count, and
- * `UnitType`, so the only distinguishing signal is the node's own token: a
- * parsed `()` always starts at a real `lparen`, while a synthesized
- * placeholder's `tokenId` points at whatever construct it stands in for. */
-function isGenuineUnitLiteral(
-  ctx: AnalysisContext,
-  expr: Semantics.Expression,
-): boolean {
-  return (
-    expr.kind === "TupleExpression" &&
-    expr.elements.length === 0 &&
-    ctx.tokens[expr.tokenId]?.kind === "lparen"
-  );
-}
-
-/** Whether `expr`'s `UnitType` is the error-recovery placeholder rather than
- * a genuine unit value, for deciding whether to unify against it or
- * placeholder-bind past it - `isAmbiguousUnitExpr` alone over-classifies a
- * genuine `()` literal as error-recovery too, since it can't tell it apart
- * from a same-shaped synthesized recovery tuple (see `isGenuineUnitLiteral`). */
-export function isErrorRecoveryUnitValue(
-  ctx: AnalysisContext,
-  expr: Semantics.Expression,
-): boolean {
-  return (
-    expr.type.kind === "UnitType" &&
-    isAmbiguousUnitExpr(expr) &&
-    !isGenuineUnitLiteral(ctx, expr)
-  );
+/**
+ * Whether a value of one type may stand where the other is wanted, as far as
+ * diagnostics go: an unresolved type agrees with everything. Use `typesEqual`
+ * where the answer picks an impl or an identity.
+ */
+export function typesAgree(a: Semantics.Type, b: Semantics.Type): boolean {
+  return mentionsErrorType(a) || mentionsErrorType(b) || typesEqual(a, b);
 }

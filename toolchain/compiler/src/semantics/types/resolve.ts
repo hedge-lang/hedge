@@ -1,5 +1,6 @@
 import { bindingOrDefault, withTypeArguments } from "../substitute.js";
 import {
+  REPORTED_LATER,
   bareTypeName,
   isAbstractSelfType,
   isNominalType,
@@ -238,25 +239,6 @@ export function resolveDeclaredGenericParam(
   return { kind: "NamedType", tokenId, path };
 }
 
-/**
- * True for `Self`, or `Self` under any number of `&`/`&mut` wrappers - used
- * to suppress a second, downstream type-mismatch diagnostic against
- * `validateSlice1Type`'s `UnitType` error-recovery placeholder for `Self`
- * (the placeholder is indistinguishable from a genuine unit type once
- * resolved, so a non-unit body/initializer would otherwise cascade a
- * spurious mismatch on top of `HEDGE-NAME-006`).
- */
-export function isSelfType(type: Parser.Type): boolean {
-  if (type.kind === "ReferenceType") {
-    return isSelfType(type.referent);
-  }
-  return (
-    type.kind === "NamedType" &&
-    type.path.segments.length === 1 &&
-    type.path.segments[0] === "Self"
-  );
-}
-
 /** A `Self`-rooted type decomposed: `assoc` is the projected name for
  * `Self::Assoc`, `undefined` for a bare `Self`. */
 interface SelfRootedReturn {
@@ -304,15 +286,14 @@ function emitAmbiguousAssociatedType(
   matches: readonly string[],
 ): Semantics.Type {
   const matchList = matches.map((n) => `\`${bareTypeName(n)}\``).join(", ");
-  emitError(
+  return emitError(
     ctx,
     { kind: "SemAssocTypeAmbiguous", assocName, traitList: matchList },
     tokenId,
   );
-  return { kind: "UnitType", tokenId };
 }
 
-/** `HEDGE-TRAIT-005` plus the `UnitType` error-recovery placeholder - no
+/** `HEDGE-TRAIT-005` plus the resulting `ErrorType` - no
  * trait in the searched set declares the associated type. `message` is
  * caller-supplied because the phrasing depends on what the search was rooted
  * in (a concrete impl, a trait, a generic parameter's bounds). */
@@ -321,8 +302,7 @@ export function emitUnresolvedAssociatedType(
   tokenId: number,
   kind: DiagnosticKind,
 ): Semantics.Type {
-  emitError(ctx, kind, tokenId);
-  return { kind: "UnitType", tokenId };
+  return emitError(ctx, kind, tokenId);
 }
 
 /** The shared tail of the two abstract projection paths (`Self::X` in a
@@ -553,7 +533,7 @@ export function declaredAssociatedTypeNames(
 
 /** Non-emitting counterpart to `validateProjectionType`'s bound-parameter
  * branch - `undefined` for anything that doesn't cleanly resolve (an
- * unbound or ambiguous base), since the caller's own fallback to `UnitType`
+ * unbound or ambiguous base), since the caller's own fallback to `ErrorType`
  * already covers every failure case without needing to distinguish them. */
 function resolveProjectionType(
   ctx: AnalysisContext,
@@ -588,7 +568,7 @@ function resolveProjectionType(
 }
 
 /** Non-emitting `Self` resolution: concrete impl target inside an impl,
- * abstract `Self` inside a trait, error-recovery unit elsewhere (the
+ * abstract `Self` inside a trait, `ErrorType` elsewhere (the
  * emitting `validateNamedType` reports the last case). */
 function resolveSelfNamedType(
   ctx: AnalysisContext,
@@ -600,7 +580,7 @@ function resolveSelfNamedType(
   if (self?.kind === "Trait") {
     return { kind: "NamedType", tokenId: fallbackTokenId, path: type.path };
   }
-  return { kind: "UnitType", tokenId: fallbackTokenId };
+  return REPORTED_LATER;
 }
 
 /**
@@ -645,14 +625,14 @@ function resolveNamedType(
     const projection = resolveProjectionType(ctx, type, fallbackTokenId);
     if (projection !== undefined) return projection;
   }
-  return { kind: "UnitType", tokenId: fallbackTokenId };
+  return REPORTED_LATER;
 }
 
 /** `resolveSlice1Type`'s own `ReferenceType` case, split out to stay under
  * the branch-count ceiling - mirrors `validateSlice1Type`'s rejection of a
  * reference to an array of a generic element (see that function's own doc
- * comment), non-emitting, landing on the same `UnitType` recovery
- * placeholder `validateSlice1Type` reports for real once the declaration's
+ * comment), non-emitting, landing on the same `ErrorType`
+ * `validateSlice1Type` reports for real once the declaration's
  * own body is analyzed. */
 function resolveReferenceType(
   ctx: AnalysisContext,
@@ -663,7 +643,7 @@ function resolveReferenceType(
     type.referent.kind === "ArrayType" &&
     isSome(bareGenericArrayElementName(ctx, type.referent.elementType))
   ) {
-    return { kind: "UnitType", tokenId: fallbackTokenId };
+    return REPORTED_LATER;
   }
   return {
     kind: "ReferenceType",
@@ -716,13 +696,13 @@ export function resolveSlice1Type(
         traitId === undefined ? undefined : ctx.traitRegistry.get(traitId);
       // Non-emitting - `validateSlice1Type` reports an unknown/non-trait name
       // or a non-object-safe trait once the declaration's body is analyzed;
-      // here just mirror the type it lands on (`DynType` or the recovery
-      // `UnitType`) so a forward-registered signature matches.
+      // here just mirror the type it lands on (`DynType` or
+      // `ErrorType`) so a forward-registered signature matches.
       return traitId !== undefined &&
         registered !== undefined &&
         isNone(registered.notObjectSafe)
         ? { kind: "DynType", tokenId: fallbackTokenId, traitId }
-        : { kind: "UnitType", tokenId: fallbackTokenId };
+        : REPORTED_LATER;
     }
     default:
       return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);

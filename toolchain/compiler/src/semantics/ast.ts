@@ -126,37 +126,6 @@ export type Expression =
   | MatchExpression
   | Block;
 
-/**
- * Every {@link Expression} discriminant. Spelled out rather than derived so
- * it ports directly to a Hedge enum.
- */
-export type ExpressionKind =
-  | "StringLiteral"
-  | "IntLiteral"
-  | "FloatLiteral"
-  | "BoolLiteral"
-  | "CharLiteral"
-  | "PathExpression"
-  | "CallExpression"
-  | "ReferenceExpression"
-  | "DereferenceExpression"
-  | "BinaryExpression"
-  | "UnaryExpression"
-  | "AssignExpression"
-  | "CompoundAssignExpression"
-  | "FieldAccessExpression"
-  | "MethodCallExpression"
-  | "IndexExpression"
-  | "TupleExpression"
-  | "ArrayExpression"
-  | "ArrayRepeatExpression"
-  | "RangeExpression"
-  | "StructExpression"
-  | "IfExpression"
-  | "LetExpression"
-  | "MatchExpression"
-  | "Block";
-
 interface Visibility {
   readonly kind: "Visibility";
   /** `none()` for bare `pub`; `some("package")` for `pub(package)`, etc. */
@@ -603,7 +572,8 @@ export type Type =
   | ReferenceType
   | ArrayType
   | ProjectionType
-  | DynType;
+  | DynType
+  | ErrorType;
 
 /**
  * `I::Item` where `I` isn't concrete yet - `Self` inside a trait's own
@@ -813,6 +783,18 @@ interface NamedType extends AstNode {
 
 export interface UnitType extends AstNode {
   readonly kind: "UnitType";
+}
+
+/**
+ * A type that is not known: its declaration or expression was rejected, or is
+ * a construct with no type of its own yet (a non-empty tuple, a range). It
+ * fits every position, so one mistake is reported once.
+ */
+export interface ErrorType {
+  readonly kind: "ErrorType";
+  /** Whether a diagnostic covers it. A construct with no type of its own is
+   * `false`, and still has to be rejected where it cannot work. */
+  readonly reported: boolean;
 }
 
 export interface PathExpression extends DecoratedAstNode {

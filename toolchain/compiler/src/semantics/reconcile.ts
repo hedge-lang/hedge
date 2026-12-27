@@ -1,8 +1,4 @@
-import {
-  isAmbiguousUnitExpr,
-  isIntegerType,
-  typesEqual,
-} from "./type-equality.js";
+import { isIntegerType, typesAgree } from "./type-equality.js";
 import { resolveTraitBound } from "./traits/solver.js";
 import type { AnalysisContext } from "./model.js";
 import {
@@ -103,11 +99,8 @@ function dynTypeOf(type: Semantics.Type): Semantics.DynType | undefined {
  * on the result if it is an `IntLiteral` - kept out of this helper so each
  * call site performs the positive-range check exactly once.
  *
- * Cascade guard: `mismatch` is always `false` when the resolved expression's
- * type is the `UnitType` error-recovery placeholder (see
- * {@link isAmbiguousUnitExpr}) - that failure already reported its own
- * diagnostic. A genuinely unit-typed result (e.g. a `print(...)` call) is
- * compared normally, not suppressed.
+ * `mismatch` is always `false` when either type failed to resolve: that
+ * failure was already reported.
  */
 // eslint-disable-next-line complexity -- Reconciliation checks several independent coercion cases in sequence
 export function reconcileExpressionType(
@@ -170,10 +163,7 @@ export function reconcileExpressionType(
   }
 
   const resultType = getType(result);
-  const mismatch =
-    !suppressed &&
-    (resultType.kind !== "UnitType" || !isAmbiguousUnitExpr(result)) &&
-    !typesEqual(expectedType, resultType);
+  const mismatch = !suppressed && !typesAgree(expectedType, resultType);
 
   return { expr: result, mismatch };
 }

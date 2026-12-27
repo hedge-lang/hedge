@@ -1,4 +1,5 @@
 import {
+  ALREADY_REPORTED,
   UNIT,
   describeType,
   isNominalType,
@@ -358,18 +359,21 @@ export function isOutsideEnclosingMethod(
  * @param code - Stable identifier for this diagnostic, if it has one.
  * @param relatedSpans - Secondary source locations, e.g. the site a
  *   conflicting value was first bound at.
+ * @returns the type of whatever failed, so a caller cannot have one without
+ *   having reported something.
  */
 export function emitError(
   ctx: AnalysisContext,
   kind: DiagnosticKind,
   tokenId: number,
   relatedSpans?: readonly RelatedSpan[],
-): void {
+): Semantics.ErrorType {
   pushDiagnostic(
     ctx,
     errorDiagnostic(kind, spanForToken(ctx, tokenId)),
     relatedSpans,
   );
+  return ALREADY_REPORTED;
 }
 
 export function emitWarning(

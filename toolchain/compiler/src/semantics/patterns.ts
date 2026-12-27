@@ -1,7 +1,7 @@
-import { isIntegerType, typesEqual } from "./type-equality.js";
+import { isIntegerType, typesAgree } from "./type-equality.js";
 import { substituteGenericType } from "./substitute.js";
 import { placeMutabilityViolation } from "./places.js";
-import { UNIT, describeType } from "./names.js";
+import { ALREADY_REPORTED, describeType } from "./names.js";
 import type {
   AnalysisContext,
   GenericBindings,
@@ -153,10 +153,6 @@ function coercePatternLiteral(
  * A literal or range pattern only ever matches values of its own type, so a
  * mismatch here can never match and is rejected rather than compiled into a
  * comparison that is statically false.
- *
- * A `UnitType` scrutinee is skipped: pattern position has no expression to
- * hand `isAmbiguousUnitExpr`, and the placeholder a failed scrutinee
- * analysis produces is far more common than a genuine `match ()`.
  */
 function checkPatternLiteralType(
   ctx: AnalysisContext,
@@ -164,8 +160,7 @@ function checkPatternLiteralType(
   scrutineeType: Semantics.Type,
   tokenId: number,
 ): void {
-  if (scrutineeType.kind === "UnitType") return;
-  if (typesEqual(literalType, scrutineeType)) return;
+  if (typesAgree(literalType, scrutineeType)) return;
   emitError(
     ctx,
     {
@@ -451,6 +446,11 @@ function resolvePatternFields<F extends { readonly type: Semantics.Type }>(
   scrutineeType: Semantics.Type,
   spec: PatternFieldSpec<F>,
 ): Option<ResolvedPatternFields<F>> {
+  // Bind every name the pattern introduces, so uses of them are not reported
+  // as unknown names.
+  if (scrutineeType.kind === "ErrorType" && scrutineeType.reported) {
+    return some({ fields: [], label: "", alreadyErrored: true });
+  }
   const variantFields = resolveEnumVariantForPattern(
     ctx,
     pattern,
@@ -511,6 +511,9 @@ export function analyzePattern(
     case "OrPattern":
       return orPattern(ctx, pattern, scrutineeType, defaultMode, rootMutable);
     case "PathPattern": {
+      if (scrutineeType.kind === "ErrorType" && scrutineeType.reported) {
+        return { ...pattern, kind: "WildcardPattern", type: scrutineeType };
+      }
       const enumDecl = resolveEnumDecl(ctx, scrutineeType);
       return isSome(enumDecl)
         ? analyzePathPattern(ctx, pattern, scrutineeType, enumDecl.value)
@@ -557,15 +560,16 @@ export function analyzePattern(
       // yet (no `Vec`/slice type exists - Slice 5), so only a fixed-length
       // `ArrayType` is promoted to real semantics here; anything else still
       // falls to the generic guardrail, unchanged.
-      return scrutineeType.kind !== "ArrayType"
-        ? analyzePatternGuardrail(ctx, pattern, scrutineeType)
-        : analyzeSlicePattern(
+      const arrayType = slicePatternArrayType(pattern, scrutineeType);
+      return isSome(arrayType)
+        ? analyzeSlicePattern(
             ctx,
             pattern,
-            scrutineeType,
+            arrayType.value,
             defaultMode,
             rootMutable,
-          );
+          )
+        : analyzePatternGuardrail(ctx, pattern, scrutineeType);
     }
     case "TuplePattern":
       return analyzePatternGuardrail(ctx, pattern, scrutineeType);
@@ -660,7 +664,7 @@ function analyzeRangePattern(
     ...pattern.end,
     literal: end,
   };
-  if (!typesEqual(start.type, end.type)) {
+  if (!typesAgree(start.type, end.type)) {
     emitError(
       ctx,
       {
@@ -785,7 +789,7 @@ function analyzeTupleStructPattern(
     analyzePattern(
       ctx,
       el,
-      fields[i]?.type ?? UNIT,
+      fields[i]?.type ?? ALREADY_REPORTED,
       defaultMode,
       effectiveRootMutable,
     ),
@@ -813,7 +817,7 @@ function analyzeStructPattern(
     const declared = declaredFields.find(
       (f) => f.name.text === field.name.text,
     );
-    const fieldType = declared?.type ?? UNIT;
+    const fieldType = declared?.type ?? ALREADY_REPORTED;
     if (declared === undefined && !alreadyErrored) {
       emitError(
         ctx,
@@ -863,6 +867,28 @@ function analyzeStructPattern(
     })),
     type: scrutineeType,
   };
+}
+
+/** The array a slice pattern destructures. An unresolved scrutinee stands in
+ * as an array of the pattern's own length, so its bindings still exist. */
+function slicePatternArrayType(
+  pattern: Parser.SlicePattern,
+  scrutineeType: Semantics.Type,
+): Option<Semantics.ArrayType> {
+  switch (scrutineeType.kind) {
+    case "ArrayType":
+      return some(scrutineeType);
+    case "ErrorType":
+      return scrutineeType.reported
+        ? some({
+            kind: "ArrayType",
+            elementType: scrutineeType,
+            length: pattern.elements.length,
+          })
+        : none();
+    default:
+      return none();
+  }
 }
 
 function analyzeSlicePattern(
@@ -1103,7 +1129,7 @@ function checkOrPatternConsistency(
       !b.byRef && b.mutable;
     const consistent = rest.every(
       (occ) =>
-        typesEqual(first.type, occ.type) &&
+        typesAgree(first.type, occ.type) &&
         localMutable(first) === localMutable(occ),
     );
     if (!consistent) {

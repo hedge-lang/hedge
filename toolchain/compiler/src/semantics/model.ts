@@ -351,12 +351,6 @@ export interface DeclGenerics {
 export interface GenericBinding {
   readonly type: Semantics.Type;
   readonly tokenId: number;
-  /** True for a binding that stands in for an already-diagnosed failure
-   * (`Self` outside a trait/impl, a structurally mismatched reference hop)
-   * rather than a real resolved type - a later real binding replaces it
-   * silently instead of conflicting against it, so one root-cause failure
-   * doesn't cascade into a second, unrelated-looking diagnostic. */
-  readonly isErrorPlaceholder?: boolean;
 }
 
 /** Bound as unification walks a call's arguments

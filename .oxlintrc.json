@@ -348,6 +348,20 @@
       }
     },
     {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts", "**/semantics/names.ts"],
+      "rules": { "hedge/error-type-source": "error" }
+    },
+    {
+      "files": ["toolchain/compiler/src/**/*.ts"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "**/semantics/traits/slots.ts",
+        "**/semantics/traits/solver.ts"
+      ],
+      "rules": { "hedge/no-strict-type-equality": "error" }
+    },
+    {
       "files": [
         "toolchain/compiler/src/parser/expression.ts",
         "toolchain/compiler/src/parser/item.ts",

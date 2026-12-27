@@ -558,9 +558,7 @@ export interface ArrayType extends AstNode {
  * `dyn Trait` - a trait object type naming the trait it stands for. Only
  * `Path Generics?` is accepted, not the bare-lifetime alternative a
  * `TraitBound` allows in a bound list (`T: 'a`) - `dyn 'a` is guardrail-
- * rejected at parse time, since a dyn type must name a trait. Witness
- * layout and dynamic dispatch are not implemented yet; semantic analysis
- * resolves this to the `UnitType` error-recovery placeholder.
+ * rejected at parse time, since a dyn type must name a trait.
  */
 export interface DynType extends AstNode {
   readonly kind: "DynType";

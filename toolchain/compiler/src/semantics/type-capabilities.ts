@@ -40,29 +40,11 @@ const INTEGER_KINDS: readonly Semantics.PrimitiveIntegerTypeKind[] = [
  * same scope-end disposal story every other move-only type does - see
  * `codegen/generator.ts`'s array-disposal helper.
  *
- * `UnitType` is `copy`: it covers both a genuine zero-sized unit value and
- * the ambiguous placeholder type hard-coded onto Slice-1-not-yet-implemented
- * constructs (`TupleExpression`, `IndexExpression`, `MethodCallExpression`,
- * `ReferenceExpression`, `RangeExpression`, see `isAmbiguousUnitExpr` in
- * `type-equality.ts`). None of those constructs' codegen emits a `[Symbol.
- * dispose]` method, so without this entry `recordDrops` (ownership/move-
- * check.ts) would mark a `let`-bound value of one of these kinds for
- * scope-end `using`, producing a runtime `TypeError` on drop.
- *
- * Note: `copy` also suppresses use-after-move tracking for these same
- * constructs (see `useOrMove` in ownership/move-check.ts, the only other
- * `copy` call site); a `let`-bound Tuple/Index/MethodCall/Reference/Range
- * value can now be aliased across bindings without a move diagnostic, and
- * since their codegen lowers to JS reference types (arrays/objects), two
- * such bindings share the same underlying value. A real per-construct move
- * semantics design is still Slice 4+ work; this is an accepted interim gap,
- * not an intentional design choice.
- *
- * `UnitType` is also `equality`: every unit value is trivially equal to
- * every other. This only matters for the genuine-unit-value bucket above -
- * `inferBinaryType` (operators.ts) already skips the capability check
- * entirely for the ambiguous-placeholder bucket via `isAmbiguousUnitExpr`,
- * so this entry doesn't change those constructs' behavior at all.
+ * `ErrorType` is `copy` for two reasons: an unresolved value used twice must
+ * not also report a use after move, and a non-empty tuple or a range, which
+ * have no type of their own yet, lower to values with no `[Symbol.dispose]`,
+ * so a scope-end `using` on one would throw. Two bindings can therefore alias
+ * one tuple without a move diagnostic until those constructs get real types.
  */
 const TYPE_CAPABILITIES: ReadonlyMap<
   string,
@@ -73,9 +55,9 @@ const TYPE_CAPABILITIES: ReadonlyMap<
   ["PrimitiveStringType", new Set(["equality", "copy"])],
   ["PrimitiveF32Type", new Set(["equality", "ordering", "arithmetic", "copy"])],
   ["PrimitiveF64Type", new Set(["equality", "ordering", "arithmetic", "copy"])],
-  // Every unit value is trivially equal to every other, matching Rust's own
-  // `()` (which implements `PartialEq`/`Eq` unconditionally).
+  // Every unit value is trivially equal to every other.
   ["UnitType", new Set(["equality", "copy"])],
+  ["ErrorType", new Set(["copy"])],
   // A reference is always Copy, regardless of what it points to - copying
   // `&T`/`&mut T` duplicates the reference itself (a pointer), never the
   // referent, and never changes ownership of the underlying value. Without

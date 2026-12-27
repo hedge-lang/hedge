@@ -334,6 +334,7 @@ function typeIsAbstract(type: Semantics.Type): boolean {
       return type.typeArguments.some(typeIsAbstract);
     case "FunctionType":
     case "UnitType":
+    case "ErrorType":
     case "DynType":
     case "PrimitiveI8Type":
     case "PrimitiveI16Type":

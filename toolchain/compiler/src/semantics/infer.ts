@@ -1,6 +1,5 @@
 import { validateSlice1Type } from "./types/validate.js";
-import { isSelfType } from "./types/resolve.js";
-import { isErrorRecoveryUnitValue, typesEqual } from "./type-equality.js";
+import { mentionsErrorType, typesAgree } from "./type-equality.js";
 import {
   bindingOrDefault,
   genericParamNameAt,
@@ -10,7 +9,12 @@ import {
   substituteGenericType,
   withTypeArguments,
 } from "./substitute.js";
-import { calleeName, describeType, isNominalType } from "./names.js";
+import {
+  ALREADY_REPORTED,
+  calleeName,
+  describeType,
+  isNominalType,
+} from "./names.js";
 import type {
   AnalysisContext,
   DeclGenerics,
@@ -39,11 +43,7 @@ export function placeholderBindUnbound(
 ): void {
   for (const name of names) {
     if (bindings.has(name)) continue;
-    bindings.set(name, {
-      type: { kind: "UnitType", tokenId },
-      tokenId,
-      isErrorPlaceholder: true,
-    });
+    bindings.set(name, { type: ALREADY_REPORTED, tokenId });
   }
 }
 
@@ -79,11 +79,11 @@ function unifyBareGenericParam(
     "unifyGenericParam called on a non-generic NamedType",
   );
   const existing = bindings.get(name);
-  if (existing === undefined || existing.isErrorPlaceholder) {
+  if (existing === undefined || mentionsErrorType(existing.type)) {
     bindings.set(name, { type: actualType, tokenId });
     return { kind: "Bound" };
   }
-  return typesEqual(existing.type, actualType)
+  return typesAgree(existing.type, actualType)
     ? { kind: "Bound" }
     : {
         kind: "Conflict",
@@ -99,6 +99,15 @@ export function unifyGenericParam(
   genericNames: ReadonlySet<string>,
   bindings: GenericBindings,
 ): UnifyOutcome {
+  if (actualType.kind === "ErrorType") {
+    placeholderBindUnresolvedGenericParam(
+      declaredType,
+      tokenId,
+      genericNames,
+      bindings,
+    );
+    return { kind: "Bound" };
+  }
   if (declaredType.kind === "NamedType") {
     return unifyBareGenericParam(
       declaredType.path,
@@ -189,7 +198,7 @@ function unifyNominalTypeArguments(
     const actualArg = actualArgs[i];
     if (declaredArg === undefined || actualArg === undefined) continue;
     if (!involvesGenericParam(declaredArg, genericNames)) {
-      if (!typesEqual(declaredArg, actualArg)) return { kind: "Mismatch" };
+      if (!typesAgree(declaredArg, actualArg)) return { kind: "Mismatch" };
       continue;
     }
     const outcome = unifyGenericParam(
@@ -224,11 +233,7 @@ function bindMismatchedReferentPlaceholder(
   }
   const name = nested.path.segments[0];
   if (name !== undefined && genericNames.has(name) && !bindings.has(name)) {
-    bindings.set(name, {
-      type: { kind: "UnitType", tokenId },
-      tokenId,
-      isErrorPlaceholder: true,
-    });
+    bindings.set(name, { type: ALREADY_REPORTED, tokenId });
   }
 }
 
@@ -249,11 +254,7 @@ export function placeholderBindUnresolvedGenericParam(
 ): void {
   const name = genericParamNameAt(declaredType, genericNames);
   if (name !== undefined && !bindings.has(name)) {
-    bindings.set(name, {
-      type: { kind: "UnitType", tokenId },
-      tokenId,
-      isErrorPlaceholder: true,
-    });
+    bindings.set(name, { type: ALREADY_REPORTED, tokenId });
   }
 }
 
@@ -308,11 +309,6 @@ export function seedTurbofishBindings(
     bindings.set(paramName, {
       type: validateSlice1Type(ctx, argType, argType.tokenId),
       tokenId: argType.tokenId,
-      // `Self` outside a trait/impl already reports its own diagnostic
-      // (validateSlice1Type, above) and resolves to the UnitType
-      // error-recovery placeholder - marked so a real argument later in
-      // the same call isn't wrongly reported as conflicting with it.
-      isErrorPlaceholder: isSelfType(argType),
     });
   });
 }
@@ -361,7 +357,6 @@ export function seedTurbofishBindingsFromArgs(
     bindings.set(paramName, {
       type: validateSlice1Type(ctx, argType, argType.tokenId),
       tokenId: argType.tokenId,
-      isErrorPlaceholder: isSelfType(argType),
     });
   });
 }
@@ -405,8 +400,8 @@ export function seedConstructionExpectedType(
 
 /** Resolves each declared generic parameter's final type argument from
  * `bindings`, falling back to its own default, or emits
- * `SemCannotInferGenericParam` and substitutes the error-recovery
- * `UnitType` placeholder for a parameter neither bound nor defaulted - so a
+ * `SemCannotInferGenericParam` and substitutes
+ * `ErrorType` for a parameter neither bound nor defaulted - so a
  * construction with no binding source at all for some parameter (no
  * argument, no turbofish, no outer expected type) is a real diagnostic
  * rather than a silently under-specified type. Shared by
@@ -427,8 +422,11 @@ export function resolveOrReportGenericTypeArguments(
       tokenId,
     );
     if (binding !== undefined) return binding.type;
-    emitError(ctx, { kind: "SemCannotInferGenericParam", paramName }, tokenId);
-    return { kind: "UnitType", tokenId };
+    return emitError(
+      ctx,
+      { kind: "SemCannotInferGenericParam", paramName },
+      tokenId,
+    );
   });
 }
 
@@ -509,7 +507,7 @@ export function seedExpectedReturnType(
  * contributes no binding either way, substituting whatever is already known
  * into its own type and leaving `T` for the ordinary "cannot infer" check to
  * catch if nothing else ever binds it. */
-function ambiguousEmptyArrayArg(
+export function emptyArrayArg(
   declaredType: Semantics.Type,
   arg: Semantics.Expression,
   substituted: Semantics.Type,
@@ -523,65 +521,6 @@ function ambiguousEmptyArrayArg(
     return undefined;
   }
   return { ...arg, type: substituted };
-}
-
-/** An array literal whose element (list-form: any element; repeat-form: the
- * repeated value) already failed its own analysis carries the `UnitType`
- * error-recovery placeholder as that element's type, not a genuine unit
- * value - see `isAmbiguousUnitExpr`. Unifying the array's own type against
- * `T` would wrongly bind `T` to `()`, or wrongly conflict against an
- * already-bound `T`, cascading a second diagnostic off the element's own
- * already-reported error - the same cascade `checkPositionalCallArgs`'s own
- * top-level gate already avoids for a bare ambiguous argument, generalized
- * to one nested inside an array. Returns `arg` unchanged (contributing no
- * binding) when detected, `undefined` otherwise. */
-function arrayArgWithAmbiguousElement(
-  ctx: AnalysisContext,
-  arg: Semantics.Expression,
-): Semantics.Expression | undefined {
-  const isAmbiguous = (element: Semantics.Expression): boolean =>
-    isErrorRecoveryUnitValue(ctx, element);
-  if (arg.kind === "ArrayExpression" && arg.elements.some(isAmbiguous)) {
-    return arg;
-  }
-  if (arg.kind === "ArrayRepeatExpression" && isAmbiguous(arg.value)) {
-    return arg;
-  }
-  return undefined;
-}
-
-/** Tries each array-argument special case in turn - an ambiguous
- * (error-recovery) element, then an ambiguous empty array - returning the
- * first match's replacement `arg`, or `undefined` if neither applies.
- * Combined into one call so `checkGenericPositionalArg` only needs a single
- * early-return branch for both.
- *
- * The two cases bind differently, deliberately: an ambiguous element's own
- * error is already fully reported, so `T` gets an error-placeholder binding
- * here (`placeholderBindUnresolvedGenericParam`, which covers a bare-name
- * declared type too, unlike `bindMismatchedReferentPlaceholder`) to stop a
- * downstream "cannot infer" check from cascading a second, unrelated
- * diagnostic when this array is `T`'s only occurrence. An empty array
- * genuinely carries no information at all - it contributes no binding, so a
- * later occurrence can still legitimately supply one. */
-export function specialArrayArg(
-  ctx: AnalysisContext,
-  declaredType: Semantics.Type,
-  arg: Semantics.Expression,
-  substituted: Semantics.Type,
-  genericNames: ReadonlySet<string>,
-  bindings: GenericBindings,
-): Semantics.Expression | undefined {
-  if (arrayArgWithAmbiguousElement(ctx, arg) !== undefined) {
-    placeholderBindUnresolvedGenericParam(
-      declaredType,
-      arg.tokenId,
-      genericNames,
-      bindings,
-    );
-    return arg;
-  }
-  return ambiguousEmptyArrayArg(declaredType, arg, substituted);
 }
 
 /** The `ArrayExpression` (list-form) case of `coerceArrayLiteralArg` below:

@@ -324,6 +324,7 @@ export type DiagnosticKind =
       readonly offender: string;
     }
   | { readonly kind: "SemQualifiedTypePathsUnsupported" }
+  | { readonly kind: "SemQualifiedPathsUnsupported" }
   | { readonly kind: "SemDropImplForEnumUnsupported" }
   | { readonly kind: "SemInherentImplOnPrimitive"; readonly typeName: string }
   | { readonly kind: "SemGenericTypeParamNoArguments"; readonly name: string }
@@ -479,6 +480,7 @@ export type DiagnosticKind =
   | { readonly kind: "SemCannotDereferenceNonReference" }
   | { readonly kind: "SemCannotIndexNonArray"; readonly found: string }
   | { readonly kind: "SemFieldAccessOnNonStruct" }
+  | { readonly kind: "SemNotCallable"; readonly found: string }
   | { readonly kind: "SemStructHasNamedFields"; readonly structName: string }
   | {
       readonly kind: "SemUnitStructCannotUseParens";
@@ -808,6 +810,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemOperatorOutputMustBeSelf", "HEDGE-TRAIT-009"],
   ["SemOperatorRhsMustBeSelf", "HEDGE-TRAIT-010"],
   ["SemQualifiedTypePathsUnsupported", "HEDGE-UNSUPPORTED-001"],
+  ["SemQualifiedPathsUnsupported", "HEDGE-UNSUPPORTED-001"],
   ["SemDropImplForEnumUnsupported", "HEDGE-UNSUPPORTED-001"],
   ["SemInherentImplOnPrimitive", "HEDGE-TRAIT-011"],
   ["SemGenericTypeParamNoArguments", "HEDGE-UNSUPPORTED-001"],
@@ -860,6 +863,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemCannotDereferenceNonReference", "HEDGE-TYPE-007"],
   ["SemCannotIndexNonArray", "HEDGE-TYPE-007"],
   ["SemFieldAccessOnNonStruct", "HEDGE-TYPE-007"],
+  ["SemNotCallable", "HEDGE-TYPE-007"],
   ["SemStructHasNamedFields", "HEDGE-TYPE-008"],
   ["SemUnitStructCannotUseParens", "HEDGE-TYPE-008"],
   ["SemFieldProvidedForUnitStruct", "HEDGE-TYPE-008"],

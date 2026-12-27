@@ -50,8 +50,14 @@ Encode what can be mechanical, so tooling enforces the standard where possible:
 - **No building a node of one AST by spreading a node of another**
   (`{ ...parserNode, type }`). It depends on structural typing; name the fields.
   Existing instances are debt to remove, not precedent.
+- **A failed type has a reported error behind it.** Take the `ErrorType` that
+  `emitError` returns. The named constants in `semantics/names.ts` are the only
+  other source, and each says why nothing is reported at that point. Compare
+  types with `typesAgree`; `typesEqual` is only for choosing an impl or an
+  identity.
 
-The first three are enforced by oxlint.
+All but the "one entry module" and "no building a node" rules are enforced by
+oxlint.
 
 ## Rationale
 

@@ -36,6 +36,7 @@ import {
   some,
   unwrapSomeOr,
 } from "../../option.js";
+import { typesAgree } from "../type-equality.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
 
@@ -120,7 +121,7 @@ export function recordDefaultMethodTarget(
  * a blanket impl's bare `T` resolves to the same abstract `NamedType` a
  * declared generic parameter always does (see `ProjectionType`'s own doc
  * comment), and a concrete impl's target resolves through the same
- * `resolveSlice1Type` a field/param/return type reference would, so its own
+ * `validateSlice1Type` a field/param/return type reference would, so its own
  * type arguments (`Pair<i32>`) carry through to `Self` instead of collapsing
  * to the struct's bare declaration identity - needed for `recordImplMethodTarget`/
  * `recordDropImpl`'s own per-instantiation codegen identity, not just method
@@ -129,12 +130,8 @@ export function recordDefaultMethodTarget(
 export function resolveImplSelfTargetType(
   ctx: AnalysisContext,
   item: Parser.ImplDecl,
-  shallow: Semantics.ImplDecl,
 ): Semantics.Type {
-  if (!isSome(shallow.targetTypeName)) {
-    return { kind: "UnitType", tokenId: shallow.tokenId };
-  }
-  return resolveSlice1Type(ctx, item.type, item.type.tokenId);
+  return validateSlice1Type(ctx, item.type, item.type.tokenId);
 }
 
 export function checkFunctionReturnType(
@@ -144,7 +141,7 @@ export function checkFunctionReturnType(
   suppressMismatch: boolean,
 ): Semantics.Block {
   if (!isSome(body.trailingExpression)) {
-    if (expectedReturnType.kind !== "UnitType") {
+    if (!typesAgree(expectedReturnType, UNIT)) {
       emitError(
         ctx,
         {

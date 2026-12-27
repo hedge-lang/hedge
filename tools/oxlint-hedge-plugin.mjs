@@ -167,6 +167,43 @@ export default {
         };
       },
     },
+    "error-type-source": {
+      create(context) {
+        return {
+          ObjectExpression(node) {
+            const isErrorType = node.properties.some(
+              (property) =>
+                property.type === "Property" &&
+                property.key.name === "kind" &&
+                property.value.type === "Literal" &&
+                property.value.value === "ErrorType",
+            );
+            if (isErrorType) {
+              context.report({
+                node,
+                message:
+                  "Use the ErrorType that emitError returns, or a named constant from semantics/names.ts that says why nothing is reported here.",
+              });
+            }
+          },
+        };
+      },
+    },
+    "no-strict-type-equality": {
+      create(context) {
+        return {
+          ImportSpecifier(node) {
+            if (node.imported.name === "typesEqual") {
+              context.report({
+                node,
+                message:
+                  "Use typesAgree, which accepts a type that already failed to resolve. typesEqual is for picking an impl or an identity.",
+              });
+            }
+          },
+        };
+      },
+    },
     "no-type-assertion": {
       create(context) {
         return {

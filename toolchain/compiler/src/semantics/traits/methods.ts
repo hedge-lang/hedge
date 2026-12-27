@@ -1003,12 +1003,12 @@ function resolveAssociatedCallMethod(
   const method = findAssociatedItem(ctx, resolved, name);
   if (method === undefined) {
     if (resolved.kind === "type" && resolved.isEnum) return none();
-    emitError(
+    const type = emitError(
       ctx,
       { kind: "SemNoAssociatedItem", name, typeName: resolved.bareName },
       call.tokenId,
     );
-    return some({ type: { kind: "UnitType", tokenId: call.tokenId }, args });
+    return some({ type, args });
   }
   if (resolved.kind === "trait" && isSome(method.receiver)) {
     checkUfcsReceiverImplementsTrait(
@@ -1040,14 +1040,13 @@ export function analyzeAssociatedItemPath(
     kind: "PathExpression",
     tokenId: path.tokenId,
     path: path.path,
-    type: constType ?? { kind: "UnitType", tokenId: path.tokenId },
+    type:
+      constType ??
+      emitError(
+        ctx,
+        { kind: "SemNoAssociatedItem", name, typeName: resolved.bareName },
+        path.tokenId,
+      ),
   };
-  if (constType === undefined) {
-    emitError(
-      ctx,
-      { kind: "SemNoAssociatedItem", name, typeName: resolved.bareName },
-      path.tokenId,
-    );
-  }
   return some(semanticPath);
 }

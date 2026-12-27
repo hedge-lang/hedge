@@ -1328,7 +1328,6 @@ describe("semantic analysis", (): void => {
       );
       expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
         "array length must be a compile-time constant expression",
-        "type mismatch: explicit annotation does not match initializer type",
       ]);
     });
 
@@ -1844,15 +1843,14 @@ describe("semantic analysis", (): void => {
       expect(diagnostics[0].code).toBe("HEDGE-NAME-001");
     });
 
-    it("does not cascade into a third diagnostic when a struct field borrows an unresolved name, on top of the name-resolution and field-type-mismatch diagnostics", (): void => {
+    it("reports only the unknown name when a struct field borrows it", (): void => {
       const { diagnostics } = diagnose(`
         struct S { f: &i32 }
         fn make() -> S { S { f: &missing_name } }
       `);
-      expect(diagnostics).toHaveLength(2);
-      expect(diagnostics.every((d) => d.code !== "HEDGE-LIFETIME-002")).toBe(
-        true,
-      );
+      expect(diagnostics.map((d) => messageOf(d))).toEqual([
+        'Cannot find name "missing_name" in this scope.',
+      ]);
     });
 
     it.fails(

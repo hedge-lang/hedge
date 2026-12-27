@@ -12,7 +12,12 @@ import {
 } from "./resolve.js";
 import { resolveAssociatedTypeViaSupertrait } from "../traits/solver.js";
 import { withTypeArguments } from "../substitute.js";
-import { bareTypeName, describeType, namedTypeToPrimitive } from "../names.js";
+import {
+  ALREADY_REPORTED,
+  bareTypeName,
+  describeType,
+  namedTypeToPrimitive,
+} from "../names.js";
 import type {
   AnalysisContext,
   ConstEntry,
@@ -275,8 +280,7 @@ function emitUnsupportedQualifiedPath(
   ctx: AnalysisContext,
   tokenId: number,
 ): Semantics.Type {
-  emitError(ctx, { kind: "SemQualifiedTypePathsUnsupported" }, tokenId);
-  return { kind: "UnitType", tokenId };
+  return emitError(ctx, { kind: "SemQualifiedTypePathsUnsupported" }, tokenId);
 }
 
 /** `Self::assocName`, resolved against whichever trait or impl body is open
@@ -291,8 +295,7 @@ function validateSelfProjection(
 ): Semantics.Type {
   const self = currentSelfContext(ctx);
   if (self === undefined) {
-    emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
-    return { kind: "UnitType", tokenId };
+    return emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
   }
   if (self.kind === "Impl") {
     return validateSelfProjectionInImpl(ctx, self, assocName, tokenId);
@@ -393,16 +396,18 @@ function validateNamedType(
     return validateProjectionType(ctx, type, tokenId);
   }
   if (type.path.segments.length !== 1) {
-    emitError(ctx, { kind: "SemQualifiedTypePathsUnsupported" }, tokenId);
-    return { kind: "UnitType", tokenId };
+    return emitError(
+      ctx,
+      { kind: "SemQualifiedTypePathsUnsupported" },
+      tokenId,
+    );
   }
   const name = type.path.segments[0];
   assert(name !== undefined, "Name segment missing");
   if (name === "Self") {
     const self = currentSelfContext(ctx);
     if (self === undefined) {
-      emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
-      return { kind: "UnitType", tokenId };
+      return emitError(ctx, { kind: "SemSelfOutsideTraitOrImpl" }, tokenId);
     }
     return self.kind === "Impl"
       ? self.targetType
@@ -414,8 +419,11 @@ function validateNamedType(
   }
   if (isDeclaredGenericParam(ctx, name)) {
     if (type.typeArguments.length > 0) {
-      emitError(ctx, { kind: "SemGenericTypeParamNoArguments", name }, tokenId);
-      return { kind: "UnitType", tokenId };
+      return emitError(
+        ctx,
+        { kind: "SemGenericTypeParamNoArguments", name },
+        tokenId,
+      );
     }
     return resolveDeclaredGenericParam(ctx, name, tokenId, type.path);
   }
@@ -441,8 +449,7 @@ function validateNamedType(
           );
     return withTypeArguments(resolved, typeArguments);
   }
-  emitError(ctx, { kind: "SemCannotFindType", name }, tokenId);
-  return { kind: "UnitType", tokenId };
+  return emitError(ctx, { kind: "SemCannotFindType", name }, tokenId);
 }
 
 /**
@@ -474,9 +481,9 @@ function validateReferenceToArrayType(
     // entirely and validates unconditionally, matching plain array
     // validation.
     if (!isSome(foldArrayLength(ctx, arrayReferent.length))) {
-      return { kind: "UnitType", tokenId };
+      return ALREADY_REPORTED;
     }
-    emitError(
+    return emitError(
       ctx,
       {
         kind: "SemGenericArrayElementBehindReference",
@@ -484,7 +491,6 @@ function validateReferenceToArrayType(
       },
       tokenId,
     );
-    return { kind: "UnitType", tokenId };
   }
   const elementType = validateSlice1Type(
     ctx,
@@ -499,7 +505,7 @@ function validateReferenceToArrayType(
         mutable: type.mutable,
         referent: { kind: "ArrayType", elementType, length: length.value },
       }
-    : { kind: "UnitType", tokenId };
+    : ALREADY_REPORTED;
 }
 
 export function validateSlice1Type(
@@ -532,7 +538,7 @@ export function validateSlice1Type(
       const length = foldArrayLength(ctx, type.length);
       return isSome(length)
         ? { kind: "ArrayType", elementType, length: length.value }
-        : { kind: "UnitType", tokenId };
+        : ALREADY_REPORTED;
     }
     case "DynType":
       return validateDynType(ctx, type, tokenId);
@@ -554,22 +560,20 @@ function validateDynType(
     const namesSomethingElse =
       isSome(namedTypeToPrimitive(bareName)) ||
       lookupStructOrEnumType(ctx, bareName) !== undefined;
-    emitError(
+    return emitError(
       ctx,
       namesSomethingElse
         ? { kind: "SemNameIsNotATrait", name: bareName }
         : { kind: "SemCannotFindTrait", name: bareName },
       tokenId,
     );
-    return { kind: "UnitType", tokenId };
   }
   if (isSome(registered.notObjectSafe)) {
-    emitError(
+    return emitError(
       ctx,
       notObjectSafeKind(bareName, registered.notObjectSafe.value),
       tokenId,
     );
-    return { kind: "UnitType", tokenId };
   }
   return { kind: "DynType", tokenId, traitId };
 }
@@ -616,6 +620,7 @@ export function foldWidthOf(type: Semantics.Type): Option<FoldWidth> {
     case "PrimitiveStringType":
     case "NamedType":
     case "UnitType":
+    case "ErrorType":
     case "StructType":
     case "EnumType":
     case "FunctionType":
@@ -888,7 +893,7 @@ export function analyzeConstReference(
           path.tokenId,
         ),
       )
-    : some({ ...path, type: { kind: "UnitType", tokenId: path.tokenId } });
+    : some({ ...path, type: ALREADY_REPORTED });
 }
 
 /**

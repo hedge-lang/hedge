@@ -3,6 +3,7 @@ import { resolveTraitBound } from "./traits/solver.js";
 import { traitMethodSet } from "./traits/methods.js";
 import { placeMutabilityViolation } from "./places.js";
 import {
+  NO_TYPE_YET,
   bareTypeName,
   describeType,
   isNominalType,
@@ -12,6 +13,7 @@ import type { AnalysisContext } from "./model.js";
 import type { DowncastForm } from "./facts.js";
 import { emitError } from "./context.js";
 import { type Option, isSome, none, some } from "../option.js";
+import { mentionsErrorType } from "./type-equality.js";
 import { assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
 import type * as Semantics from "./ast.js";
@@ -68,12 +70,11 @@ function downcastReceiverKind(form: DowncastForm): Semantics.MethodReceiver {
 function preludeOptionOf(
   ctx: AnalysisContext,
   payload: Semantics.Type,
-  tokenId: number,
 ): Semantics.Type {
   const optionType = ctx.frames[0]?.enums.get("Option")?.type;
   return optionType?.kind === "EnumType"
     ? { ...optionType, typeArguments: [payload] }
-    : { kind: "UnitType", tokenId };
+    : NO_TYPE_YET;
 }
 
 /** Trailing `$`s keep the field from colliding with a trait method of the
@@ -142,8 +143,7 @@ function checkDowncastTarget(
   traitId: string,
   target: Semantics.Type,
 ): void {
-  const [written] = expression.typeArguments;
-  if (target.kind === "UnitType" && written?.kind !== "UnitType") return;
+  if (mentionsErrorType(target)) return;
   if (isGenericDowncastTarget(target)) {
     emitError(
       ctx,
@@ -274,7 +274,7 @@ export function tryAnalyzeDowncast(
   const payload = downcastPayloadType(form, target, expression.tokenId);
   return some({
     ...base,
-    type: preludeOptionOf(ctx, payload, expression.tokenId),
+    type: preludeOptionOf(ctx, payload),
     receiverKind: some(downcastReceiverKind(form)),
   });
 }

@@ -1,6 +1,6 @@
 import { analyzeAssociatedItemPath } from "./traits/methods.js";
 import { constructionResultType } from "./substitute.js";
-import { UNIT } from "./names.js";
+import { NO_TYPE_YET } from "./names.js";
 import type {
   AnalysisContext,
   DeclGenerics,
@@ -108,17 +108,21 @@ function analyzeEnumVariantPathConstruction(
   if (enumName === "Self") return none();
   const enumDecl = lookupEnum(ctx, enumName);
   if (enumDecl === undefined) {
-    emitError(ctx, { kind: "SemCannotFindEnum", name: enumName }, path.tokenId);
-    return some({ ...path, type: UNIT });
+    const type = emitError(
+      ctx,
+      { kind: "SemCannotFindEnum", name: enumName },
+      path.tokenId,
+    );
+    return some({ ...path, type });
   }
   const variant = enumDecl.variants.find((v) => v.name.text === variantName);
   if (variant === undefined) {
-    emitError(
+    const type = emitError(
       ctx,
       { kind: "SemNoVariantOnEnum", variant: variantName, enumName },
       path.tokenId,
     );
-    return some({ ...path, type: enumDecl.type });
+    return some({ ...path, type });
   }
   if (isSome(variant.body)) return none();
   return some({
@@ -144,13 +148,19 @@ export function analyzePath(
     );
     if (isSome(construction)) return construction.value;
   }
-  // Multi-segment paths (modules, associated items) are a later slice.
-  if (segments.length !== 1) {
-    return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+  if (segments.length > 2) {
+    const type = emitError(
+      ctx,
+      { kind: "SemQualifiedPathsUnsupported" },
+      path.tokenId,
+    );
+    return { ...path, type };
   }
-  const name = segments[0];
-  if (name === undefined) {
-    return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+  // A tuple or struct variant named without its fields, or an abstract
+  // `Self::NAME`.
+  const [name] = segments;
+  if (segments.length !== 1 || name === undefined) {
+    return { ...path, type: NO_TYPE_YET };
   }
   const resolvedType = resolve(ctx, name);
   if (isSome(resolvedType)) {
@@ -169,6 +179,6 @@ export function analyzePath(
     name === "self"
       ? { kind: "SemSelfWithoutReceiver" }
       : { kind: "SemCannotFindName", name };
-  emitError(ctx, unresolvedKind, path.tokenId);
-  return { ...path, type: { kind: "UnitType", tokenId: path.tokenId } };
+  const type = emitError(ctx, unresolvedKind, path.tokenId);
+  return { ...path, type };
 }

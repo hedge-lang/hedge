@@ -37,17 +37,12 @@ import {
 } from "../types/validate.js";
 import {
   declaredAssociatedTypeNames,
-  isSelfType,
   mergedGenericScope,
   resolveBoundNames,
   resolveSelfAwareName,
   toMethodReceiver,
 } from "../types/resolve.js";
-import {
-  isAmbiguousUnitExpr,
-  isErrorRecoveryUnitValue,
-  typesEqual,
-} from "../type-equality.js";
+import { mentionsErrorType, typesAgree } from "../type-equality.js";
 import { hasCapability } from "../type-capabilities.js";
 import {
   analyzeAssociatedCall,
@@ -101,6 +96,8 @@ import {
   unaryNotResultType,
 } from "../operators.js";
 import {
+  ALREADY_REPORTED,
+  NO_TYPE_YET,
   UNIT,
   USIZE_TYPE,
   analyzeIdentifier,
@@ -343,7 +340,7 @@ function analyzeImplDecl(
 ): Semantics.ImplDecl {
   const shallow = buildImplDecl(item);
   pushGenericParams(ctx, item.generics, item.whereClause);
-  const targetType = resolveImplSelfTargetType(ctx, item, shallow);
+  const targetType = resolveImplSelfTargetType(ctx, item);
   popGenericParams(ctx);
   checkNoInherentImplOnPrimitive(ctx, item, shallow, targetType);
   // Reuses the coherence prepass's own already-resolved trait-argument
@@ -595,17 +592,7 @@ function analyzeMatchExpression(
     ),
   );
 
-  // A `UnitType` scrutinee is ambiguous (see `isAmbiguousUnitExpr`'s doc
-  // comment): it's either a genuine unit value or the error-recovery
-  // placeholder for an already-diagnosed failure (an unresolved name, a
-  // failed arithmetic operand, ...). Skipping both checks in the
-  // placeholder case avoids piling a second, spurious "non-exhaustive"
-  // diagnostic on top of whatever already failed to resolve the scrutinee.
-  // Checked against the raw `scrutineeType`, not `effectiveType` - a
-  // reference-wrapped scrutinee is never itself the `UnitType` placeholder
-  // (it would be a `ReferenceType`), so unwrapping first couldn't change
-  // this check's outcome, only its own doesn't-apply-here type.
-  if (!(scrutineeType.kind === "UnitType" && isAmbiguousUnitExpr(scrutinee))) {
+  if (!mentionsErrorType(scrutineeType)) {
     checkUnreachableArms(ctx, arms);
     checkMatchExhaustiveness(ctx, matchExpr, arms, effectiveType);
   }
@@ -629,24 +616,16 @@ function analyzeMatchExpression(
     return { ...matchExpr, scrutinee, arms, type: expected };
   }
 
-  let resultType: Semantics.Type = {
-    kind: "UnitType",
-    tokenId: matchExpr.tokenId,
-  };
-  for (const arm of arms) {
-    const armType = getType(arm.body);
-    if (armType.kind === "UnitType") continue;
-    if (resultType.kind === "UnitType") {
-      resultType = armType;
-      continue;
-    }
-    if (!typesEqual(resultType, armType)) {
-      emitError(ctx, { kind: "SemMatchArmsIncompatible" }, matchExpr.tokenId);
-      break;
-    }
+  const armTypes = arms.map((arm) => getType(arm.body));
+  const type =
+    armTypes.find((armType) => !mentionsErrorType(armType)) ??
+    armTypes[0] ??
+    UNIT;
+  if (!armTypes.every((armType) => typesAgree(type, armType))) {
+    emitError(ctx, { kind: "SemMatchArmsIncompatible" }, matchExpr.tokenId);
   }
 
-  return { ...matchExpr, scrutinee, arms, type: resultType };
+  return { ...matchExpr, scrutinee, arms, type };
 }
 
 // eslint-disable-next-line complexity -- Routing function over the full Item union
@@ -871,25 +850,18 @@ function analyzeLetStatement(
   // Resolved once up front (rather than only after the initializer, as
   // every other branch below still effectively did) so a call initializer
   // can seed it into its own unification before argument-driven inference
-  // runs - see `analyzeCall`'s `expectedType` parameter. Bundled with
-  // `isSelf` so every use site below carries both in lockstep, rather than
-  // separately re-checking `isSome(statement.type)` alongside
-  // `isSome(annotation)` to prove they agree.
-  const annotation: Option<{
-    readonly type: Semantics.Type;
-    readonly isSelf: boolean;
-  }> = mapSome(statement.type, (type) => ({
-    type: validateSlice1Type(ctx, type, statement.tokenId),
-    isSelf: isSelfType(type),
-  }));
+  // runs - see `analyzeCall`'s `expectedType` parameter.
+  const annotation = mapSome(statement.type, (type) =>
+    validateSlice1Type(ctx, type, statement.tokenId),
+  );
   const analyzedInitializer: Option<Semantics.Expression> = mapSome(
     statement.initializer,
     (initializer) =>
       checkExpression(
         ctx,
         initializer,
-        isSome(annotation) && !annotation.value.isSelf
-          ? { kind: "HasType", type: annotation.value.type }
+        isSome(annotation)
+          ? { kind: "HasType", type: annotation.value }
           : { kind: "None" },
       ),
   );
@@ -902,28 +874,29 @@ function analyzeLetStatement(
       const { expr, mismatch } = reconcileExpressionType(
         ctx,
         analyzedInitializer.value,
-        annotation.value.type,
+        annotation.value,
         statement.tokenId,
       );
       coercedInitializer = some(expr);
-      if (mismatch && !annotation.value.isSelf) {
+      if (mismatch) {
         emitError(ctx, { kind: "SemLetAnnotationMismatch" }, statement.tokenId);
       }
-      bindingType = annotation.value.type;
+      bindingType = annotation.value;
     } else if (
       analyzedInitializer.value.kind === "ArrayExpression" &&
       analyzedInitializer.value.elements.length === 0
     ) {
-      emitError(
+      const elementType = emitError(
         ctx,
         { kind: "SemCannotInferEmptyArrayElementType" },
         statement.tokenId,
       );
+      bindingType = { kind: "ArrayType", elementType, length: 0 };
     }
   } else if (isSome(annotation)) {
-    bindingType = annotation.value.type;
+    bindingType = annotation.value;
   } else {
-    bindingType = { kind: "UnitType", tokenId: statement.tokenId };
+    bindingType = NO_TYPE_YET;
   }
 
   if (
@@ -974,7 +947,9 @@ function checkExpression(
   expr: Parser.Expression,
   expectation: Expectation,
 ): Semantics.Expression {
-  if (expectation.kind === "None") return analyzeExpression(ctx, expr);
+  if (expectation.kind === "None" || mentionsErrorType(expectation.type)) {
+    return analyzeExpression(ctx, expr);
+  }
   const type = expectation.type;
   switch (expr.kind) {
     case "CallExpression":
@@ -1087,10 +1062,6 @@ function analyzeMethodCallExpression(
 ): Semantics.MethodCallExpression {
   const receiver = analyzeExpression(ctx, expression.receiver);
   const args = expression.arguments.map((arg) => analyzeExpression(ctx, arg));
-  const unit: Semantics.Type = {
-    kind: "UnitType",
-    tokenId: expression.tokenId,
-  };
   const base: Semantics.MethodCallExpression = {
     ...expression,
     receiver,
@@ -1099,7 +1070,7 @@ function analyzeMethodCallExpression(
       type: { kind: "UnitType", tokenId: expression.method.tokenId },
     },
     arguments: args,
-    type: unit,
+    type: ALREADY_REPORTED,
     receiverKind: none(),
   };
   // A shared borrow is transparent for method lookup; look through it (and
@@ -1110,9 +1081,7 @@ function analyzeMethodCallExpression(
     receiver.type.kind === "ReferenceType"
       ? receiver.type.referent
       : receiver.type;
-  if (lookupType.kind === "UnitType" && isAmbiguousUnitExpr(receiver)) {
-    return base;
-  }
+  if (lookupType.kind === "ErrorType") return { ...base, type: lookupType };
   const downcast = tryAnalyzeDowncast(ctx, expression, base, receiver);
   if (isSome(downcast)) return downcast.value;
   const method = resolveMethodCall(
@@ -1180,7 +1149,10 @@ function analyzeTupleExpression(
   return {
     ...expression,
     elements: expression.elements.map((elem) => analyzeExpression(ctx, elem)),
-    type: { kind: "UnitType", tokenId: expression.tokenId },
+    type:
+      expression.elements.length === 0
+        ? { kind: "UnitType", tokenId: expression.tokenId }
+        : NO_TYPE_YET,
   };
 }
 
@@ -1192,7 +1164,7 @@ function analyzeRangeExpression(
     ...expression,
     start: mapSome(expression.start, (expr) => analyzeExpression(ctx, expr)),
     end: mapSome(expression.end, (expr) => analyzeExpression(ctx, expr)),
-    type: { kind: "UnitType", tokenId: expression.tokenId },
+    type: NO_TYPE_YET,
   };
 }
 
@@ -1290,11 +1262,15 @@ function analyzeReferenceExpression(
   const operand = analyzeExpression(ctx, expression.operand);
 
   if (!isBorrowablePlace(expression.operand)) {
-    emitError(ctx, { kind: "SemNotABorrowablePlace" }, expression.tokenId);
+    const type = emitError(
+      ctx,
+      { kind: "SemNotABorrowablePlace" },
+      expression.tokenId,
+    );
     return {
       ...expression,
       operand,
-      type: { kind: "UnitType", tokenId: expression.tokenId },
+      type,
     };
   }
 
@@ -1323,22 +1299,15 @@ function analyzeDereferenceExpression(
   const operandType = getType(operand);
 
   if (operandType.kind !== "ReferenceType") {
-    // A UnitType operand from one of `isAmbiguousUnitExpr`'s buckets is
-    // itself an error-recovery placeholder (e.g. an unresolved name) that
-    // already emitted its own diagnostic - reporting a second one here would
-    // be a cascade, not a genuine second fault.
-    if (!(operandType.kind === "UnitType" && isAmbiguousUnitExpr(operand))) {
-      emitError(
-        ctx,
-        { kind: "SemCannotDereferenceNonReference" },
-        expression.tokenId,
-      );
-    }
-    return {
-      ...expression,
-      operand,
-      type: { kind: "UnitType", tokenId: expression.tokenId },
-    };
+    const type =
+      operandType.kind === "ErrorType"
+        ? operandType
+        : emitError(
+            ctx,
+            { kind: "SemCannotDereferenceNonReference" },
+            expression.tokenId,
+          );
+    return { ...expression, operand, type };
   }
 
   return { ...expression, operand, type: operandType.referent };
@@ -1410,7 +1379,9 @@ function analyzeArrayExpression(
   // a generic call argument's own unsuffixed literals already get a
   // second chance to coerce against context elsewhere. An array of
   // unsuffixed literals only keeps its plain default (from `first`).
-  const anchor = elements.find((elem) => !isUnsuffixedLiteralExpr(elem));
+  const unresolved = elements.find((elem) => mentionsErrorType(getType(elem)));
+  const anchor =
+    unresolved ?? elements.find((elem) => !isUnsuffixedLiteralExpr(elem));
   const coercedElements =
     anchor === undefined
       ? elements
@@ -1423,7 +1394,7 @@ function analyzeArrayExpression(
   const elementType = anchor === undefined ? getType(first) : getType(anchor);
   for (const elem of coercedElements) {
     const elemType = getType(elem);
-    if (!typesEqual(elementType, elemType)) {
+    if (!typesAgree(elementType, elemType)) {
       emitError(
         ctx,
         {
@@ -1464,7 +1435,7 @@ function analyzeArrayRepeatExpression(
     // literal by `analyzeConstReference` before this check runs, so a
     // primitive const's value naturally passes; a struct-typed const isn't
     // in this ticket's const-eval scope, so still hits this diagnostic).
-    emitError(
+    const type = emitError(
       ctx,
       {
         kind: "SemRepeatArrayElementMustBeCopy",
@@ -1472,11 +1443,11 @@ function analyzeArrayRepeatExpression(
       },
       expression.value.tokenId,
     );
-    return { ...expression, value, count: 0, type: UNIT };
+    return { ...expression, value, count: 0, type };
   }
   const count = foldArrayLength(ctx, expression.count);
   if (!isSome(count)) {
-    return { ...expression, value, count: 0, type: UNIT };
+    return { ...expression, value, count: 0, type: ALREADY_REPORTED };
   }
   return {
     ...expression,
@@ -1504,22 +1475,21 @@ function analyzeIndexExpression(
   );
   const objectType = getType(object);
 
-  if (objectType.kind === "UnitType") {
-    return { ...expression, object, index, type: UNIT };
-  }
-
   // Indexing reaches through a borrow automatically (spec 0005), mirroring
   // field access - resolve against the referent's type.
   const arrayType =
     objectType.kind === "ReferenceType" ? objectType.referent : objectType;
 
+  if (arrayType.kind === "ErrorType") {
+    return { ...expression, object, index, type: arrayType };
+  }
   if (arrayType.kind !== "ArrayType") {
-    emitError(
+    const type = emitError(
       ctx,
       { kind: "SemCannotIndexNonArray", found: describeType(objectType) },
       expression.tokenId,
     );
-    return { ...expression, object, index, type: UNIT };
+    return { ...expression, object, index, type };
   }
 
   if (indexMismatch) {
@@ -1555,28 +1525,30 @@ function analyzeFieldAccessExpression(
 ): Semantics.FieldAccessExpression {
   const object = analyzeExpression(ctx, expression.object);
   const objectType = getType(object);
-  const unresolved = (): Semantics.FieldAccessExpression => ({
+  const unresolved = (
+    type: Semantics.ErrorType,
+  ): Semantics.FieldAccessExpression => ({
     ...expression,
     object,
     field: { ...expression.field, type: UNIT },
     ownerFields: [],
-    type: UNIT,
+    type,
   });
-
-  if (objectType.kind === "UnitType") return unresolved();
 
   // Field access reaches through a borrow automatically (spec 0005),
   // shared or mutable alike - resolve against the referent's type.
   const structType =
     objectType.kind === "ReferenceType" ? objectType.referent : objectType;
 
+  if (structType.kind === "ErrorType") return unresolved(structType);
   if (structType.kind !== "StructType") {
-    emitError(
-      ctx,
-      { kind: "SemFieldAccessOnNonStruct" },
-      expression.field.tokenId,
+    return unresolved(
+      emitError(
+        ctx,
+        { kind: "SemFieldAccessOnNonStruct" },
+        expression.field.tokenId,
+      ),
     );
-    return unresolved();
   }
 
   const structName = structType.name.split("::").pop() ?? structType.name;
@@ -1584,27 +1556,29 @@ function analyzeFieldAccessExpression(
   const fieldName = expression.field.text;
 
   if (structDecl === undefined) {
-    return unresolved();
+    return unresolved(ALREADY_REPORTED);
   }
   if (structDecl.body.kind !== "NamedFields") {
-    emitError(
-      ctx,
-      { kind: "SemNoFieldOnStruct", field: fieldName, structName },
-      expression.field.tokenId,
+    return unresolved(
+      emitError(
+        ctx,
+        { kind: "SemNoFieldOnStruct", field: fieldName, structName },
+        expression.field.tokenId,
+      ),
     );
-    return unresolved();
   }
 
   const matchedField = structDecl.body.fields.find(
     (f) => f.name.text === fieldName,
   );
   if (matchedField === undefined) {
-    emitError(
-      ctx,
-      { kind: "SemNoFieldOnStruct", field: fieldName, structName },
-      expression.field.tokenId,
+    return unresolved(
+      emitError(
+        ctx,
+        { kind: "SemNoFieldOnStruct", field: fieldName, structName },
+        expression.field.tokenId,
+      ),
     );
-    return unresolved();
   }
 
   const fieldType = substituteStructFieldType(
@@ -1666,19 +1640,11 @@ function analyzeAssignmentExpression(
   // `{ value, witness }` box belonged and the next dispatch read missing
   // fields.
   //
-  // Two cases stay unchecked:
-  // - The LHS itself didn't resolve (`isAmbiguousUnitExpr`) - `lhsType` is
-  //   then the error-recovery placeholder, already-diagnosed, and checking
-  //   the RHS against it would cascade a bogus second mismatch.
-  // - An assignment through a `dyn` place, already rejected above - the
-  //   place has no assignable storage regardless of the RHS's type, so a
-  //   type-mismatch diagnostic on top would just be noise on an assignment
-  //   that's already fully rejected.
+  // An assignment through a `dyn` place, already rejected above, stays
+  // unchecked - the place has no assignable storage regardless of the RHS's
+  // type, so a type-mismatch diagnostic on top would just be noise.
   let rhs: Semantics.Expression;
-  if (
-    (lhsType.kind === "UnitType" && isAmbiguousUnitExpr(lhs)) ||
-    dynPlaceTrait !== undefined
-  ) {
+  if (dynPlaceTrait !== undefined) {
     rhs = analyzeExpression(ctx, assignExpression.rhs);
   } else {
     const analyzedRhs = checkExpression(ctx, assignExpression.rhs, {
@@ -1780,12 +1746,12 @@ function analyzeEnumVariantStructConstruction(
   // never routes through it, so it needs its own unknown-enum/unknown-variant
   // checks.
   if (enumDecl === undefined) {
-    emitError(
+    const type = emitError(
       ctx,
       { kind: "SemCannotFindEnum", name: enumName },
       structExpression.tokenId,
     );
-    return some({ type: UNIT, fields: [...fields] });
+    return some({ type, fields: [...fields] });
   }
   const variant = enumDecl.variants.find((v) => v.name.text === variantName);
   if (variant === undefined) {
@@ -1883,28 +1849,25 @@ function analyzeStructExpression(
     }
   }
 
-  if (structExpression.path.segments.length !== 1) {
+  const [rawStructName, ...qualifiers] = structExpression.path.segments;
+  if (qualifiers.length > 0 || rawStructName === undefined) {
+    const type = emitError(
+      ctx,
+      { kind: "SemQualifiedPathsUnsupported" },
+      structExpression.tokenId,
+    );
     return {
       ...structExpression,
       fields: analyzedFields,
       base: analyzedBase,
-      type: UNIT,
-    };
-  }
-  const rawStructName = structExpression.path.segments[0];
-  if (rawStructName === undefined) {
-    return {
-      ...structExpression,
-      fields: analyzedFields,
-      base: analyzedBase,
-      type: UNIT,
+      type,
     };
   }
   const structName = resolveSelfAwareName(ctx, rawStructName) ?? rawStructName;
 
   const structDecl = lookupStruct(ctx, structName);
   if (structDecl === undefined) {
-    emitError(
+    const type = emitError(
       ctx,
       { kind: "SemCannotFindStruct", name: structName },
       structExpression.tokenId,
@@ -1913,7 +1876,7 @@ function analyzeStructExpression(
       ...structExpression,
       fields: analyzedFields,
       base: analyzedBase,
-      type: UNIT,
+      type,
     };
   }
 
@@ -2097,19 +2060,7 @@ function analyzeStructNamedFields(
     const isGenericField =
       genericNames.size > 0 &&
       involvesGenericParam(declaredField.type, genericNames);
-    if (isGenericField && isErrorRecoveryUnitValue(ctx, value)) {
-      // An already-diagnosed error-recovery value carries no real type to
-      // unify against - placeholder-bind so a downstream "cannot infer"
-      // check doesn't cascade a second diagnostic on top of the error
-      // already reported for this field's own value, while still letting a
-      // later valid occurrence of the same parameter replace the placeholder.
-      placeholderBindUnresolvedGenericParam(
-        declaredField.type,
-        value.tokenId,
-        genericNames,
-        bindings,
-      );
-    } else if (isGenericField) {
+    if (isGenericField) {
       const expr = checkGenericNamedField(
         ctx,
         field.name.text,
@@ -2130,13 +2081,10 @@ function analyzeStructNamedFields(
       // Re-analyze the raw field value against the now-concrete substituted
       // type, rather than reconciling the already-analyzed `value` - see
       // the identical note on the positional-argument path. Never for an
-      // already-error-recovery value (e.g. an unresolved name) - it fell
-      // through the placeholder-binding branch above precisely because
-      // nothing more can be learned from it, so re-analyzing it here would
-      // just re-run the same failed lookup and double-report it.
+      // unresolved value: that would report the same failure twice.
       const rawValue = site.rawFieldValues.get(field.name.text);
       const recheckedValue =
-        rawValue !== undefined && !isErrorRecoveryUnitValue(ctx, value)
+        rawValue !== undefined && !mentionsErrorType(getType(value))
           ? checkExpression(ctx, rawValue, {
               kind: "HasType",
               type: substituted,
@@ -2183,12 +2131,11 @@ function analyzeStructNamedFields(
       site.tokenId,
     );
     if (binding !== undefined) return binding.type;
-    emitError(
+    return emitError(
       ctx,
       { kind: "SemCannotInferGenericParam", paramName },
       site.tokenId,
     );
-    return { kind: "UnitType", tokenId: site.tokenId };
   });
 
   return { fields: checkedFields, typeArguments, expectedTypeConflicted };
@@ -2217,7 +2164,7 @@ function analyzeIfExpression(
 
   const condType = getType(condition);
   if (
-    condType.kind !== "UnitType" &&
+    condType.kind !== "ErrorType" &&
     condType.kind !== "PrimitiveBooleanType"
   ) {
     emitError(ctx, { kind: "SemIfConditionMustBeBool" }, ifExpression.tokenId);
@@ -2344,12 +2291,15 @@ function analyzeCall(
   const callee = analyzeExpression(ctx, call.callee);
   const calleeType = getType(callee);
   if (calleeType.kind !== "FunctionType") {
-    return {
-      ...call,
-      callee,
-      arguments: args,
-      type: { kind: "UnitType", tokenId: call.tokenId },
-    };
+    const type =
+      calleeType.kind === "ErrorType"
+        ? calleeType
+        : emitError(
+            ctx,
+            { kind: "SemNotCallable", found: describeType(calleeType) },
+            call.tokenId,
+          );
+    return { ...call, callee, arguments: args, type };
   }
   if (calleeType.paramsArePlaceholder) {
     return {
@@ -2626,11 +2576,9 @@ function checkPositionalCallArgs(
   const checkedArgs = args.map((arg, i) => {
     const field = fields[i];
     if (field === undefined) return arg;
-    const argType = getType(arg);
     if (
       genericNames.size > 0 &&
-      involvesGenericParam(field.type, genericNames) &&
-      !(argType.kind === "UnitType" && isAmbiguousUnitExpr(arg))
+      involvesGenericParam(field.type, genericNames)
     ) {
       return checkGenericPositionalArg(
         ctx,
@@ -2688,10 +2636,9 @@ function reconcileOrdinaryPositionalArg(
   ) {
     return arg;
   }
-  const isErrorRecoveryArg =
-    getType(arg).kind === "UnitType" && isAmbiguousUnitExpr(arg);
+  const isUnresolvedArg = mentionsErrorType(getType(arg));
   const recheckedArg =
-    genericNames.size > 0 && rawArg !== undefined && !isErrorRecoveryArg
+    genericNames.size > 0 && rawArg !== undefined && !isUnresolvedArg
       ? checkExpression(ctx, rawArg, { kind: "HasType", type: substitutedType })
       : arg;
   const { expr, mismatch } = reconcileExpressionType(

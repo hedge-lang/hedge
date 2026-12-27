@@ -1,4 +1,4 @@
-import { typesEqual } from "../type-equality.js";
+import { typesAgree } from "../type-equality.js";
 import { bareTypeName, describeType, isPrimitiveType } from "../names.js";
 import type { AnalysisContext } from "../model.js";
 import { emitError, lookupPreludeTrait } from "../context.js";
@@ -134,7 +134,7 @@ export function checkOperatorOutputIsSelf(
 ): void {
   if (!isSome(traitName)) return;
   const isOperatorTrait = isHomogeneousOperatorTrait(ctx, traitName.value);
-  if (!isOperatorTrait || typesEqual(outputType, targetType)) return;
+  if (!isOperatorTrait || typesAgree(outputType, targetType)) return;
   emitError(
     ctx,
     {

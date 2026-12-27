@@ -1,4 +1,3 @@
-import { isAmbiguousUnitExpr } from "./type-equality.js";
 import type { AnalysisContext } from "./model.js";
 import { emitError } from "./context.js";
 import { isSome } from "../option.js";
@@ -25,13 +24,8 @@ function danglingReferenceOperandName(
   ) {
     return undefined;
   }
-  // A PathExpression's UnitType is always the error-recovery placeholder for
-  // an unresolved name (see isAmbiguousUnitExpr's doc comment) - that
-  // failure already reported its own diagnostic, so this must not add a
-  // second one for the same root cause.
-  if (isAmbiguousUnitExpr(operand) && operand.type.kind === "UnitType") {
-    return undefined;
-  }
+  // An unresolved name already has its own diagnostic.
+  if (operand.type.kind === "ErrorType") return undefined;
   return operand.path.segments[0];
 }
 
@@ -44,7 +38,7 @@ function danglingReferenceOperandName(
  * mismatch, since there's no trailing-expression type to reconcile against.
  *
  * Cascade guard: if the trailing expression's own analysis already failed
- * (its type is the `UnitType` error-recovery placeholder), no diagnostic is
+ * (its type is `ErrorType`), no diagnostic is
  * emitted here - see {@link reconcileExpressionType}.
  */
 function checkEscapingReferenceExpression(

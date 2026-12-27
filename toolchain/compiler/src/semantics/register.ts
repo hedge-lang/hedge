@@ -274,7 +274,7 @@ function resolveTraitHeaderTypes(
   // own abstract Self pushed to resolve to the symbolic `NamedType{Self}`
   // placeholder `resolveTraitMethodsQuiet` already produces for method
   // signatures - without it, `resolveSelfNamedType` sees no SelfContext at
-  // all and silently degrades to the `UnitType` error-recovery placeholder.
+  // all and silently degrades to `ErrorType`.
   pushSelfContext(ctx, {
     kind: "Trait",
     traitName: decl.traitId,

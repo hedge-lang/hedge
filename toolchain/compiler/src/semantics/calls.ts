@@ -10,6 +10,7 @@ import type { AnalysisContext, GenericBindings } from "./model.js";
 import type { WitnessRef } from "./facts.js";
 import { emitError } from "./context.js";
 import { isSome } from "../option.js";
+import { mentionsErrorType } from "./type-equality.js";
 import { assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
 import type * as Semantics from "./ast.js";
@@ -50,7 +51,7 @@ export function checkCallGenericBounds(
       allBoundsSatisfied = false;
       continue;
     }
-    if (binding.isErrorPlaceholder) continue;
+    if (mentionsErrorType(binding.type)) continue;
     for (const traitRef of calleeType.genericParamBounds.get(paramName) ?? []) {
       // A bound's own type arguments (`T: Convert<U>`'s `U`) can themselves
       // name another of this call's generic parameters - resolve against
@@ -99,6 +100,7 @@ function isGroundType(type: Semantics.Type): boolean {
     case "Projection":
     case "DynType":
     case "FunctionType":
+    case "ErrorType":
       return false;
     case "ReferenceType":
       return isGroundType(type.referent);
@@ -181,11 +183,7 @@ export function recordSpecialization(
       bindings,
       callTokenId,
     );
-    if (
-      binding === undefined ||
-      binding.isErrorPlaceholder ||
-      !isGroundType(binding.type)
-    ) {
+    if (binding === undefined || !isGroundType(binding.type)) {
       return;
     }
     typeArgs.push(binding.type);

@@ -1,4 +1,4 @@
-import { isAmbiguousUnitExpr, typesEqual } from "./type-equality.js";
+import { mentionsErrorType, typesAgree } from "./type-equality.js";
 import { type TypeCapability, hasCapability } from "./type-capabilities.js";
 import {
   boundsImplyTrait,
@@ -120,7 +120,7 @@ function inferComparisonType(
   } else if (
     left.isValid &&
     right.isValid &&
-    !typesEqual(left.type, right.type)
+    !typesAgree(left.type, right.type)
   ) {
     emitError(ctx, { kind: "SemComparisonOperandsSameType" }, tokenId);
   } else {
@@ -409,7 +409,7 @@ function finishArithmeticOrBitwiseCheck(
   tokenId: number,
 ): void {
   if (!resolution.isLeftTypeValid || !resolution.isRightTypeValid) return;
-  if (!typesEqual(resolution.leftType, resolution.rightType)) {
+  if (!typesAgree(resolution.leftType, resolution.rightType)) {
     emitError(ctx, sameTypeKind, tokenId);
     return;
   }
@@ -591,14 +591,8 @@ export function inferBinaryType(
   const leftType = getType(left);
   const rightType = getType(right);
 
-  // UnitType is ambiguous: it's either the error-recovery placeholder from a
-  // failed sub-analysis, or a genuine unit value (e.g. a `print(...)` call).
-  // Only suppress cascading type errors for the former - see
-  // isAmbiguousUnitExpr.
-  const isLeftTypeValid =
-    leftType.kind !== "UnitType" || !isAmbiguousUnitExpr(left);
-  const isRightTypeValid =
-    rightType.kind !== "UnitType" || !isAmbiguousUnitExpr(right);
+  const isLeftTypeValid = !mentionsErrorType(leftType);
+  const isRightTypeValid = !mentionsErrorType(rightType);
 
   switch (op) {
     case "Eq":
@@ -706,9 +700,7 @@ export function unaryNegResultType(
   if (hasCapability(operandType, "arithmetic")) {
     return operandType;
   }
-  if (operandType.kind === "UnitType" && isAmbiguousUnitExpr(operand)) {
-    return operandType;
-  }
+  if (mentionsErrorType(operandType)) return operandType;
   const negTrait = lookupPreludeTrait(ctx, "Neg");
   if (
     negTrait !== undefined &&
@@ -750,9 +742,7 @@ export function unaryNotResultType(
   ) {
     return operandType;
   }
-  if (operandType.kind === "UnitType" && isAmbiguousUnitExpr(operand)) {
-    return operandType;
-  }
+  if (mentionsErrorType(operandType)) return operandType;
   const notTrait = lookupPreludeTrait(ctx, "Not");
   if (
     notTrait !== undefined &&
@@ -867,7 +857,7 @@ function checkNativeArithmeticOrBitwiseOperands(
       tokenId,
     );
   }
-  if (isLeftTypeValid && isRightTypeValid && !typesEqual(leftType, rightType)) {
+  if (isLeftTypeValid && isRightTypeValid && !typesAgree(leftType, rightType)) {
     emitError(ctx, sameTypeKind, tokenId);
   }
 }
@@ -1013,8 +1003,8 @@ export function checkCompoundAssignOperands(
 ): void {
   const lhsType = getType(lhs);
   const rhsType = getType(rhs);
-  const isLhsValid = lhsType.kind !== "UnitType" || !isAmbiguousUnitExpr(lhs);
-  const isRhsValid = rhsType.kind !== "UnitType" || !isAmbiguousUnitExpr(rhs);
+  const isLhsValid = !mentionsErrorType(lhsType);
+  const isRhsValid = !mentionsErrorType(rhsType);
   if (!isLhsValid) return;
 
   if (hasCapability(lhsType, compoundAssignNativeCapability(op))) {
@@ -1034,7 +1024,7 @@ export function checkCompoundAssignOperands(
   if (traitId !== undefined && resolvesViaTraitBound(ctx, lhsType, traitId)) {
     const lhsReferent =
       lhsType.kind === "ReferenceType" ? lhsType.referent : lhsType;
-    if (isRhsValid && !typesEqual(lhsReferent, rhsType)) {
+    if (isRhsValid && !typesAgree(lhsReferent, rhsType)) {
       emitError(
         ctx,
         {

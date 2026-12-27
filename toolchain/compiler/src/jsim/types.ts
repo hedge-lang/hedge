@@ -74,6 +74,9 @@ export function semanticTypeToJsPrimitive(
       // primitive of its own; a `.d.ts` position renders it `unknown`, same
       // as a struct (struct `.d.ts` generation is a later ticket).
       return none();
+    case "ErrorType":
+      // Only a tuple or range has no type here; analysis rejects the rest.
+      return none();
     default:
       return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
   }
@@ -115,6 +118,7 @@ export function hedgeTypeToNumericKind(
     case "PrimitiveStringType":
     case "NamedType":
     case "UnitType":
+    case "ErrorType":
     case "StructType":
     case "EnumType":
     case "FunctionType":

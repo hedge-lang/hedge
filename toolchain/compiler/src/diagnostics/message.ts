@@ -286,6 +286,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `trait \`${kind.trait}\` cannot be made into a \`dyn\` object: ${kind.offender} takes \`Self\` as a non-receiver argument`;
     case "SemQualifiedTypePathsUnsupported":
       return "qualified type paths are not supported yet";
+    case "SemQualifiedPathsUnsupported":
+      return "paths with more than two segments are not supported yet";
     case "SemDropImplForEnumUnsupported":
       return "`Drop` for an enum is not yet supported";
     case "SemInherentImplOnPrimitive":
@@ -390,6 +392,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot index into non-array type \`${kind.found}\``;
     case "SemFieldAccessOnNonStruct":
       return "field access on non-struct type";
+    case "SemNotCallable":
+      return `cannot call a value of type \`${kind.found}\``;
     case "SemStructHasNamedFields":
       return `struct \`${kind.structName}\` has named fields; use \`${kind.structName} { ... }\``;
     case "SemUnitStructCannotUseParens":

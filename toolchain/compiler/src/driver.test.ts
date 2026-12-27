@@ -4302,7 +4302,6 @@ describe("std prelude", (): void => {
     expect(result.diagnostics.map((d) => d.code)).toEqual([
       "HEDGE-PARSE-001",
       "HEDGE-NAME-001",
-      "HEDGE-TYPE-001",
     ]);
   });
 

@@ -1,4 +1,4 @@
-import { isAmbiguousUnitExpr, typesEqual } from "../type-equality.js";
+import { mentionsErrorType, typesAgree } from "../type-equality.js";
 import { reconcileExpressionType } from "../reconcile.js";
 import { UNIT, describeType } from "../names.js";
 import type { AnalysisContext } from "../model.js";
@@ -8,24 +8,6 @@ import { type Option, isSome, mapSome, some } from "../../option.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
 
-/**
- * Whether a branch's `UnitType` came from a failed sub-analysis rather than
- * being a genuine unit value. A branch is a `Block`, so its own kind says
- * nothing; what matters is the trailing expression its type came from. A
- * block with no trailing expression is genuinely unit.
- */
-function branchUnitIsAmbiguous(
-  branch: Semantics.Block | Semantics.IfExpression,
-): boolean {
-  if (branch.kind === "IfExpression") {
-    return branchUnitIsAmbiguous(branch.thenBranch);
-  }
-  return (
-    isSome(branch.trailingExpression) &&
-    isAmbiguousUnitExpr(branch.trailingExpression.value)
-  );
-}
-
 function checkBranchTypesAgree(
   ctx: AnalysisContext,
   thenBranch: Semantics.Block,
@@ -34,10 +16,7 @@ function checkBranchTypesAgree(
 ): void {
   const thenType = thenBranch.type;
   const elseType = elseBranch.type;
-  const suppressed =
-    (thenType.kind === "UnitType" && branchUnitIsAmbiguous(thenBranch)) ||
-    (elseType.kind === "UnitType" && branchUnitIsAmbiguous(elseBranch));
-  if (!suppressed && !typesEqual(thenType, elseType)) {
+  if (!typesAgree(thenType, elseType)) {
     emitError(ctx, { kind: "SemIfBranchesIncompatible" }, tokenId);
   }
 }
@@ -69,7 +48,7 @@ function coerceBranchTrailing(
 
 /** Whether a checked branch / arm produced a value that isn't `expected` -
  * an empty block, or a trailing type that neither equals nor coerced to
- * `expected` (an already-diagnosed error-recovery `UnitType` doesn't count). */
+ * `expected`. */
 export function checkedValueViolates(
   value: Semantics.Expression,
   expected: Semantics.Type,
@@ -77,17 +56,11 @@ export function checkedValueViolates(
   if (
     value.kind === "Block" &&
     !isSome(value.trailingExpression) &&
-    expected.kind !== "UnitType"
+    !typesAgree(expected, UNIT)
   ) {
     return true;
   }
-  if (typesEqual(value.type, expected)) return false;
-  return !(
-    value.type.kind === "UnitType" &&
-    (value.kind === "Block"
-      ? branchUnitIsAmbiguous(value)
-      : isAmbiguousUnitExpr(value))
-  );
+  return !typesAgree(value.type, expected);
 }
 
 function checkIfBranches(
@@ -107,7 +80,7 @@ function checkIfBranches(
   // A value is expected, so an `if` with no `else` can't satisfy it - the
   // missing branch yields no value. Otherwise report the first branch that
   // doesn't fit.
-  if (!isSome(checkedElse) && expected.kind !== "UnitType") {
+  if (!isSome(checkedElse) && !typesAgree(expected, UNIT)) {
     emitError(
       ctx,
       {
@@ -172,7 +145,9 @@ export function finishIfExpression(
     checkBranchTypesAgree(ctx, rawThen, rawElse.value, ifExpression.tokenId);
   }
   const type: Semantics.Type = isSome(rawElse)
-    ? rawThen.type
+    ? mentionsErrorType(rawThen.type)
+      ? rawElse.value.type
+      : rawThen.type
     : { kind: "UnitType", tokenId: ifExpression.tokenId };
   return {
     ...ifExpression,

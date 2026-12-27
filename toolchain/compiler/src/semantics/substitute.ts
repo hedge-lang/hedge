@@ -358,6 +358,7 @@ export function mentionsGenericParamAnywhere(
       );
     case "FunctionType":
     case "UnitType":
+    case "ErrorType":
     case "Projection":
     case "DynType":
     case "PrimitiveI8Type":

@@ -454,19 +454,19 @@ describe("binary expression codegen", () => {
   });
 
   it("(x + y) * z - parens preserved because + binds looser than *", () => {
-    expect(stmts(gen("fn _(x: (), y: (), z: ()) { (x + y) * z; }"))).toBe(
+    expect(stmts(genLoose("fn _(x: (), y: (), z: ()) { (x + y) * z; }"))).toBe(
       "(x + y) * z;",
     );
   });
 
   it("x + y * z - no parens needed, * binds tighter", () => {
-    expect(stmts(gen("fn _(x: (), y: (), z: ()) { x + y * z; }"))).toBe(
+    expect(stmts(genLoose("fn _(x: (), y: (), z: ()) { x + y * z; }"))).toBe(
       "x + y * z;",
     );
   });
 
   it("x - (y - z) - right-side same-precedence op is parenthesised", () => {
-    expect(stmts(gen("fn _(x: (), y: (), z: ()) { x - (y - z); }"))).toBe(
+    expect(stmts(genLoose("fn _(x: (), y: (), z: ()) { x - (y - z); }"))).toBe(
       "x - (y - z);",
     );
   });
@@ -480,10 +480,10 @@ describe("binary expression codegen", () => {
 
 describe("unary expression codegen", () => {
   it.each([
-    ["Neg", "-x", "(-x)"],
-    ["Not", "!x", "(!x)"],
-  ])("%s emits correct JS operator", (_, source, expected) => {
-    expect(stmts(gen(`fn _(x: ()) { ${source}; }`))).toBe(`${expected};`);
+    ["Neg", "f64", "-x", "(-x)"],
+    ["Not", "bool", "!x", "(!x)"],
+  ])("%s emits correct JS operator", (_, ty, source, expected) => {
+    expect(stmts(gen(`fn _(x: ${ty}) { ${source}; }`))).toBe(`${expected};`);
   });
 
   it.each([
@@ -526,7 +526,9 @@ describe("assign expression codegen", () => {
     ["ShlAssign", "x <<= 1;", "x <<= 1"],
     ["ShrAssign", "x >>= 1;", "x >>= 1"],
   ])("%s emits correct JS operator", (_, source, expected) => {
-    expect(stmts(gen(`fn _(mut x: ()) { ${source} }`))).toBe(`${expected};`);
+    expect(stmts(genLoose(`fn _(mut x: ()) { ${source} }`))).toBe(
+      `${expected};`,
+    );
   });
 
   it("bounds-checks an assignment through a genuine fixed-array index", () => {
@@ -595,10 +597,10 @@ describe("compound-assignment codegen wrapping on numeric operands", () => {
 
 describe("field access expression codegen", () => {
   it("emits object.field", () => {
-    expect(stmts(gen("fn _(foo: ()) { foo.bar; }"))).toBe("foo.bar;");
+    expect(stmts(genLoose("fn _(foo: ()) { foo.bar; }"))).toBe("foo.bar;");
   });
   it("calling a field value uses (0, a.b)(c) to detach this", () => {
-    const js = stmts(gen("fn _(foo: (), x: ()) { (foo.bar)(x); }"));
+    const js = stmts(genLoose("fn _(foo: (), x: ()) { (foo.bar)(x); }"));
     assert(js !== null, "JS output should not be null");
 
     expect(js).toBe("(0, foo.bar)(x);");
@@ -613,7 +615,7 @@ describe("field access expression codegen", () => {
     ).toBeUndefined();
   });
   it("calling an index value uses (0, a[b])(c) to detach this", () => {
-    const js = stmts(gen("fn _(a: (), b: (), x: ()) { (a[b])(x); }"));
+    const js = stmts(genLoose("fn _(a: (), b: (), x: ()) { (a[b])(x); }"));
     assert(js !== null, "JS output should not be null");
     expect(js).toBe("(0, a[b])(x);");
     expect(
@@ -641,39 +643,41 @@ describe("no-init let codegen", () => {
 
 describe("method call expression codegen", () => {
   it("no-arg method call", () => {
-    expect(stmts(gen("fn _(a: ()) { a.method() }"))).toBe("a.method();");
+    expect(stmts(genLoose("fn _(a: ()) { a.method() }"))).toBe("a.method();");
   });
   it("method call with arguments", () => {
-    expect(stmts(gen("fn _(a: (), b: (), c: ()) { a.method(b, c) }"))).toBe(
-      "a.method(b, c);",
-    );
+    expect(
+      stmts(genLoose("fn _(a: (), b: (), c: ()) { a.method(b, c) }")),
+    ).toBe("a.method(b, c);");
   });
   it("method call with arguments and trailing comma", () => {
-    expect(stmts(gen("fn _(a: (), b: (), c: ()) { a.method(b, c, ) }"))).toBe(
-      "a.method(b, c);",
-    );
+    expect(
+      stmts(genLoose("fn _(a: (), b: (), c: ()) { a.method(b, c, ) }")),
+    ).toBe("a.method(b, c);");
   });
   it("chained method calls", () => {
-    expect(stmts(gen("fn _(a: ()) { a.foo().bar() }"))).toBe("a.foo().bar();");
+    expect(stmts(genLoose("fn _(a: ()) { a.foo().bar() }"))).toBe(
+      "a.foo().bar();",
+    );
   });
 });
 
 describe("index expression codegen", () => {
   it("a[0] emits a[0]", () => {
-    expect(stmts(gen("fn _(a: ()) { a[0] }"))).toBe("a[0];");
+    expect(stmts(genLoose("fn _(a: ()) { a[0] }"))).toBe("a[0];");
   });
   it("a[b + c] emits a[b + c]", () => {
-    expect(stmts(gen("fn _(a: (), b: (), c: ()) { a[b + c] }"))).toBe(
+    expect(stmts(genLoose("fn _(a: (), b: (), c: ()) { a[b + c] }"))).toBe(
       "a[b + c];",
     );
   });
   it("a[b][c] chains left-to-right", () => {
-    expect(stmts(gen("fn _(a: (), b: (), c: ()) { a[b][c] }"))).toBe(
+    expect(stmts(genLoose("fn _(a: (), b: (), c: ()) { a[b][c] }"))).toBe(
       "a[b][c];",
     );
   });
   it("a[b[c]] nests properly", () => {
-    expect(stmts(gen("fn _(a: (), b: (), c: ()) { a[b[c]] }"))).toBe(
+    expect(stmts(genLoose("fn _(a: (), b: (), c: ()) { a[b[c]] }"))).toBe(
       "a[b[c]];",
     );
   });
@@ -762,7 +766,7 @@ describe("block expression codegen", () => {
 
 describe("if expression codegen", () => {
   it("if without else wraps in IIFE", () => {
-    expect(stmts(gen("fn _(cond: (), foo: ()) { if cond { foo } }"))).toBe(
+    expect(stmts(gen("fn _(cond: bool, foo: ()) { if cond { foo } }"))).toBe(
       ["(() => {", "  if (cond) {", "    return foo;", "  }", "})();"].join(
         "\n",
       ),
@@ -770,7 +774,7 @@ describe("if expression codegen", () => {
   });
   it("if-else emits both branches", () => {
     expect(
-      stmts(gen("fn _(cond: (), a: (), b: ()) { if cond { a } else { b } }")),
+      stmts(gen("fn _(cond: bool, a: (), b: ()) { if cond { a } else { b } }")),
     ).toBe(
       [
         "(() => {",
@@ -787,7 +791,7 @@ describe("if expression codegen", () => {
     expect(
       stmts(
         gen(
-          "fn _(a: (), b: ()) -> i32 { if a { 1 } else if b { 2 } else { 3 } }",
+          "fn _(a: bool, b: bool) -> i32 { if a { 1 } else if b { 2 } else { 3 } }",
         ),
       ),
     ).toBe(
@@ -815,12 +819,12 @@ describe("if expression codegen", () => {
   });
 
   it("empty branches emit empty blocks", () => {
-    expect(stmts(gen("fn _(cond: ()) { if cond { } else { }; }"))).toBe(
+    expect(stmts(gen("fn _(cond: bool) { if cond { } else { }; }"))).toBe(
       "if (cond) {} else {}",
     );
   });
   it("branches without return values don't use IIFE", () => {
-    expect(stmts(gen("fn _(cond: ()) { if cond { 2; } else { 1; }; }"))).toBe(
+    expect(stmts(gen("fn _(cond: bool) { if cond { 2; } else { 1; }; }"))).toBe(
       "if (cond) { 2; } else { 1; }",
     );
   });
@@ -942,15 +946,13 @@ describe("using / scope-end drop codegen", (): void => {
     expect(printed).toEqual([1]);
   });
 
-  it("a let-bound UnitType-placeholder value never lowers to `using` because tuple/index/method-call/range constructs have no disposer", (): void => {
+  it("never lowers a let-bound tuple or range to `using`, since neither has a disposer", (): void => {
     const code = genWithOwnership(
-      "fn _(a: (), b: ()) { let t = (1, 2); let i = a[0]; let m = a.method(); let r = a..b; print(t); }",
+      "fn _(a: (), b: ()) { let t = (1, 2); let r = a..b; print(t); }",
     );
     expect(stmts(code)).toBe(
       [
         "const t = [1, 2];",
-        "const i = a[0];",
-        "const m = a.method();",
         "const r = ({start: a, end: b, inclusive: false});",
         "print(t);",
       ].join("\n"),

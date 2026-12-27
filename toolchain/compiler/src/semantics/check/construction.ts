@@ -16,7 +16,7 @@ import {
 import {
   coerceArrayLiteralArg,
   seedTurbofishBindingsFromArgs,
-  specialArrayArg,
+  emptyArrayArg,
   unifyGenericParam,
 } from "../infer.js";
 import { emitError, getType, relatedSpanAt } from "../context.js";
@@ -135,8 +135,11 @@ export function checkGenericUnitStructConstruction(
       tokenId,
     );
     if (binding !== undefined) return binding.type;
-    emitError(ctx, { kind: "SemCannotInferGenericParam", paramName }, tokenId);
-    return { kind: "UnitType", tokenId };
+    return emitError(
+      ctx,
+      { kind: "SemCannotInferGenericParam", paramName },
+      tokenId,
+    );
   });
 }
 
@@ -168,15 +171,8 @@ export function checkGenericPositionalArg(
   bindings: GenericBindings,
 ): Semantics.Expression {
   const substituted = substituteGenericType(declaredType, bindings);
-  const specialArg = specialArrayArg(
-    ctx,
-    declaredType,
-    arg,
-    substituted,
-    genericNames,
-    bindings,
-  );
-  if (specialArg !== undefined) return specialArg;
+  const emptyArray = emptyArrayArg(declaredType, arg, substituted);
+  if (emptyArray !== undefined) return emptyArray;
   const arrayLiteralArg = coerceArrayLiteralArg(ctx, arg, substituted);
   // An unsuffixed literal has no fixed type of its own yet - coerce it
   // against whatever concrete type this generic parameter has already
@@ -284,15 +280,8 @@ export function checkGenericNamedField(
   bindings: GenericBindings,
 ): Semantics.Expression {
   const substituted = substituteGenericType(declaredType, bindings);
-  const specialArg = specialArrayArg(
-    ctx,
-    declaredType,
-    value,
-    substituted,
-    genericNames,
-    bindings,
-  );
-  if (specialArg !== undefined) return specialArg;
+  const emptyArray = emptyArrayArg(declaredType, value, substituted);
+  if (emptyArray !== undefined) return emptyArray;
   const arrayLiteralArg = coerceArrayLiteralArg(ctx, value, substituted);
   const coercedValue = isUnsuffixedLiteralExpr(arrayLiteralArg)
     ? coerceToIntegerType(arrayLiteralArg, substituted)
