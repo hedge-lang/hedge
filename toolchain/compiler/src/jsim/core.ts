@@ -1034,12 +1034,15 @@ function jsimIfLetStatement(
       ...branchAttributedDropDeclarations(ctx, ifExpr.tokenId, "then"),
       ...jsimBranchBody(ctx, ifExpr.thenBranch),
     ];
+    const scrutinee = matchScrutineeOf(scrutineeIdent, letExpr.scrutinee.type);
+    ctx.patternBindings.mutRef = scrutinee.bindsMutRef;
     const continuation = compilePatternInto(
       ctx,
       letExpr.pattern,
-      scrutineeIdent,
+      scrutinee.expr,
       false,
     );
+    ctx.patternBindings.mutRef = false;
     // `thenBranch` is user code, wrapped in its own block before entering
     // the continuation - `fillMissingElseBranch` below fills any elseless
     // `IfStatement` it finds, and only pattern-generated guard `IfStatement`s
@@ -1265,6 +1268,19 @@ function jsimMatchExpression(
   };
 }
 
+/** How a pattern reads a scrutinee held in the local `ident`: a `&mut` one is
+ * an accessor cell, so its place is behind `.v`. */
+function matchScrutineeOf(
+  ident: JSIM.Expression,
+  type: Semantics.Type,
+): MatchScrutinee {
+  const bindsMutRef = isMutableReferenceType(type);
+  return {
+    expr: bindsMutRef ? jsimFieldAccess(ident, "v") : ident,
+    bindsMutRef,
+  };
+}
+
 /** Evaluates the scrutinee once into a synthesized local, then lowers to a
  * `switch` on its `.tag` for an enum scrutinee, or an `if` chain
  * (`buildNonEnumMatchChain`) for anything else. */
@@ -1292,12 +1308,7 @@ function jsimMatchBody(
       type: none(),
     };
     const scrutineeType = matchExpr.scrutinee.type;
-    const bindsMutRef =
-      scrutineeType.kind === "ReferenceType" && scrutineeType.mutable;
-    const scrutinee: MatchScrutinee = {
-      expr: bindsMutRef ? jsimFieldAccess(scrutineeIdent, "v") : scrutineeIdent,
-      bindsMutRef,
-    };
+    const scrutinee = matchScrutineeOf(scrutineeIdent, scrutineeType);
     const dispatch: JSIM.Statement[] =
       peelReferences(scrutineeType).kind === "EnumType"
         ? [buildEnumMatchSwitch(ctx, matchExpr, scrutinee)]
