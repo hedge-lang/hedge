@@ -583,6 +583,31 @@ function resolveSelfNamedType(
   return REPORTED_LATER;
 }
 
+/** The struct or enum `name` declares, with `type`'s arguments and any
+ * trailing defaults applied. */
+function resolveDeclaredType(
+  ctx: AnalysisContext,
+  name: string,
+  type: Parser.NamedType,
+  fallbackTokenId: number,
+): Semantics.Type | undefined {
+  const resolved = lookupStructOrEnumType(ctx, name);
+  if (resolved === undefined) return undefined;
+  const suppliedTypeArguments = type.typeArguments.map((arg) =>
+    resolveSlice1Type(ctx, arg, arg.tokenId),
+  );
+  const decl = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
+  const typeArguments =
+    decl === undefined
+      ? suppliedTypeArguments
+      : materializeTrailingGenericDefaults(
+          decl,
+          suppliedTypeArguments,
+          fallbackTokenId,
+        );
+  return withTypeArguments(resolved, typeArguments);
+}
+
 /**
  * Must resolve user-declared names too, not just primitives, or every
  * struct and enum in a signature becomes `()` and call-site checking
@@ -604,22 +629,8 @@ function resolveNamedType(
     }
     const prim = namedTypeToPrimitive(name);
     if (isSome(prim)) return prim.value;
-    const resolved = lookupStructOrEnumType(ctx, name);
-    if (resolved !== undefined) {
-      const suppliedTypeArguments = type.typeArguments.map((arg) =>
-        resolveSlice1Type(ctx, arg, arg.tokenId),
-      );
-      const decl = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
-      const typeArguments =
-        decl === undefined
-          ? suppliedTypeArguments
-          : materializeTrailingGenericDefaults(
-              decl,
-              suppliedTypeArguments,
-              fallbackTokenId,
-            );
-      return withTypeArguments(resolved, typeArguments);
-    }
+    const declared = resolveDeclaredType(ctx, name, type, fallbackTokenId);
+    if (declared !== undefined) return declared;
   }
   if (type.path.segments.length === 2) {
     const projection = resolveProjectionType(ctx, type, fallbackTokenId);
