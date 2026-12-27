@@ -1,98 +1,6 @@
 import { assertNever } from "../assert.js";
-import { isSome, mapSome } from "../option.js";
-import type { Block, Expression, IfExpression, Statement } from "./ast.js";
-
-function statementExpressions(statement: Statement): readonly Expression[] {
-  if (statement.kind === "ExpressionStatement") return [statement.expression];
-  return statement.kind === "LetStatement" && isSome(statement.initializer)
-    ? [statement.initializer.value]
-    : [];
-}
-
-/**
- * The direct sub-expressions of `expression`, including those held in a
- * nested block's statements and a match arm. An item declared in a block is
- * not entered; a caller that wants those handles `Block` itself.
- */
-// eslint-disable-next-line complexity -- Routing function over the full Expression union
-export function childExpressions(
-  expression: Expression,
-): readonly Expression[] {
-  switch (expression.kind) {
-    case "CallExpression":
-      return [expression.callee, ...expression.arguments];
-    case "MethodCallExpression":
-      return [expression.receiver, ...expression.arguments];
-    case "AssignExpression":
-    case "CompoundAssignExpression":
-      return [expression.lhs, expression.rhs];
-    case "BinaryExpression":
-      return [expression.left, expression.right];
-    case "UnaryExpression":
-    case "ReferenceExpression":
-    case "DereferenceExpression":
-      return [expression.operand];
-    case "FieldAccessExpression":
-      return [expression.object];
-    case "IndexExpression":
-      return [expression.object, expression.index];
-    case "TupleExpression":
-    case "ArrayExpression":
-      return expression.elements;
-    case "ArrayRepeatExpression":
-      return [expression.value, expression.count];
-    case "RangeExpression":
-      return [
-        ...(isSome(expression.start) ? [expression.start.value] : []),
-        ...(isSome(expression.end) ? [expression.end.value] : []),
-      ];
-    case "StructExpression":
-      return [
-        ...expression.fields.flatMap((field) =>
-          isSome(field.value) ? [field.value.value] : [],
-        ),
-        ...(isSome(expression.base) ? [expression.base.value] : []),
-      ];
-    case "IfExpression":
-      return [
-        expression.condition,
-        expression.thenBranch,
-        ...(isSome(expression.elseBranch) ? [expression.elseBranch.value] : []),
-      ];
-    case "LetExpression":
-      return [expression.scrutinee];
-    case "MatchExpression":
-      return [
-        expression.scrutinee,
-        ...expression.arms.flatMap((arm) => [
-          ...(isSome(arm.guard) ? [arm.guard.value] : []),
-          arm.body,
-        ]),
-      ];
-    case "WhileExpression":
-      return [expression.condition, expression.body];
-    case "Block":
-      return [
-        ...expression.statements.flatMap(statementExpressions),
-        ...(isSome(expression.trailingExpression)
-          ? [expression.trailingExpression.value]
-          : []),
-      ];
-    case "PathExpression":
-    case "Identifier":
-    case "StringLiteral":
-    case "IntLiteral":
-    case "FloatLiteral":
-    case "BoolLiteral":
-    case "CharLiteral":
-      return [];
-    default:
-      return assertNever(
-        expression,
-        `Unexpected expression: ${JSON.stringify(expression)}`,
-      );
-  }
-}
+import { mapSome } from "../option.js";
+import type { Block, Expression, IfExpression } from "./ast.js";
 
 /** How {@link mapChildExpressions} rewrites each child. Blocks are separate
  * because some positions (an `if` branch) hold only a block. */
@@ -118,7 +26,8 @@ function mapIfExpression(
 }
 
 /** `expression` with each direct sub-expression replaced by `mapper`'s result
- * for it: the rewriting counterpart of {@link childExpressions}. */
+ * for it. An `else if` is part of its `if`, so its own children are mapped
+ * rather than the nested `if` itself. */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
 export function mapChildExpressions(
   expression: Expression,
@@ -223,4 +132,23 @@ export function mapChildExpressions(
         `Unexpected expression: ${JSON.stringify(expression)}`,
       );
   }
+}
+
+/** The children {@link mapChildExpressions} would rewrite, in order. A `Block`
+ * is its own only child, so a caller enters a block's contents itself. */
+export function childExpressions(
+  expression: Expression,
+): readonly Expression[] {
+  const children: Expression[] = [];
+  mapChildExpressions(expression, {
+    expression: (child) => {
+      children.push(child);
+      return child;
+    },
+    block: (block) => {
+      children.push(block);
+      return block;
+    },
+  });
+  return children;
 }
