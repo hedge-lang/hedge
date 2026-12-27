@@ -113,4 +113,59 @@ describe("items nested in an expression", (): void => {
       fn main() {}`;
     expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
   });
+
+  it.each([
+    ["a `let` of an enclosing function", "a", "fn main() { let a = 1; BODY }"],
+    [
+      "a parameter of an enclosing function",
+      "a",
+      "fn f(a: i32) { BODY } fn main() { f(1); }",
+    ],
+    [
+      "a pattern binding of an enclosing arm",
+      "a",
+      "fn main() { match 1 { a => { BODY } } }",
+    ],
+    [
+      "an enclosing function's local function",
+      "a()",
+      "fn main() { fn a() -> i32 { 1 } BODY }",
+    ],
+    [
+      "an outer `let` from an impl in a call argument",
+      "a",
+      "fn main() { let a = 1; id({ BODY 1 }); }",
+    ],
+  ])(
+    "rejects an impl method that reads %s",
+    (_: string, read: string, program: string): void => {
+      const nested = `impl Show for P { fn show(&self) -> i32 { ${read} } }`;
+      const source = DECLARATIONS + program.replace("BODY", nested);
+      expect(errorsOf(compile(source))).toEqual([
+        "`a` belongs to an enclosing function, which a method of an `impl` or `trait` cannot use",
+      ]);
+    },
+  );
+
+  it("rejects a trait default method that reads a `let` of an enclosing function", (): void => {
+    const source = `${DECLARATIONS}
+      fn main() { let a = 1; trait Get { fn get(&self) -> i32 { a } } }`;
+    expect(errorsOf(compile(source))).toEqual([
+      "`a` belongs to an enclosing function, which a method of an `impl` or `trait` cannot use",
+    ]);
+  });
+
+  it("rejects an impl method that assigns to a `let mut` of an enclosing function", (): void => {
+    const source = `${DECLARATIONS}
+      fn main() { let mut a = 1; impl Show for P { fn show(&self) -> i32 { a = 2; 1 } } }`;
+    expect(errorsOf(compile(source))).toEqual([
+      "`a` belongs to an enclosing function, which a method of an `impl` or `trait` cannot use",
+    ]);
+  });
+
+  it("compiles an impl method that reads a `const` of an enclosing function", (): void => {
+    const source = `${DECLARATIONS}
+      fn main() { const C: i32 = 1; impl Show for P { fn show(&self) -> i32 { C } } }`;
+    expect(errorsOf(compile(source))).toEqual([]);
+  });
 });

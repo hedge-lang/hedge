@@ -429,6 +429,9 @@ interface ScopeFrame {
    * to the lexically-visible declaration and `traitRegistry` (keyed by
    * `scopedTypeName`) is looked up by identity, not bare name. */
   readonly traits: Map<string, number>;
+  /** A method is emitted at module scope, so it cannot reach a binding in
+   * any frame between its own and the top-level one. */
+  readonly kind: "block" | "method";
 }
 
 /**
@@ -657,7 +660,7 @@ interface RegisteredImpl {
   readonly tokenId: number;
 }
 
-function newScopeFrame(): ScopeFrame {
+function newScopeFrame(kind: ScopeFrame["kind"] = "block"): ScopeFrame {
   return {
     vars: new Map(),
     constDecls: new Map(),
@@ -666,11 +669,15 @@ function newScopeFrame(): ScopeFrame {
     types: new Map(),
     enums: new Map(),
     traits: new Map(),
+    kind,
   };
 }
 
-function pushFrame(ctx: AnalysisContext): void {
-  ctx.frames.push(newScopeFrame());
+function pushFrame(
+  ctx: AnalysisContext,
+  kind: ScopeFrame["kind"] = "block",
+): void {
+  ctx.frames.push(newScopeFrame(kind));
 }
 
 function popFrame(ctx: AnalysisContext): void {
@@ -1482,6 +1489,18 @@ function resolve(ctx: AnalysisContext, name: string): Option<ScopedVariable> {
     if (scopedVariable !== undefined) return some(scopedVariable);
   }
   return none();
+}
+
+/** Whether `name` resolves to a local declared outside the innermost method
+ * that is being analyzed. */
+function isOutsideEnclosingMethod(ctx: AnalysisContext, name: string): boolean {
+  let leftMethod = false;
+  for (let i = ctx.frames.length - 1; i > 0; i -= 1) {
+    const frame = ctx.frames[i];
+    if (frame?.vars.has(name) === true) return leftMethod;
+    leftMethod ||= frame?.kind === "method";
+  }
+  return false;
 }
 
 /**
@@ -3441,7 +3460,7 @@ function analyzeMethodItem(
   selfBaseType: Semantics.Type,
 ): AnalyzedMethod {
   const sig = method.kind === "Function" ? method.signature : method;
-  pushFrame(ctx);
+  pushFrame(ctx, "method");
   const merged = mergedGenericScope(
     outerGenerics,
     outerWhereClause,
@@ -16764,6 +16783,13 @@ function analyzePath(
   }
   const resolvedType = resolve(ctx, name);
   if (isSome(resolvedType)) {
+    if (isOutsideEnclosingMethod(ctx, name)) {
+      emitError(
+        ctx,
+        { kind: "SemMethodUsesEnclosingLocal", name },
+        path.tokenId,
+      );
+    }
     return { ...path, type: resolvedType.value.type };
   }
   // Post-parser-gate, a bare `self` can only appear inside a trait/impl method
