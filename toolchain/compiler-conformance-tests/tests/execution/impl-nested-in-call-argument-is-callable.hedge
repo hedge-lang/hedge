@@ -1,0 +1,18 @@
+trait Area {
+  fn area(&self) -> i32;
+}
+
+struct Square { side: i32 }
+
+fn double(n: i32) -> i32 { n + n }
+
+fn main() {
+  let four = double({
+    impl Area for Square {
+      fn area(&self) -> i32 { self.side * self.side }
+    }
+    2
+  });
+  let square = Square { side: four };
+  print(square.area());
+}

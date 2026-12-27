@@ -12,7 +12,6 @@ import {
   type FunctionOwnership,
   type PartialDrop,
 } from "../ownership/move-check.js";
-import { collectMethodOwners } from "../ownership/owned-functions.js";
 import {
   traitDeclarationId,
   unscopedTypeName,
@@ -31,6 +30,7 @@ import {
 } from "../semantics/analyzer.js";
 import type * as Semantics from "../semantics/ast.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
+import { collectMethodOwners } from "../semantics/walk.js";
 import type * as JSIM from "./ast.js";
 import { isPreludeToken } from "../prelude.js";
 import { toDocComment } from "./parts/doc-comment.js";
@@ -2234,7 +2234,9 @@ function parseStatement(
       }
       return [parseExpression(ctx, statement.expression)];
     case "Function":
-      return [parseFunction(ctx, statement)];
+      return [
+        parseFunction(ctx, statement, methodOwnershipKey(statement.tokenId)),
+      ];
     case "FunctionSignature":
       return [parseFunctionSignature(ctx, statement)];
     case "Struct":

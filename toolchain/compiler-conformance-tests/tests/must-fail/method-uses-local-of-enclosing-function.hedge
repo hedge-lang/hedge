@@ -1,0 +1,13 @@
+struct Meter { reading: i32 }
+
+fn main() {
+  let offset = 5;
+  const SCALE: i32 = 2;
+
+  impl Meter {
+    fn adjusted(&self) -> i32 { self.reading * SCALE + offset }
+  }
+
+  let meter = Meter { reading: 1 };
+  print(meter.adjusted());
+}

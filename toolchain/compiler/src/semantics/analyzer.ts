@@ -19,6 +19,7 @@ import {
   unwrapSomeOr,
 } from "../option.js";
 import type * as Parser from "../parser/ast.js";
+import { childExpressions } from "../parser/walk.js";
 import type * as Semantics from "./ast.js";
 import {
   foldConstExpression,
@@ -428,6 +429,9 @@ interface ScopeFrame {
    * to the lexically-visible declaration and `traitRegistry` (keyed by
    * `scopedTypeName`) is looked up by identity, not bare name. */
   readonly traits: Map<string, number>;
+  /** A method is emitted at module scope, so it cannot reach a binding in
+   * any frame between its own and the top-level one. */
+  readonly kind: "block" | "method";
 }
 
 /**
@@ -656,7 +660,7 @@ interface RegisteredImpl {
   readonly tokenId: number;
 }
 
-function newScopeFrame(): ScopeFrame {
+function newScopeFrame(kind: ScopeFrame["kind"] = "block"): ScopeFrame {
   return {
     vars: new Map(),
     constDecls: new Map(),
@@ -665,11 +669,15 @@ function newScopeFrame(): ScopeFrame {
     types: new Map(),
     enums: new Map(),
     traits: new Map(),
+    kind,
   };
 }
 
-function pushFrame(ctx: AnalysisContext): void {
-  ctx.frames.push(newScopeFrame());
+function pushFrame(
+  ctx: AnalysisContext,
+  kind: ScopeFrame["kind"] = "block",
+): void {
+  ctx.frames.push(newScopeFrame(kind));
 }
 
 function popFrame(ctx: AnalysisContext): void {
@@ -1481,6 +1489,18 @@ function resolve(ctx: AnalysisContext, name: string): Option<ScopedVariable> {
     if (scopedVariable !== undefined) return some(scopedVariable);
   }
   return none();
+}
+
+/** Whether `name` resolves to a local declared outside the innermost method
+ * that is being analyzed. */
+function isOutsideEnclosingMethod(ctx: AnalysisContext, name: string): boolean {
+  let leftMethod = false;
+  for (let i = ctx.frames.length - 1; i > 0; i -= 1) {
+    const frame = ctx.frames[i];
+    if (frame?.vars.has(name) === true) return leftMethod;
+    leftMethod ||= frame?.kind === "method";
+  }
+  return false;
 }
 
 /**
@@ -2463,6 +2483,65 @@ function resolveConstRef(
   return { kind: "Undeclared", tokenId, name };
 }
 
+/** The value a const's initializer folded to, reporting why when there is
+ * none. */
+function acceptConstFold(
+  ctx: AnalysisContext,
+  name: string,
+  declaredType: Semantics.Type,
+  outcome: ConstFoldOutcome,
+  initializerTokenId: number,
+): Option<Semantics.ConstValue> {
+  let value: Option<Semantics.ConstValue> = none();
+  switch (outcome.kind) {
+    case "Ok":
+      if (valueMatchesDeclaredType(outcome.value, declaredType)) {
+        value = some(outcome.value);
+      } else {
+        emitError(
+          ctx,
+          {
+            kind: "SemConstInitializerTypeMismatch",
+            name,
+            declaredType: describeType(declaredType),
+          },
+          initializerTokenId,
+        );
+      }
+      break;
+    case "NotFoldable":
+      emitError(
+        ctx,
+        { kind: "SemConstInitializerNotConstExpr", name },
+        outcome.tokenId,
+      );
+      break;
+    case "DivideByZero":
+      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
+      break;
+    case "InvalidShift":
+      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
+      break;
+    case "Undeclared":
+      emitError(
+        ctx,
+        { kind: "SemCannotFindName", name: outcome.name },
+        outcome.tokenId,
+      );
+      break;
+    case "AlreadyDiagnosed":
+      // The failure was already reported where it actually happened (the
+      // cycle's own reference, or a broken dependency) - no new diagnostic.
+      break;
+    default:
+      assertNever(
+        outcome,
+        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
+      );
+  }
+  return value;
+}
+
 /**
  * Resolves (and memoizes) a const's folded value, in whichever scope frame
  * innermost-shadows `name`. Safe to call in any order - forward references
@@ -2506,53 +2585,13 @@ function resolveConstDecl(ctx: AnalysisContext, name: string): ConstEntry {
   );
   ctx.constResolving.delete(name);
 
-  let value: Option<Semantics.ConstValue> = none();
-  switch (outcome.kind) {
-    case "Ok":
-      if (valueMatchesDeclaredType(outcome.value, declaredType)) {
-        value = some(outcome.value);
-      } else {
-        emitError(
-          ctx,
-          {
-            kind: "SemConstInitializerTypeMismatch",
-            name,
-            declaredType: describeType(declaredType),
-          },
-          decl.value.tokenId,
-        );
-      }
-      break;
-    case "NotFoldable":
-      emitError(
-        ctx,
-        { kind: "SemConstInitializerNotConstExpr", name },
-        outcome.tokenId,
-      );
-      break;
-    case "DivideByZero":
-      emitError(ctx, { kind: "SemConstDivideByZero" }, outcome.tokenId);
-      break;
-    case "InvalidShift":
-      emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
-      break;
-    case "Undeclared":
-      emitError(
-        ctx,
-        { kind: "SemCannotFindName", name: outcome.name },
-        outcome.tokenId,
-      );
-      break;
-    case "AlreadyDiagnosed":
-      // The failure was already reported where it actually happened (the
-      // cycle's own reference, or a broken dependency) - no new diagnostic.
-      break;
-    default:
-      assertNever(
-        outcome,
-        `Unexpected fold outcome: ${JSON.stringify(outcome)}`,
-      );
-  }
+  const value = acceptConstFold(
+    ctx,
+    name,
+    declaredType,
+    outcome,
+    decl.value.tokenId,
+  );
 
   const entry: ConstEntry = { declaredType, value };
   valueFrame.set(name, entry);
@@ -2713,6 +2752,31 @@ function warnIfShadowsOuterDeclaration(
  * declaration's own `type`, which its name alone determines, so the split is
  * what lets types be declared in any order and refer to each other.
  */
+/** A struct known by name and identity only, for resolving a reference to it
+ * before its body is analyzed. */
+function structPlaceholder(
+  item: Parser.StructDecl,
+  type: Semantics.StructType,
+): Semantics.StructDecl {
+  return {
+    ...item,
+    name: { ...item.name, type },
+    generics: genericParamNames(item.generics),
+    genericParamDefaults: new Map(),
+    body: { kind: "Unit" },
+    attributes: [],
+    type,
+  };
+}
+
+function structTypeOf(name: string, tokenId: number): Semantics.StructType {
+  return {
+    kind: "StructType",
+    name: scopedTypeName(tokenId, name),
+    typeArguments: [],
+  };
+}
+
 function declareStructName(
   ctx: AnalysisContext,
   frame: ScopeFrame,
@@ -2731,11 +2795,7 @@ function declareStructName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type: Semantics.Type = {
-    kind: "StructType",
-    name: scopedTypeName(item.name.tokenId, item.name.text),
-    typeArguments: [],
-  };
+  const type = structTypeOf(item.name.text, item.name.tokenId);
   warnIfShadowsOuterDeclaration(
     ctx,
     "struct",
@@ -2744,15 +2804,32 @@ function declareStructName(
     type.name,
     lookupStruct(ctx, item.name.text)?.name.tokenId,
   );
-  frame.types.set(item.name.text, {
+  frame.types.set(item.name.text, structPlaceholder(item, type));
+}
+
+/** A enum known by name and identity only, for resolving a reference to it
+ * before its body is analyzed. */
+function enumPlaceholder(
+  item: Parser.EnumDecl,
+  type: Semantics.EnumType,
+): Semantics.EnumDecl {
+  return {
     ...item,
     name: { ...item.name, type },
     generics: genericParamNames(item.generics),
     genericParamDefaults: new Map(),
+    variants: [],
     attributes: [],
-    body: { kind: "Unit" },
     type,
-  });
+  };
+}
+
+function enumTypeOf(name: string, tokenId: number): Semantics.EnumType {
+  return {
+    kind: "EnumType",
+    name: scopedTypeName(tokenId, name),
+    typeArguments: [],
+  };
 }
 
 function declareEnumName(
@@ -2773,11 +2850,7 @@ function declareEnumName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type: Semantics.Type = {
-    kind: "EnumType",
-    name: scopedTypeName(item.name.tokenId, item.name.text),
-    typeArguments: [],
-  };
+  const type = enumTypeOf(item.name.text, item.name.tokenId);
   warnIfShadowsOuterDeclaration(
     ctx,
     "enum",
@@ -2786,15 +2859,7 @@ function declareEnumName(
     type.name,
     lookupEnum(ctx, item.name.text)?.name.tokenId,
   );
-  frame.enums.set(item.name.text, {
-    ...item,
-    name: { ...item.name, type },
-    generics: genericParamNames(item.generics),
-    genericParamDefaults: new Map(),
-    variants: [],
-    attributes: [],
-    type,
-  });
+  frame.enums.set(item.name.text, enumPlaceholder(item, type));
 }
 
 function declareTraitName(
@@ -3161,6 +3226,7 @@ function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
     resolvedMethods: [],
     associatedTypeDefs: new Map(),
     methodBodies: [],
+    nestedImpls: [],
   };
 }
 
@@ -3439,7 +3505,7 @@ function analyzeMethodItem(
   selfBaseType: Semantics.Type,
 ): AnalyzedMethod {
   const sig = method.kind === "Function" ? method.signature : method;
-  pushFrame(ctx);
+  pushFrame(ctx, "method");
   const merged = mergedGenericScope(
     outerGenerics,
     outerWhereClause,
@@ -3602,6 +3668,11 @@ function analyzeTraitDecl(
       ];
     },
   );
+  pushGenericParams(ctx, item.generics, item.whereClause);
+  for (const decl of item.items) {
+    if (decl.kind === "Const") checkAssociatedConst(ctx, decl);
+  }
+  popGenericParams(ctx);
   popSelfContext(ctx);
   return { ...shallow, methods, methodBodies };
 }
@@ -3908,19 +3979,50 @@ function analyzeImplDecl(
     if (decl.kind === "Const") checkAssociatedConst(ctx, decl);
   }
   popSelfContext(ctx);
+  const nestedImpls = item.items.flatMap((decl) =>
+    decl.kind === "Impl" ? [analyzeImplDecl(ctx, decl)] : [],
+  );
 
-  return { ...shallow, resolvedMethods, associatedTypeDefs, methodBodies };
+  return {
+    ...shallow,
+    resolvedMethods,
+    associatedTypeDefs,
+    methodBodies,
+    nestedImpls,
+  };
 }
 
-/** Type-checks an `impl T { const N: U = ...; }` initializer against its
- * declared type, under the impl's `Self`-context. The index publishes `T::N`
- * from the declared type regardless (recover-as-declared), so a bad
- * initializer is one diagnostic, not two. */
+/** Holds an associated const's initializer to the same constant-expression
+ * rule as any other const. The index publishes an impl's `T::N` from the
+ * declared type regardless (recover-as-declared), so a bad initializer is one
+ * diagnostic, not two. */
 function checkAssociatedConst(
   ctx: AnalysisContext,
   decl: Parser.ConstDecl,
 ): void {
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
+  const outcome = foldConstExpression(
+    decl.value,
+    foldWidthOf(declaredType),
+    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
+  );
+  const value = acceptConstFold(
+    ctx,
+    decl.name.text,
+    declaredType,
+    outcome,
+    decl.value.tokenId,
+  );
+  // Folding wraps to the declared width, so only type-checking the expression
+  // itself catches a literal of another width or out of range.
+  if (isSome(value)) checkConstInitializerType(ctx, decl, declaredType);
+}
+
+function checkConstInitializerType(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+  declaredType: Semantics.Type,
+): void {
   const { mismatch } = reconcileExpressionType(
     ctx,
     analyzeExpression(ctx, decl.value),
@@ -5062,12 +5164,18 @@ interface StructuralScope {
   readonly structs: ReadonlyMap<string, number>;
   readonly enums: ReadonlyMap<string, number>;
   readonly traits: ReadonlyMap<string, number>;
+  /** Every struct and enum above, by its name's tokenId. */
+  readonly declarations: ReadonlyMap<
+    number,
+    Parser.StructDecl | Parser.EnumDecl
+  >;
 }
 
 const EMPTY_STRUCTURAL_SCOPE: StructuralScope = {
   structs: new Map(),
   enums: new Map(),
   traits: new Map(),
+  declarations: new Map(),
 };
 
 /** Extends `scope` with every struct/enum/trait declared directly in
@@ -5080,16 +5188,27 @@ function extendStructuralScope(
   scope: StructuralScope,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): StructuralScope {
+  // Most item lists declare no type, such as an impl body, and copying the
+  // maps for each of them is quadratic in the number of types.
+  const declaresType = items.some(
+    (item) =>
+      item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait",
+  );
+  if (!declaresType) return scope;
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
+  const declarations = new Map(scope.declarations);
   for (const item of items) {
+    if (item.kind === "Struct" || item.kind === "Enum") {
+      declarations.set(item.name.tokenId, item);
+    }
     if (item.kind === "Struct") structs.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Enum") enums.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Trait")
       traits.set(item.name.text, item.name.tokenId);
   }
-  return { structs, enums, traits };
+  return { structs, enums, traits, declarations };
 }
 
 /** One item found anywhere in the program by `collectAllItems`, alongside
@@ -5106,13 +5225,10 @@ interface DepthedItem {
 
 /**
  * Walks the whole program looking for every item, including one nested
- * inside a function body, an `impl`/`trait` body, or an `if`/`match`/
- * `while` block - not just top-level items, since `impl`/`trait` are valid
- * statements and take program-wide effect regardless of where they're
- * declared. Does not descend into an arbitrary expression position beyond
- * these (a call argument's own block-valued sub-expression, for instance) -
- * a known, narrow gap, matching `parser/lifetime-elision.ts`'s own
- * similarly-scoped walk.
+ * inside a function body, an `impl`/`trait` body, or a block in any
+ * expression position - not just top-level items, since `impl`/`trait` are
+ * valid statements and take program-wide effect regardless of where they're
+ * declared.
  */
 function collectAllItems(
   items: readonly (Parser.Item | Parser.Statement)[],
@@ -5139,10 +5255,21 @@ function collectItemsWithScope(
       return [self, ...collectBlockItems(item.body, depth + 1, scope)];
     }
     if (item.kind === "Impl" || item.kind === "Trait") {
-      return [self, ...collectAllItems(item.items, depth + 1, scope)];
+      // Every other member is dropped after parsing, so an impl inside one
+      // would resolve but never be emitted.
+      const lowered = item.items.filter(
+        (member) =>
+          member.kind === "Function" ||
+          member.kind === "Const" ||
+          member.kind === "Impl",
+      );
+      return [self, ...collectAllItems(lowered, depth + 1, scope)];
     }
     if (item.kind === "ExpressionStatement") {
       return [self, ...collectExpressionItems(item.expression, depth, scope)];
+    }
+    if (item.kind === "Static") {
+      return [self, ...collectExpressionItems(item.value, depth, scope)];
     }
     if (item.kind === "LetStatement" && isSome(item.initializer)) {
       return [
@@ -5174,29 +5301,11 @@ function collectExpressionItems(
   depth: number,
   scope: StructuralScope,
 ): readonly DepthedItem[] {
-  switch (expr.kind) {
-    case "Block":
-      return collectBlockItems(expr, depth + 1, scope);
-    case "IfExpression": {
-      const thenItems = collectBlockItems(expr.thenBranch, depth + 1, scope);
-      if (!isSome(expr.elseBranch)) return thenItems;
-      const elseBranch = expr.elseBranch.value;
-      return [
-        ...thenItems,
-        ...(elseBranch.kind === "IfExpression"
-          ? collectExpressionItems(elseBranch, depth, scope)
-          : collectBlockItems(elseBranch, depth + 1, scope)),
-      ];
-    }
-    case "WhileExpression":
-      return collectBlockItems(expr.body, depth + 1, scope);
-    case "MatchExpression":
-      return expr.arms.flatMap((arm) =>
-        collectExpressionItems(arm.body, depth + 1, scope),
+  return expr.kind === "Block"
+    ? collectBlockItems(expr, depth + 1, scope)
+    : childExpressions(expr).flatMap((child) =>
+        collectExpressionItems(child, depth, scope),
       );
-    default:
-      return [];
-  }
 }
 
 /** True when `Self` names the trait's own implementing type here (`Self`,
@@ -10838,10 +10947,37 @@ function recordImplGenericParamPosition(
   }
 }
 
+/** A frame holding what `scope` sees and the live frames don't yet: a
+ * block-local type or trait, which a method signature can name. */
+function structuralFrame(
+  ctx: AnalysisContext,
+  scope: StructuralScope,
+): ScopeFrame {
+  const frame = newScopeFrame();
+  for (const [name, tokenId] of scope.structs) {
+    const item = scope.declarations.get(tokenId);
+    if (item?.kind !== "Struct") continue;
+    if (lookupStruct(ctx, name)?.name.tokenId === tokenId) continue;
+    const type = structTypeOf(name, tokenId);
+    frame.types.set(name, structPlaceholder(item, type));
+  }
+  for (const [name, tokenId] of scope.enums) {
+    const item = scope.declarations.get(tokenId);
+    if (item?.kind !== "Enum") continue;
+    if (lookupEnum(ctx, name)?.name.tokenId === tokenId) continue;
+    const type = enumTypeOf(name, tokenId);
+    frame.enums.set(name, enumPlaceholder(item, type));
+  }
+  for (const [name, tokenId] of scope.traits) frame.traits.set(name, tokenId);
+  return frame;
+}
+
 function buildMethodIndex(
   ctx: AnalysisContext,
   allItems: readonly DepthedItem[],
 ): void {
+  // Impls declared side by side share a scope, and so can share its frame.
+  const frames = new Map<StructuralScope, ScopeFrame>();
   for (const { item, scope } of allItems) {
     if (item.kind !== "Impl") continue;
     const shallow = buildImplDecl(item);
@@ -10850,6 +10986,9 @@ function buildMethodIndex(
       structuralStructOrEnumType(shallow.targetTypeName.value, scope) ??
       primitiveTargetType(shallow.targetTypeName.value);
     if (targetType === undefined) continue;
+    const frame = frames.get(scope) ?? structuralFrame(ctx, scope);
+    frames.set(scope, frame);
+    ctx.frames.push(frame);
     const targetId = typeIdentity(targetType);
     const entries = [...(ctx.methodIndex.get(targetId) ?? [])];
     const implGenericNames = new Set(genericParamNames(item.generics));
@@ -10904,6 +11043,7 @@ function buildMethodIndex(
     }
     ctx.methodIndex.set(targetId, entries);
     indexAssociatedConsts(ctx, item, resolvedTargetType, targetId);
+    popFrame(ctx);
   }
 }
 
@@ -16770,6 +16910,13 @@ function analyzePath(
   }
   const resolvedType = resolve(ctx, name);
   if (isSome(resolvedType)) {
+    if (isOutsideEnclosingMethod(ctx, name)) {
+      emitError(
+        ctx,
+        { kind: "SemMethodUsesEnclosingLocal", name },
+        path.tokenId,
+      );
+    }
     return { ...path, type: resolvedType.value.type };
   }
   // Post-parser-gate, a bare `self` can only appear inside a trait/impl method
