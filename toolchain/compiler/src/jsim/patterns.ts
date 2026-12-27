@@ -55,6 +55,9 @@ export interface MatchScrutinee {
  * or-pattern yields one of these for each alternative that names the tag. */
 export interface DispatchedArm {
   readonly pattern: Semantics.Pattern;
+  /** The source arm's whole pattern, of which `pattern` may be one
+   * alternative. */
+  readonly armPattern: Semantics.Pattern;
   readonly guard: Option<Semantics.Expression>;
   readonly body: Semantics.Expression;
 }
