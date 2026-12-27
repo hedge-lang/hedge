@@ -1,0 +1,13 @@
+fn main() {
+  let mut byte = 200u8;
+  let mut float = 1.5;
+  let mut wide = 9i64;
+  let bytes = [&mut byte];
+  let floats = [&mut float];
+  let wides = [&mut wide];
+  print(*bytes[0]);
+  print(",");
+  print(*floats[0]);
+  print(",");
+  print(*wides[0]);
+}

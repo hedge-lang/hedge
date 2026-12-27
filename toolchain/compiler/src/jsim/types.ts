@@ -82,6 +82,20 @@ export function semanticTypeToJsPrimitive(
   }
 }
 
+/** The numeric kind of the typed array that can store elements of `type`,
+ * `none()` when only a plain array can. A `&mut` reference is an accessor
+ * object, which a typed array would coerce to a number. */
+export function arrayElementNumericKind(
+  type: Semantics.Type,
+): Option<JSIM.NumericKind> {
+  return holdsAccessorCell(type) ? none() : hedgeTypeToNumericKind(type);
+}
+
+function holdsAccessorCell(type: Semantics.Type): boolean {
+  if (type.kind !== "ReferenceType") return false;
+  return type.mutable || holdsAccessorCell(type.referent);
+}
+
 // eslint-disable-next-line complexity -- Routing function
 export function hedgeTypeToNumericKind(
   type: Semantics.Type,

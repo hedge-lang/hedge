@@ -1,0 +1,8 @@
+fn main() {
+  let mut n = 5;
+  let refs = [&mut n];
+  print(*refs[0]);
+  print(",");
+  *refs[0] = 7;
+  print(n);
+}

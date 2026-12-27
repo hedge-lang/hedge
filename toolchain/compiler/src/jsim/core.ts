@@ -15,6 +15,7 @@ import {
   witnessRefName,
 } from "./witnesses.js";
 import {
+  arrayElementNumericKind,
   hedgeTypeToNumericKind,
   isArrayIndexTarget,
   isMutableReferenceType,
@@ -1167,7 +1168,7 @@ function jsimArrayExpression(
     elements: arrayExpression.elements.map((elem) =>
       parseExpression(ctx, elem),
     ),
-    numericKind: hedgeTypeToNumericKind(arrayExpression.type.elementType),
+    numericKind: arrayElementNumericKind(arrayExpression.type.elementType),
   };
 }
 
@@ -1183,7 +1184,7 @@ function jsimArrayRepeatExpression(
     kind: "ArrayRepeatExpression",
     value: parseExpression(ctx, repeatExpression.value),
     count: repeatExpression.count,
-    numericKind: hedgeTypeToNumericKind(repeatExpression.type.elementType),
+    numericKind: arrayElementNumericKind(repeatExpression.type.elementType),
   };
 }
 

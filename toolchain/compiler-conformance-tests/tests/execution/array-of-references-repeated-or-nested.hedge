@@ -1,0 +1,11 @@
+fn main() {
+  let mut n = 5;
+  let repeated = [&mut n; 1];
+  *repeated[0] = 6;
+  print(n);
+  print(",");
+  let mut m = 8;
+  let inner = &mut m;
+  let nested = [&inner];
+  print(**nested[0]);
+}
