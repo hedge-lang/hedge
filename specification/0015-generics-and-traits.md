@@ -86,6 +86,9 @@ including inside a function body. Its methods therefore cannot use that
 function's parameters, `let` or pattern bindings, or local functions; doing so is
 a compile-time error. Module-level items and `const`s remain visible.
 
+The initializer of an associated `const`, in an `impl` or a `trait`, must be a
+compile-time constant expression, as any other `const`'s must.
+
 ## Static and dynamic dispatch
 
 Generic code is dispatched statically through witnesses, since the concrete type is
