@@ -2234,7 +2234,9 @@ function parseStatement(
       }
       return [parseExpression(ctx, statement.expression)];
     case "Function":
-      return [parseFunction(ctx, statement)];
+      return [
+        parseFunction(ctx, statement, methodOwnershipKey(statement.tokenId)),
+      ];
     case "FunctionSignature":
       return [parseFunctionSignature(ctx, statement)];
     case "Struct":

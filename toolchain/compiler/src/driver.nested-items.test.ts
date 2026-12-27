@@ -206,4 +206,21 @@ describe("items nested in an expression", (): void => {
       expect(errorsOf(compile(DECLARATIONS + program(nested, "")))).toEqual([]);
     },
   );
+
+  it.each([
+    ["a nested function", ""],
+    ["a nested function that shares a top-level function's name", "fn f() {}"],
+  ])("drops a local owned by %s", (_: string, topLevel: string): void => {
+    const source = `
+      struct D { v: i32 }
+      impl Drop for D { fn drop(&mut self) {} }
+      ${topLevel}
+      fn main() { { fn f() { let d = D { v: 1 }; } f(); } }`;
+    const result = compile(source);
+    expect(errorsOf(result)).toEqual([]);
+    const javascript = isSome(result.code)
+      ? result.code.value.javascript
+      : none<string>();
+    expect(isSome(javascript) ? javascript.value : "").toContain("using d = ");
+  });
 });
