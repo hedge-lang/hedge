@@ -81,6 +81,11 @@ module that defines the trait or the one that defines the type. This orphan rule
 ensures that two libraries can never define conflicting implementations. Blanket
 implementations, written `impl<T: A> B for T`, are permitted within it.
 
+An `impl` or `trait` applies to the whole program wherever it is declared,
+including inside a function body. Its methods therefore cannot use that
+function's parameters, `let` or pattern bindings, or local functions; doing so is
+a compile-time error. Module-level items and `const`s remain visible.
+
 ## Static and dynamic dispatch
 
 Generic code is dispatched statically through witnesses, since the concrete type is

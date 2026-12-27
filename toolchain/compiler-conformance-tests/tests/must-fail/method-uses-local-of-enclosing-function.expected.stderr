@@ -1,0 +1,1 @@
+error[HEDGE-NAME-008]: `offset` belongs to an enclosing function, which a method of an `impl` or `trait` cannot use
