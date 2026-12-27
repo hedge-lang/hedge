@@ -1194,7 +1194,7 @@ describe("scope-end drop", () => {
  * map as a plain parameter, so a synthetic `FunctionOwnership` with a
  * hand-built `conditionalDrops` entry can drive the real codegen without
  * needing move-check.ts to ever actually produce one. This pins the
- * contract between move-check.ts's output shape and jsim.ts's consumption
+ * contract between move-check.ts's output shape and JSIM's consumption
  * of it, so it doesn't silently break before ROADMAP Slice 6 (loops) makes
  * the path reachable for real.
  */

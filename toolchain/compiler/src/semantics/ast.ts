@@ -629,7 +629,7 @@ interface ProjectionType extends AstNode {
  * of a shadowed trait keeps a distinct identity - stripped to the bare name for
  * diagnostics, the same way `StructType`/`EnumType` handle `name`. No runtime
  * representation exists yet, so a program using this type passes analysis but
- * does not lower to JavaScript (`jsim.ts` throws).
+ * does not lower to JavaScript (lowering throws).
  */
 export interface DynType extends AstNode {
   readonly kind: "DynType";

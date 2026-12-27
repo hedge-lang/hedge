@@ -13,7 +13,7 @@ import type * as Semantics from "./ast.js";
  * Builds the literal `Semantics.Expression` a const reference is inlined to
  * - a non-pub const has no runtime storage (spec 0008), so every reference
  * site becomes this literal directly rather than a `PathExpression`. Also
- * reused by `jsim.ts` for a `pub const`'s own exported JS value - unlike a
+ * reused by lowering for a `pub const`'s own exported JS value - unlike a
  * reference site, a `pub const` still needs one real runtime binding, since
  * a plain-JS (non-Hedge) consumer importing it has no inlining of its own.
  */

@@ -208,7 +208,7 @@ function recordOperatorDispatchTarget(
 /** For an `==`/`!=`/`<`/`>`/`<=`/`>=` that resolves through a concrete impl
  * of `spec.traitFallback`'s trait for `<operand type>` (not the native
  * capability, not a generic parameter), records the impl's method as a free
- * function so `jsim.ts`'s trait-dispatch lowering calls it directly - a
+ * function so JSIM's trait-dispatch lowering calls it directly - a
  * blanket-satisfied operand records the trait-scoped `blanket` free
  * function and its own bound witnesses instead (see
  * `recordOperatorDispatchTarget`). Anything else dispatches through a
@@ -232,7 +232,7 @@ function recordComparisonTraitTarget(
 
 /** For a `-`/`!` that resolves through a concrete `impl Neg`/`Not for
  * <operand type>`, records the impl's method as a free function so
- * `jsim.ts`'s unary lowering calls it directly - see
+ * JSIM's unary lowering calls it directly - see
  * `recordOperatorDispatchTarget` for the generic-parameter and
  * blanket-impl cases. */
 function recordUnaryTraitTarget(
@@ -351,7 +351,7 @@ function arithmeticOperatorResultType(
 /** For a `+`/`-`/`*`/`/`/`%`/`&`/`|`/`^`/`<<`/`>>` that resolves through a
  * concrete impl of `fallback`'s trait for `operandRawType` (not the native
  * `capability`, not a generic parameter), records the impl's method as a
- * free function so `jsim.ts`'s trait-dispatch lowering calls it directly -
+ * free function so JSIM's trait-dispatch lowering calls it directly -
  * mirrors `recordComparisonTraitTarget`/`recordUnaryTraitTarget`'s own
  * free/witness/blanket split for this operator family. */
 function recordArithmeticTraitTarget(
@@ -772,8 +772,8 @@ export function unaryNotResultType(
 }
 
 /** The `*Assign` trait method a compound-assignment operator dispatches to
- * once resolved - `jsim.ts`'s `COMPOUND_ASSIGN_METHOD_NAMES` mirrors this
- * same fixed mapping for codegen; this copy is for diagnostic text only. */
+ * once resolved - `jsim/operators.ts`'s `COMPOUND_ASSIGN_METHOD_NAMES` mirrors
+ * this same fixed mapping for codegen; this copy is for diagnostic text only. */
 const COMPOUND_ASSIGN_METHOD_NAMES: ReadonlyMap<
   Parser.CompoundAssignOperator,
   string

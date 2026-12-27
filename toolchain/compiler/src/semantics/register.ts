@@ -1056,7 +1056,7 @@ function registerStatic(
   }
   if (constNamesInFrame.has(item.name.text)) {
     // A static lowers to a real accessor function of its own name
-    // (see jsim.ts's StaticDecl lowering), but a reference to this
+    // (see `parseStaticDecl` in jsim/items.ts), but a reference to this
     // name always tries the const first (`analyzeConstReference`),
     // making the static unreachable/ambiguous either way.
     emitError(
@@ -1066,7 +1066,7 @@ function registerStatic(
     );
   } else if (currentScope.has(item.name.text)) {
     // A static lowers to a real top-level accessor function of its
-    // own name (see jsim.ts's StaticDecl lowering) - sharing a name
+    // own name (see `parseStaticDecl` in jsim/items.ts) - sharing a name
     // with an existing function would collide at codegen, not just
     // shadow. Still registers below so `analyzeStaticDecl` has an
     // entry to resolve; the diagnostic already blocks codegen.

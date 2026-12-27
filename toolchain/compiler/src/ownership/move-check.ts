@@ -2394,7 +2394,7 @@ function walkScope(
     // otherwise inherit whatever statement last ran, which can be a
     // completely unrelated point in the function. Untestable by real
     // analysis today, same as the rest of moveStatementTokenId's only
-    // consumer (ConditionalDrop, see its own doc comment): unlike jsim.ts,
+    // consumer (ConditionalDrop, see its own doc comment): unlike lowering,
     // this module has no injectable synthetic-ownership seam to construct
     // an adversarial case against directly.
     ctx.currentStatementTokenId = scope.trailingExpression.value.tokenId;

@@ -12,8 +12,8 @@ import type * as Semantics from "./ast.js";
  * `DereferenceExpression` - grounded at its root in a bare local binding or
  * parameter name (a single-segment, non-absolute `PathExpression`). This
  * widens the original bare-local-only restriction on a borrow's operand;
- * `ownership/borrowck.ts`'s `resolveBorrowBases`/place model widens in
- * lockstep to resolve the same root to a `BindingId` and walk the same
+ * `resolveBorrowBases` in `ownership/borrowck.ts` and the place model in
+ * `ownership/place.ts` widen in lockstep to resolve the same root to a `BindingId` and walk the same
  * projection chain for conflict-checking and write-capability checking, so
  * accepting a wider set of operands here never outpaces what `borrowck.ts`
  * can actually reason about - the soundness gap this guard originally

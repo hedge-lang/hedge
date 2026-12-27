@@ -96,7 +96,7 @@ export type EnumDeclVariant =
  * Hedge itself - but a `pub const` still needs one real exported JS
  * binding, since a plain-JS (non-Hedge) consumer importing it has no
  * inlining of its own. A non-`pub` const never lowers to one of these at
- * all (see `jsim.ts`'s `parseItem`) - it has no external consumer, so it
+ * all (see `items.ts`'s `parseItem`) - it has no external consumer, so it
  * erases completely, matching the no-runtime-storage semantics.
  */
 export interface ConstDecl {
@@ -439,7 +439,7 @@ export interface ArrowFunctionExpression {
 
 /**
  * `isArrayIndex` is `true` only when the object actually resolved to a real
- * `ArrayType` (see `jsim.ts`'s `jsimIndexExpression`) - `false` for the
+ * `ArrayType` (see `core.ts`'s `jsimIndexExpression`) - `false` for the
  * Slice-1 ambiguous-`UnitType` placeholder case, so `codegen/generator.ts`'s
  * runtime bounds check only wraps a genuine array access, never a
  * generic/not-yet-typed indexable value.
