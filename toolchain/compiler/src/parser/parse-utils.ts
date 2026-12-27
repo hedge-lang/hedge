@@ -11,10 +11,10 @@ import type {
   IntToken,
   KeywordToken,
   PathSepToken,
-  Span,
   Token,
   TokenKind,
 } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import { isSome, none, some, type Option } from "../option.js";
 import { err, isErr, ok, type Result } from "../result.js";
 import type {

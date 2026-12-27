@@ -1,5 +1,6 @@
 import { isSome, mapSome, none, type Option, some } from "../option.js";
-import type { Span, Token } from "../lexer/token.js";
+import type { Token } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import {
   declarationsOf,
   type BindingId,
@@ -32,7 +33,7 @@ import type * as Semantics from "../semantics/ast.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import { collectMethodOwners } from "../semantics/walk.js";
 import type * as JSIM from "./ast.js";
-import { isPreludeToken } from "../prelude.js";
+import { isPreludeToken } from "../lexer/synthetic-span.js";
 import { toDocComment } from "./parts/doc-comment.js";
 import { pruneUnreferencedFunctions } from "./parts/prune.js";
 import {

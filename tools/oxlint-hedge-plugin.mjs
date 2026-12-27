@@ -111,6 +111,62 @@ export default {
         };
       },
     },
+    "layer-boundaries": {
+      meta: { schema: [{ type: "object" }] },
+      create(context) {
+        const { root, layers } = context.options[0];
+        const toPosix = (p) => p.split(path.sep).join("/");
+        const unitOf = (file) => {
+          const posix = toPosix(file);
+          const start = posix.lastIndexOf(root);
+          return start === -1
+            ? undefined
+            : posix
+                .slice(start + root.length)
+                .split("/")[0]
+                .replace(/\.[jt]s$/, "");
+        };
+        const rankOf = (unit) =>
+          layers.findIndex((layer) => layer.includes(unit));
+        const from = unitOf(context.filename);
+        if (from === undefined) {
+          return {};
+        }
+        const dir = path.dirname(context.filename);
+        const check = (source) => {
+          if (
+            typeof source?.value !== "string" ||
+            !source.value.startsWith(".")
+          ) {
+            return;
+          }
+          const to = unitOf(path.resolve(dir, source.value));
+          if (to === undefined || to === from) {
+            return;
+          }
+          if (rankOf(to) === -1 || rankOf(to) > rankOf(from)) {
+            context.report({
+              node: source,
+              message: `${from} must not depend on ${to}, which is in a higher layer.`,
+            });
+          }
+        };
+        return {
+          Program(node) {
+            if (rankOf(from) === -1) {
+              context.report({
+                node,
+                message: `${from} is not assigned to a layer in .oxlintrc.json.`,
+              });
+            }
+          },
+          ImportDeclaration: (node) => check(node.source),
+          ExportAllDeclaration: (node) => check(node.source),
+          ExportNamedDeclaration: (node) => check(node.source),
+          ImportExpression: (node) => check(node.source),
+        };
+      },
+    },
     "no-type-assertion": {
       create(context) {
         return {

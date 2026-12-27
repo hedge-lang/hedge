@@ -1,5 +1,6 @@
 export { tokenize } from "./lexer/lexer.js";
-export type { Span, Token } from "./lexer/token.js";
+export type { Token } from "./lexer/token.js";
+export type { Span } from "./span.js";
 
 export { parse } from "./parser/parser.js";
 export type { ParseResult } from "./parser/parser.js";

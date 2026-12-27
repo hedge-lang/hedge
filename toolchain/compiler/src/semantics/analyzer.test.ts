@@ -5,7 +5,8 @@ import { assert } from "../assert.js";
 import { tokenize } from "../lexer/lexer.js";
 import { isSome, none, some } from "../option.js";
 import { parse } from "../parser/parser.js";
-import { assembleProgram, isPreludeToken } from "../prelude.js";
+import { isPreludeToken } from "../lexer/synthetic-span.js";
+import { assembleProgram } from "../prelude.js";
 import type { AnalysisResult } from "./analyzer.js";
 import { analyze } from "./analyzer.js";
 import type {

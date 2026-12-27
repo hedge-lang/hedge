@@ -32,6 +32,27 @@ Encode what can be mechanical, so tooling enforces the standard where possible:
 - oxlint: switch-exhaustiveness, no `any`, no non-null assertions, and restriction
   of the type-level features listed above.
 
+## Module structure
+
+- **Layers.** Each folder under `toolchain/compiler/src` belongs to one layer and
+  imports only its own layer or a lower one. Lowest first: `assert`/`option`/
+  `result`/`span`, `diagnostics`, `lexer`, `parser`, `semantics`, `ownership`,
+  `optimization`, `jsim`, `codegen`, `prelude`, `driver`. This is also the order
+  in which modules port to Hedge, since each depends only on modules already
+  ported.
+- **No import cycles**, type-only imports included. The exception is the four
+  parser modules whose recursion is the grammar's own: `type`, `expression`,
+  `statement` and `item`.
+- **1500 lines per module**, tests excluded. Modules that predate the limit carry
+  a named budget in `.oxlintrc.json`; a budget may be lowered, never raised.
+- **One entry module per pass.** Other layers import that module and the pass's
+  data types, not its internals.
+- **No building a node of one AST by spreading a node of another**
+  (`{ ...parserNode, type }`). It depends on structural typing; name the fields.
+  Existing instances are debt to remove, not precedent.
+
+The first three are enforced by oxlint.
+
 ## Rationale
 
 Every TypeScript-only idiom in the compiler is debt that comes due at self-host.

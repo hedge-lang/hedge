@@ -1,5 +1,6 @@
 import { errorDiagnostic } from "../diagnostics/index.js";
-import type { Span, Token } from "../lexer/token.js";
+import type { Token } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import { isSome, none, some } from "../option.js";
 import { err, isErr, ok } from "../result.js";
 import type { Path, PathExpression } from "./ast.js";

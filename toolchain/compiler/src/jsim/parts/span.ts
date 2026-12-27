@@ -1,5 +1,6 @@
 import { assert } from "../../assert.js";
-import type { Span, Token, TokenKind } from "../../lexer/token.js";
+import type { Token, TokenKind } from "../../lexer/token.js";
+import type { Span } from "../../span.js";
 import type * as Semantics from "../../semantics/ast.js";
 
 const OPENERS: ReadonlySet<TokenKind> = new Set([

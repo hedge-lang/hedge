@@ -1,5 +1,6 @@
 import type { Diagnostic } from "./diagnostics/index.js";
 import { tokenize } from "./lexer/lexer.js";
+import { SYNTHETIC_SPAN_BASE } from "./lexer/synthetic-span.js";
 import type { Token } from "./lexer/token.js";
 import { isSome, type Option } from "./option.js";
 import type { Program } from "./parser/ast.js";
@@ -282,23 +283,6 @@ export interface AssembledProgram {
   readonly tokens: readonly Token[];
   readonly lexDiagnostics: readonly Diagnostic[];
   readonly parseDiagnostics: readonly Diagnostic[];
-}
-
-/**
- * Prelude token spans are pushed past any real source offset so the combined
- * stream stays a single non-overlapping span space: `parser.ts`'s
- * missing-item-name recovery locates the offending token by `span.start`
- * alone, and a prelude token sharing an offset with a user token would
- * otherwise misdirect it.
- */
-const SYNTHETIC_SPAN_BASE = 1_000_000_000;
-
-export function isPreludeToken(
-  tokens: readonly Token[],
-  tokenId: number,
-): boolean {
-  const token = tokens[tokenId];
-  return token !== undefined && token.span.start >= SYNTHETIC_SPAN_BASE;
 }
 
 const PRELUDE_TOKENS: readonly Token[] = tokenize(PRELUDE_SOURCE)

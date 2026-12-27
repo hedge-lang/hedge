@@ -1,7 +1,8 @@
 import { assertNever } from "../assert.js";
 import type { Diagnostic } from "../diagnostics/index.js";
 import { errorDiagnostic } from "../diagnostics/index.js";
-import type { Span, Token } from "../lexer/token.js";
+import type { Token } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import { isSome, mapSome, none, some, type Option } from "../option.js";
 import type {
   Block,

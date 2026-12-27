@@ -1,4 +1,4 @@
-import { isPreludeToken } from "../prelude.js";
+import { isPreludeToken } from "../lexer/synthetic-span.js";
 import { assert, assertNever } from "../assert.js";
 import {
   errorDiagnostic,
@@ -8,7 +8,8 @@ import {
   type RelatedLabelKind,
   type RelatedSpan,
 } from "../diagnostics/index.js";
-import type { IntSuffix, Span, Token } from "../lexer/token.js";
+import type { IntSuffix, Token } from "../lexer/token.js";
+import type { Span } from "../span.js";
 import {
   isNone,
   isSome,
