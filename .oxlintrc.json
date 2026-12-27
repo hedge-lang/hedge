@@ -362,7 +362,7 @@
     },
     {
       "files": ["toolchain/compiler/src/ownership/borrowck.ts"],
-      "rules": { "max-lines": ["error", 2900] }
+      "rules": { "max-lines": ["error", 2700] }
     },
     {
       "files": ["toolchain/compiler/src/ownership/move-check.ts"],
