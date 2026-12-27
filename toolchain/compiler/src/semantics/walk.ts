@@ -130,6 +130,9 @@ function eachItemNode(
         visitBlock(node.body);
       } else if (node.kind === "Impl" || node.kind === "Trait") {
         onNode(node);
+        if (node.kind === "Impl") {
+          node.associatedConstValues.forEach(visitExpression);
+        }
         for (const method of node.methodBodies) {
           onNode(method);
           visitBlock(method.body);

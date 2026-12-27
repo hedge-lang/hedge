@@ -356,6 +356,9 @@ export interface ImplDecl extends AstNode {
   /** A `FunctionDef` view of each bodied method, `self` prepended as a
    * parameter, for the ownership passes to walk. */
   readonly methodBodies: readonly FunctionDef[];
+  /** Each associated const's initializer, which can declare functions the
+   * ownership passes must walk. */
+  readonly associatedConstValues: readonly Expression[];
 }
 
 /** Carries no semantic content yet - a type alias's own value type is still

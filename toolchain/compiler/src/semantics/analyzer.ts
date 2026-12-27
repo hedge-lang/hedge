@@ -3162,6 +3162,7 @@ function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
     resolvedMethods: [],
     associatedTypeDefs: new Map(),
     methodBodies: [],
+    associatedConstValues: [],
   };
 }
 
@@ -3905,12 +3906,18 @@ function analyzeImplDecl(
       ];
     },
   );
-  for (const decl of item.items) {
-    if (decl.kind === "Const") checkAssociatedConst(ctx, decl);
-  }
+  const associatedConstValues = item.items.flatMap((decl) =>
+    decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
+  );
   popSelfContext(ctx);
 
-  return { ...shallow, resolvedMethods, associatedTypeDefs, methodBodies };
+  return {
+    ...shallow,
+    resolvedMethods,
+    associatedTypeDefs,
+    methodBodies,
+    associatedConstValues,
+  };
 }
 
 /** Type-checks an `impl T { const N: U = ...; }` initializer against its
@@ -3920,9 +3927,9 @@ function analyzeImplDecl(
 function checkAssociatedConst(
   ctx: AnalysisContext,
   decl: Parser.ConstDecl,
-): void {
+): Semantics.Expression {
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
-  const { mismatch } = reconcileExpressionType(
+  const { expr, mismatch } = reconcileExpressionType(
     ctx,
     analyzeExpression(ctx, decl.value),
     declaredType,
@@ -3940,6 +3947,7 @@ function checkAssociatedConst(
       decl.value.tokenId,
     );
   }
+  return expr;
 }
 
 /** `TargetArgSlot` with every `Wildcard.paramName` made globally unique

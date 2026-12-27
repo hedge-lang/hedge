@@ -105,4 +105,12 @@ describe("items nested in an expression", (): void => {
       "no method `show` found for type `P`",
     ]);
   });
+
+  it("rejects a use after move in a function declared inside an associated const initializer", (): void => {
+    const nested = "fn twice(n: N) -> i32 { let first = take(n); take(n) }";
+    const source = `${DECLARATIONS}
+      impl H { const C: i32 = { ${nested} 1 }; }
+      fn main() {}`;
+    expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
+  });
 });
