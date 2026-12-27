@@ -1241,3 +1241,12 @@ describe("array literal codegen", (): void => {
     expect(eval(script)).toEqual([1, 2]); // nosemgrep: javascript.browser.security.eval-detected.eval-detected,javascript_eval_rule-eval-with-expression
   });
 });
+
+describe("shadowed bindings", (): void => {
+  it("reads the second binding of a name shadowed in the same scope", (): void => {
+    const code = gen("fn f() { let x = 1; let x = 2; print(x); }");
+    expect(js(code)).toBe(
+      "function f() {\n  const x = 1;\n  const x$1 = 2;\n  print(x$1);\n}\n",
+    );
+  });
+});
