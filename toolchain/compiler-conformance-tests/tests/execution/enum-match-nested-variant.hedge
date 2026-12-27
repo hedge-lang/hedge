@@ -11,6 +11,7 @@ enum Outer {
 fn describe(o: Outer) -> i32 {
   match o {
     Outer::Wrap(Inner::A(x)) => x,
+    Outer::Wrap(Inner::B) => -1,
     Outer::Empty => -2,
   }
 }

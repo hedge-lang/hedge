@@ -1371,11 +1371,9 @@ function buildEnumMatchSwitch(
   };
 
   // Every chain gets its own defense-in-depth throw, not just the switch's
-  // overall default - exhaustiveness checking tracks coverage by outer
-  // variant name only, not nested refinement, so a chain that looks
-  // exhaustive to semantics can still fail to match at runtime. Without
-  // this, falling off the end would silently fall through into the next
-  // case via ordinary switch fallthrough.
+  // overall default. Exhaustiveness checking rejects a chain that can fail
+  // to match, but a value from a plain-JS caller is unchecked, and falling
+  // off the end would silently run the next case.
   const cases: JSIM.SwitchCase[] = [...explicitTags].map((tag) => ({
     kind: "SwitchCase",
     tag,

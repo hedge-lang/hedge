@@ -1,0 +1,90 @@
+enum Side {
+  Left,
+  Right,
+}
+
+enum Step {
+  Turn(Side),
+  Walk(i32),
+  Wait { quiet: bool },
+}
+
+struct Tagged {
+  n: i32,
+  v: i32,
+}
+
+struct Pair(bool, bool);
+
+fn step(s: Step) -> i32 {
+  match s {
+    Step::Turn(Side::Left) => 1,
+    Step::Walk(0) => 2,
+    Step::Wait { quiet: true } => 3,
+    Step::Turn(Side::Right) => 4,
+    Step::Walk(n) => n,
+    Step::Wait { quiet: false } => 5,
+  }
+}
+
+fn tagged(t: Tagged) -> i32 {
+  match t {
+    Tagged { n: 0, v } => v,
+    Tagged { n: 1..=9, .. } => 10,
+    Tagged { v, .. } => v * 2,
+  }
+}
+
+fn pair(p: Pair) -> i32 {
+  match p {
+    Pair(true, _) => 1,
+    Pair(_, true) => 2,
+    Pair(false, false) => 3,
+  }
+}
+
+fn ends(a: [bool; 3]) -> i32 {
+  match a {
+    [true, ..] => 1,
+    [.., true] => 2,
+    [false, .., false] => 3,
+  }
+}
+
+fn nested(r: Result<Option<i32>, i32>) -> i32 {
+  match r {
+    Result::Ok(Option::Some(x)) => x,
+    Result::Ok(Option::None) => 0,
+    Result::Err(e) => 0 - e,
+  }
+}
+
+fn show(n: i32) {
+  print(n);
+  print(",");
+}
+
+fn main() {
+  show(step(Step::Turn(Side::Left)));
+  show(step(Step::Walk(0)));
+  show(step(Step::Wait { quiet: true }));
+  show(step(Step::Turn(Side::Right)));
+  show(step(Step::Walk(42)));
+  show(step(Step::Wait { quiet: false }));
+  show(tagged(Tagged { n: 0, v: 7 }));
+  show(tagged(Tagged { n: 5, v: 7 }));
+  show(tagged(Tagged { n: 20, v: 7 }));
+  show(pair(Pair(true, false)));
+  show(pair(Pair(false, true)));
+  show(pair(Pair(false, false)));
+  show(ends([true, false, false]));
+  show(ends([false, false, true]));
+  show(ends([false, true, false]));
+  let some: Result<Option<i32>, i32> = Result::Ok(Option::Some(8));
+  let nothing: Option<i32> = Option::None;
+  let empty: Result<Option<i32>, i32> = Result::Ok(nothing);
+  let failed: Result<Option<i32>, i32> = Result::Err(6);
+  show(nested(some));
+  show(nested(empty));
+  show(nested(failed));
+}

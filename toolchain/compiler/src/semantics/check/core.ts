@@ -87,11 +87,13 @@ import {
 import {
   analyzeLetOrParamPattern,
   analyzePattern,
-  checkMatchExhaustiveness,
-  checkUnreachableArms,
   defaultBindingModeForScrutinee,
 } from "../patterns.js";
 import { analyzePath } from "../paths.js";
+import {
+  checkMatchExhaustiveness,
+  checkUnreachableArms,
+} from "../exhaustiveness.js";
 import {
   checkCompoundAssignOperands,
   inferBinaryType,
@@ -604,7 +606,7 @@ function analyzeMatchExpression(
   // (it would be a `ReferenceType`), so unwrapping first couldn't change
   // this check's outcome, only its own doesn't-apply-here type.
   if (!(scrutineeType.kind === "UnitType" && isAmbiguousUnitExpr(scrutinee))) {
-    checkUnreachableArms(ctx, arms, effectiveType);
+    checkUnreachableArms(ctx, arms);
     checkMatchExhaustiveness(ctx, matchExpr, arms, effectiveType);
   }
 

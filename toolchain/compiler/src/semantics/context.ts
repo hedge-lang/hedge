@@ -546,3 +546,42 @@ export function relatedSpanAt(
   if (token === undefined || isPreludeToken(ctx.tokens, tokenId)) return [];
   return [{ span: token.span, label }];
 }
+
+/** `none()` if `scrutineeType` isn't an enum, or names an enum this context
+ * never registered (an unresolved/erroneous scrutinee type) - callers treat
+ * both the same way, falling back to the generic pattern-kind guardrail.
+ * Only ever called with an already-dereferenced `effectiveType`
+ * (`defaultBindingModeForScrutinee`) - never needs its own reference
+ * unwrapping. */
+export function resolveEnumDecl(
+  ctx: AnalysisContext,
+  scrutineeType: Semantics.Type,
+): Option<Semantics.EnumDecl> {
+  if (scrutineeType.kind !== "EnumType") return none();
+  const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
+  const decl = lookupEnum(ctx, name);
+  return decl === undefined ? none() : some(decl);
+}
+
+/** `none()` if `scrutineeType` isn't a plain (non-enum) `StructType`, or names
+ * a struct this context never registered - callers treat both the same way,
+ * falling back to enum resolution or the generic pattern-kind guardrail.
+ * Mirrors `resolveEnumDecl` structurally, but a struct pattern has no variant
+ * layer to delegate its own name-check to, so `resolvePlainStructForPattern`
+ * must separately verify the pattern's own path names this exact
+ * struct, not just any struct sharing its field shape. */
+export function resolveStructDecl(
+  ctx: AnalysisContext,
+  scrutineeType: Semantics.Type,
+): Option<Semantics.StructDecl> {
+  if (scrutineeType.kind !== "StructType") return none();
+  const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
+  const decl = lookupStruct(ctx, name);
+  return decl === undefined ? none() : some(decl);
+}
+
+export function lastPathSegment(path: Parser.Path): string {
+  const segment = path.segments.at(-1);
+  assert(segment !== undefined, "ICE: path pattern has no segments");
+  return segment;
+}
