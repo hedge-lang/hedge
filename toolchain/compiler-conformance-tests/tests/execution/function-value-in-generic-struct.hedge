@@ -1,0 +1,15 @@
+struct Named<T> {
+  value: T,
+}
+
+struct Wrapped<T>(T);
+
+fn one() -> i32 {
+  1
+}
+
+fn main() {
+  let named = Named { value: one };
+  let wrapped = Wrapped(one);
+  print(0);
+}

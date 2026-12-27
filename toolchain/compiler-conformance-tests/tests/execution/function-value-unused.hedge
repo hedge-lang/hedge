@@ -1,0 +1,10 @@
+fn one() -> i32 {
+  1
+}
+
+fn main() {
+  let direct = one;
+  let from_block = { one };
+  let from_if = if true { one } else { one };
+  print(0);
+}

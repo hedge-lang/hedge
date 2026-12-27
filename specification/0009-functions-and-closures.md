@@ -10,6 +10,8 @@ fn add(a: i32, b: i32) -> i32 { a + b }
 let op: fn(i32, i32) -> i32 = add;
 ```
 
+A value of type `fn(T) -> R` captures nothing, so it is `Copy`.
+
 ## Closures
 
 A closure is written `|params| body`, with either an expression body or a block,

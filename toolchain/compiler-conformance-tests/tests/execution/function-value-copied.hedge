@@ -1,0 +1,10 @@
+fn one() -> i32 {
+  1
+}
+
+fn main() {
+  let f = one;
+  let g = f;
+  print(f());
+  print(g());
+}

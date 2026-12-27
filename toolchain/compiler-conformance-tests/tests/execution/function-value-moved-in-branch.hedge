@@ -1,0 +1,11 @@
+fn one() -> i32 {
+  1
+}
+
+fn main() {
+  let f = one;
+  if true {
+    let g = f;
+    print(0);
+  }
+}
