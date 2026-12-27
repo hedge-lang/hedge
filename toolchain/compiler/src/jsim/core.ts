@@ -1288,12 +1288,14 @@ function jsimMatchExpression(
 }
 
 /** How a pattern reads a scrutinee held in the local `ident`: a `&mut` one is
- * an accessor cell, so its place is behind `.v`. */
+ * an accessor cell, so its place is behind `.v`, except that a `&mut dyn` one
+ * is the trait object's own box. */
 function matchScrutineeOf(
   ident: JSIM.Expression,
   type: Semantics.Type,
 ): MatchScrutinee {
-  const bindsMutRef = isMutableReferenceType(type);
+  const bindsMutRef =
+    isMutableReferenceType(type) && peelReferences(type).kind !== "DynType";
   return {
     expr: bindsMutRef ? jsimFieldAccess(ident, "v") : ident,
     bindsMutRef,
