@@ -254,4 +254,14 @@ describe("items nested in an expression", (): void => {
       );
     },
   );
+
+  it("rejects a call to a method whose impl sits in a trait declared inside an impl body", (): void => {
+    const nested = "impl Show for P { fn show(&self) -> i32 { 1 } }";
+    const source = `${DECLARATIONS}
+      impl N { trait Hidden { fn f(&self) { ${nested} } } }
+      fn main() { let p = P { x: 1 }; p.show(); }`;
+    expect(errorsOf(compile(source))).toEqual([
+      "no method `show` found for type `P`",
+    ]);
+  });
 });
