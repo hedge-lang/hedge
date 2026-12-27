@@ -5155,6 +5155,13 @@ function extendStructuralScope(
   scope: StructuralScope,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): StructuralScope {
+  // Most item lists declare no type, such as an impl body, and copying the
+  // maps for each of them is quadratic in the number of types.
+  const declaresType = items.some(
+    (item) =>
+      item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait",
+  );
+  if (!declaresType) return scope;
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
