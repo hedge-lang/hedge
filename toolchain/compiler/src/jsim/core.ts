@@ -1363,10 +1363,11 @@ function buildEnumMatchSwitch(
         if (dispatch === "universal") {
           return [{ pattern: arm.pattern, guard: arm.guard, body: arm.body }];
         }
-        const specific = dispatch.get(tag);
-        return specific === undefined
-          ? []
-          : [{ pattern: specific, guard: arm.guard, body: arm.body }];
+        return (dispatch.get(tag) ?? []).map((pattern): DispatchedArm => ({
+          pattern,
+          guard: arm.guard,
+          body: arm.body,
+        }));
       },
     );
     return truncateAtFirstUnconditionalArm(applicable);

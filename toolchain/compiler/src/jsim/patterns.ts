@@ -51,15 +51,16 @@ export interface MatchScrutinee {
   readonly bindsMutRef: boolean;
 }
 
-/** One arm resolved to the sub-pattern applicable for a given tag - for a
- * top-level or-pattern, whichever alternative names that tag. */
+/** One arm resolved to a sub-pattern applicable for a given tag. A top-level
+ * or-pattern yields one of these for each alternative that names the tag. */
 export interface DispatchedArm {
   readonly pattern: Semantics.Pattern;
   readonly guard: Option<Semantics.Expression>;
   readonly body: Semantics.Expression;
 }
 
-type TagDispatch = "universal" | ReadonlyMap<string, Semantics.Pattern>;
+type TagDispatch =
+  "universal" | ReadonlyMap<string, readonly Semantics.Pattern[]>;
 
 /** Which tag(s) an arm's pattern dispatches on, or `"universal"` for a
  * wildcard/binding catch-all. Only sees pattern kinds real semantic
@@ -72,16 +73,17 @@ export function topLevelPatternDispatch(
     return "universal";
   }
   if (pattern.kind === "OrPattern") {
-    const map = new Map<string, Semantics.Pattern>();
+    const map = new Map<string, readonly Semantics.Pattern[]>();
     for (const alt of pattern.alternatives) {
       if (alt.kind === "WildcardPattern" || alt.kind === "BindingPattern") {
         return "universal";
       }
-      map.set(variantTagOf(alt), alt);
+      const tag = variantTagOf(alt);
+      map.set(tag, [...(map.get(tag) ?? []), alt]);
     }
     return map;
   }
-  return new Map([[variantTagOf(pattern), pattern]]);
+  return new Map([[variantTagOf(pattern), [pattern]]]);
 }
 
 export function variantTagOf(pattern: Semantics.Pattern): string {

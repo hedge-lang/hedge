@@ -1,0 +1,20 @@
+enum Code {
+  Number(i32),
+  Flag(bool),
+}
+
+fn rank(code: Code) -> i32 {
+  match code {
+    Code::Number(1) | Code::Number(2) => 1,
+    Code::Flag(true) | Code::Flag(false) => 2,
+    _ => 0,
+  }
+}
+
+fn main() {
+  print(rank(Code::Number(1)));
+  print(rank(Code::Number(2)));
+  print(rank(Code::Number(3)));
+  print(rank(Code::Flag(true)));
+  print(rank(Code::Flag(false)));
+}
