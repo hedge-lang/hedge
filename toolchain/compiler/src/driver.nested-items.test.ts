@@ -236,4 +236,22 @@ describe("items nested in an expression", (): void => {
     const source = "trait Buffer<T> { const EMPTY: [T; 0] = []; } fn main() {}";
     expect(errorsOf(compile(source))).toEqual([]);
   });
+
+  it.each(["impl H", "trait Limit"])(
+    "emits no disposer call for an unregistered Drop impl in a const of `%s`",
+    (owner: string): void => {
+      const drop = "impl Drop for D { fn drop(&mut self) {} }";
+      const source = `struct D { v: i32 } struct H { v: i32 }
+        ${owner} { const C: i32 = { ${drop} 1 }; }
+        fn main() { let d = D { v: 1 }; }`;
+      const result = compile(source);
+      expect(errorsOf(result)).toEqual([]);
+      const javascript = isSome(result.code)
+        ? result.code.value.javascript
+        : none<string>();
+      expect(isSome(javascript) ? javascript.value : "").not.toContain(
+        "D$Drop$drop(",
+      );
+    },
+  );
 });

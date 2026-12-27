@@ -3939,14 +3939,18 @@ function analyzeImplDecl(
           registeredImpl?.traitTypeArguments ?? [],
           shallow.isBlanket,
         );
-        recordDropImpl(
-          ctx,
-          decl,
-          targetType,
-          traitName,
-          registeredImpl?.traitTypeArguments ?? [],
-          registeredImpl?.targetTypeArguments ?? [],
-        );
+        // An impl that was never registered emits no methods, so nothing may
+        // dispose through it.
+        if (registeredImpl !== undefined) {
+          recordDropImpl(
+            ctx,
+            decl,
+            targetType,
+            traitName,
+            registeredImpl.traitTypeArguments,
+            registeredImpl.targetTypeArguments,
+          );
+        }
       }
       return [
         {
