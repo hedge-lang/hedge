@@ -3264,6 +3264,7 @@ function buildTraitDecl(item: Parser.TraitDecl): Semantics.TraitDecl {
     }),
     associatedTypes: requiredAssociatedTypeNames(item.items),
     methodBodies: [],
+    associatedConstValues: [],
   };
 }
 
@@ -3650,8 +3651,11 @@ function analyzeTraitDecl(
       ];
     },
   );
+  const associatedConstValues = item.items.flatMap((decl) =>
+    decl.kind === "Const" ? [checkAssociatedConst(ctx, decl)] : [],
+  );
   popSelfContext(ctx);
-  return { ...shallow, methods, methodBodies };
+  return { ...shallow, methods, methodBodies, associatedConstValues };
 }
 
 /** The impl's own concrete `Self` type, resolved from the impl's own
@@ -3970,9 +3974,9 @@ function analyzeImplDecl(
   };
 }
 
-/** Type-checks an `impl T { const N: U = ...; }` initializer against its
- * declared type, under the impl's `Self`-context. The index publishes `T::N`
- * from the declared type regardless (recover-as-declared), so a bad
+/** Type-checks an associated const's initializer against its declared type,
+ * under the enclosing impl's or trait's `Self`-context. The index publishes an
+ * impl's `T::N` from the declared type regardless (recover-as-declared), so a bad
  * initializer is one diagnostic, not two. */
 function checkAssociatedConst(
   ctx: AnalysisContext,

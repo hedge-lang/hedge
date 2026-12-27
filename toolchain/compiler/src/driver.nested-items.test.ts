@@ -223,4 +223,12 @@ describe("items nested in an expression", (): void => {
       : none<string>();
     expect(isSome(javascript) ? javascript.value : "").toContain("using d = ");
   });
+
+  it("rejects a use after move in a function declared inside a trait const initializer", (): void => {
+    const nested = "fn twice(n: N) -> i32 { let first = take(n); take(n) }";
+    const source = `${DECLARATIONS}
+      trait Limit { const C: i32 = { ${nested} 1 }; }
+      fn main() {}`;
+    expect(errorsOf(compile(source))).toEqual(["use of moved value `n`"]);
+  });
 });
