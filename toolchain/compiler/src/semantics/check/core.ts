@@ -112,6 +112,7 @@ import type {
   GenericBinding,
   GenericBindings,
   PatternBindingMode,
+  ScopedVariable,
 } from "../model.js";
 import {
   analyzeBoolLiteral,
@@ -187,6 +188,15 @@ interface AnalyzedMethod {
   >;
 }
 
+function selfBinding(
+  pattern: Parser.Pattern,
+): Pick<ScopedVariable, "mutable" | "declaration"> {
+  if (pattern.kind !== "BindingPattern") {
+    return { mutable: false, declaration: none() };
+  }
+  return { mutable: pattern.mutable, declaration: some(pattern.name.tokenId) };
+}
+
 /** Resolves a trait/impl method's signature types and, for a bodied method,
  * analyzes its body with `self` bound to the receiver type
  * (`Target`/`&Target`/`&mut Target` for an impl, an abstract `Self` for a
@@ -229,10 +239,7 @@ function analyzeMethodItem(
     if (selfParam !== undefined) {
       bind(ctx, "self", {
         type: selfParam.type,
-        mutable:
-          selfParam.pattern.kind === "BindingPattern"
-            ? selfParam.pattern.mutable
-            : false,
+        ...selfBinding(selfParam.pattern),
       });
     }
     const body = checkFunctionReturnType(
@@ -708,7 +715,7 @@ function analyzeFunction(
   decl: Parser.FunctionDef,
 ): Semantics.FunctionDef {
   checkGenericDefaultForwardReferences(ctx, decl.signature.generics);
-  pushFrame(ctx);
+  pushFrame(ctx, "fn");
   pushGenericParams(ctx, decl.signature.generics, decl.signature.whereClause);
   recordWitnessParams(
     ctx,
@@ -801,6 +808,7 @@ function analyzeStatement(
       bind(ctx, statement.signature.name.text, {
         type: fnSignatureType(ctx, statement.signature),
         mutable: false,
+        declaration: none(),
       });
       return analyzeFunction(ctx, statement);
     }
@@ -809,6 +817,7 @@ function analyzeStatement(
       bind(ctx, statement.name.text, {
         type: fnSignatureType(ctx, statement),
         mutable: false,
+        declaration: none(),
       });
       return analyzeFunctionSignature(ctx, statement);
     }

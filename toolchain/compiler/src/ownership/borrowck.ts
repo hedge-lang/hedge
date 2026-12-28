@@ -16,6 +16,7 @@ import {
   buildControlFlowGraph,
   collectDeclarations,
   declarationsOf,
+  type Bindings,
 } from "./control-flow-graph.js";
 import type { Span } from "../span.js";
 import { childExpressions, collectOwnedFunctions } from "../semantics/walk.js";
@@ -138,34 +139,6 @@ interface Borrow {
   readonly through: readonly BindingId[];
   /** Set only on the loan a reassigned binding takes (`c = d;`): whether some path skips that assignment. */
   readonly reassignment?: { readonly conditional: boolean };
-}
-
-/** Lexical scope stack for resolving a borrow's base name to the `BindingId` it refers to at that point; innermost frame wins (mirrors `move-check.ts`'s own `resolve`/`registerBinding`). */
-type ScopeStack = Map<string, BindingId>[];
-
-function resolveScopedName(
-  scopeStack: ScopeStack,
-  name: string,
-): BindingId | undefined {
-  for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-    const id = scopeStack[i]?.get(name);
-    if (id !== undefined) {
-      return id;
-    }
-  }
-  return undefined;
-}
-
-function registerScopedName(
-  scopeStack: ScopeStack,
-  name: string,
-  id: BindingId,
-): void {
-  const frame = scopeStack.at(-1);
-  if (frame === undefined) {
-    throw new Error("No active scope frame");
-  }
-  frame.set(name, id);
 }
 
 /**
@@ -371,12 +344,12 @@ const REFERENCE_PLACE: AliasMode = {
 function recordBorrowedPlaceAliases(
   statement: Semantics.LetStatement,
   operand: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: Aliases,
   mode: AliasMode,
 ): void {
   const bySite = new Map<BindingId, AliasTarget[]>();
-  for (const target of resolveBorrowedOperand(operand, scopeStack, aliases)) {
+  for (const target of resolveBorrowedOperand(operand, bindings, aliases)) {
     for (const [id, alias] of aliasesThroughTarget(
       statement,
       target,
@@ -515,14 +488,14 @@ interface BorrowedOperand {
 /** The places a borrowed operand denotes, one per alias its root reference binding may lead to. */
 function resolveBorrowedOperand(
   operand: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): readonly BorrowedOperand[] {
   const operandPath = placeOf(operand);
   const operandId =
     operandPath === undefined
       ? undefined
-      : resolveScopedName(scopeStack, operandPath.baseName);
+      : bindings.get(operandPath.rootTokenId);
   if (operandPath === undefined || operandId === undefined) {
     return [];
   }
@@ -539,11 +512,11 @@ function resolveBorrowedOperand(
 /** The slot-tagged targets an array literal stores: slot `n` holds a copy of the reference its `n`th element names, when that element names a reference binding. */
 function literalSlots(
   literal: Semantics.ArrayExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): readonly AliasTarget[] {
   return literal.elements.flatMap((element, position) => {
-    const reference = resolveReferenceBinding(element, scopeStack);
+    const reference = resolveReferenceBinding(element, bindings);
     return reference === undefined
       ? []
       : referenceAliasesOf(reference, aliases).map((source) => ({
@@ -588,10 +561,10 @@ function recordLiteralRestSlots(
 function recordStoredReferences(
   statement: Semantics.LetStatement,
   literal: Semantics.ArrayExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: Aliases,
 ): void {
-  const slots = literalSlots(literal, scopeStack, aliases);
+  const slots = literalSlots(literal, bindings, aliases);
   if (!isPlainBinding(statement.pattern)) {
     for (const site of patternBindingSites(statement.pattern, LITERAL_ROOT)) {
       recordLiteralRestSlots(site, slots, aliases);
@@ -631,10 +604,10 @@ function recordStoredReferences(
 function recordMovedArraySlots(
   statement: Semantics.LetStatement,
   init: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: Aliases,
 ): boolean {
-  const source = resolveReferenceBinding(init, scopeStack);
+  const source = resolveReferenceBinding(init, bindings);
   const declaration = declarationsOf(statement.pattern)[0];
   if (
     source === undefined ||
@@ -661,7 +634,7 @@ function recordMovedArraySlots(
 
 function recordAliases(
   statement: Semantics.LetStatement,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: Aliases,
 ): void {
   if (!isSome(statement.initializer)) {
@@ -670,45 +643,39 @@ function recordAliases(
   const init = statement.initializer.value;
   if (
     init.type.kind === "ArrayType" &&
-    recordMovedArraySlots(statement, init, scopeStack, aliases)
+    recordMovedArraySlots(statement, init, bindings, aliases)
   ) {
     return;
   }
   if (init.kind === "ArrayExpression") {
-    recordStoredReferences(statement, init, scopeStack, aliases);
+    recordStoredReferences(statement, init, bindings, aliases);
     return;
   }
   if (init.kind === "ReferenceExpression") {
     recordBorrowedPlaceAliases(
       statement,
       init.operand,
-      scopeStack,
+      bindings,
       aliases,
       BORROWED_PLACE,
     );
     return;
   }
   if (init.type.kind !== "ReferenceType") {
-    recordBorrowedPlaceAliases(
-      statement,
-      init,
-      scopeStack,
-      aliases,
-      OWNED_PLACE,
-    );
+    recordBorrowedPlaceAliases(statement, init, bindings, aliases, OWNED_PLACE);
     return;
   }
   if (init.kind !== "PathExpression") {
     recordBorrowedPlaceAliases(
       statement,
       init,
-      scopeStack,
+      bindings,
       aliases,
       REFERENCE_PLACE,
     );
     return;
   }
-  const reference = resolveReferenceBinding(init, scopeStack);
+  const reference = resolveReferenceBinding(init, bindings);
   if (reference === undefined) {
     return;
   }
@@ -732,15 +699,13 @@ interface ReferenceBinding {
 /** The binding a bare path expression names, if it is a single-segment name in scope. */
 function resolveReferenceBinding(
   expression: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): ReferenceBinding | undefined {
   if (expression.kind !== "PathExpression") {
     return undefined;
   }
-  const { segments } = expression.path;
-  const name = segments.length === 1 ? segments[0] : undefined;
-  const id =
-    name === undefined ? undefined : resolveScopedName(scopeStack, name);
+  const name = expression.path.segments[0];
+  const id = bindings.get(expression.tokenId);
   return name === undefined || id === undefined ? undefined : { name, id };
 }
 
@@ -803,14 +768,14 @@ function dropStoredSlots(aliases: Aliases, id: BindingId): void {
 /** `refs[0] = s;` or `refs = [s, s];`: the references an array literal stored in `refs` may no longer be there, so nothing is claimed about its slots afterward. A write through a binding that aliases the array (`rest[0] = s;` with `rest` taken as `..&mut rest`) reaches the array it aliases too, but rebinding that binding (`c = &mut other;`) does not. A write that continues past the slot (`*refs[0] = 0;`) changes the referent, not the stored reference, so the slots stand. */
 function forgetWrittenSlots(
   assignment: Semantics.AssignExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   aliases: Aliases,
 ): void {
   const written = placeOf(assignment.lhs);
   if (written === undefined || !replacesSlot(written)) {
     return;
   }
-  const id = resolveScopedName(scopeStack, written.baseName);
+  const id = bindings.get(written.rootTokenId);
   if (id === undefined) {
     return;
   }
@@ -826,11 +791,11 @@ function forgetWrittenSlots(
 /** `c = b;` where `c` already leads somewhere and `b` is a reference: `c` now leads where `b` does. */
 function recordReassignedAlias(
   assignment: Semantics.AssignExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
-  const target = resolveReferenceBinding(assignment.lhs, scopeStack);
+  const target = resolveReferenceBinding(assignment.lhs, bindings);
   if (
     target === undefined ||
     assignment.rhs.type.kind !== "ReferenceType" ||
@@ -838,7 +803,7 @@ function recordReassignedAlias(
   ) {
     return;
   }
-  const state = { scopeStack, resolved, aliases };
+  const state = { bindings, resolved, aliases };
   if (assignment.rhs.kind === "ReferenceExpression") {
     recordReassignedToPlace(
       assignment,
@@ -860,7 +825,7 @@ function recordReassignedAlias(
     );
     return;
   }
-  const source = resolveReferenceBinding(assignment.rhs, scopeStack);
+  const source = resolveReferenceBinding(assignment.rhs, bindings);
   if (source === undefined) {
     return;
   }
@@ -881,7 +846,7 @@ function recordReassignedAlias(
 }
 
 interface ReassignmentState {
-  readonly scopeStack: ScopeStack;
+  readonly bindings: Bindings;
   readonly resolved: Map<BorrowSite, ResolvedBase>;
   readonly aliases: Aliases;
 }
@@ -899,15 +864,13 @@ function recordReassignedToPlace(
   holder: ReferenceBinding,
   state: ReassignmentState,
 ): void {
-  const { scopeStack, resolved, aliases } = state;
+  const { bindings, resolved, aliases } = state;
   const path = placeOf(reassigned.operand);
-  const rootId =
-    path === undefined
-      ? undefined
-      : resolveScopedName(scopeStack, path.baseName);
+  let rootId: BindingId | undefined;
+  if (path !== undefined) rootId = bindings.get(path.rootTokenId);
   const operands = resolveBorrowedOperand(
     reassigned.operand,
-    scopeStack,
+    bindings,
     aliases,
   );
   if (rootId === undefined || operands.length === 0) {
@@ -1010,7 +973,7 @@ function mergeAliases(
 function recordScrutineeBase(
   scrutinee: Semantics.Expression,
   site: BorrowSite,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): void {
@@ -1018,7 +981,7 @@ function recordScrutineeBase(
   if (place === undefined) {
     return;
   }
-  const id = resolveScopedName(scopeStack, place.baseName);
+  const id = bindings.get(place.rootTokenId);
   if (id !== undefined) {
     resolved.set(site, {
       id,
@@ -1033,7 +996,7 @@ function recordScrutineeBase(
 
 function recordBorrowBase(
   statement: Semantics.LetStatement,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: ReadonlyMap<BindingId, readonly AliasTarget[]>,
 ): void {
@@ -1046,33 +1009,30 @@ function recordBorrowBase(
       id: init.tokenId,
       aliases: [],
       holder: undefined,
-      slots: literalSlots(init, scopeStack, aliases),
+      slots: literalSlots(init, bindings, aliases),
     });
     return;
   }
   const scrutinee = init.kind === "ReferenceExpression" ? init.operand : init;
-  recordScrutineeBase(scrutinee, statement, scopeStack, resolved, aliases);
+  recordScrutineeBase(scrutinee, statement, bindings, resolved, aliases);
 }
 
 function walkStatementForBorrowBases(
   statement: Semantics.Statement,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
   switch (statement.kind) {
     case "LetStatement": {
-      recordBorrowBase(statement, scopeStack, resolved, aliases);
-      recordAliases(statement, scopeStack, aliases);
-      for (const declaration of declarationsOf(statement.pattern)) {
-        registerScopedName(scopeStack, declaration.name, declaration.id);
-      }
+      recordBorrowBase(statement, bindings, resolved, aliases);
+      recordAliases(statement, bindings, aliases);
       return;
     }
     case "ExpressionStatement":
       walkStatementPositionExpression(
         statement.expression,
-        scopeStack,
+        bindings,
         resolved,
         aliases,
       );
@@ -1097,7 +1057,7 @@ function walkStatementForBorrowBases(
 function walkIfLetThenBranch(
   condition: Semantics.LetExpression,
   thenBranch: Semantics.Block,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
@@ -1108,19 +1068,11 @@ function walkIfLetThenBranch(
   recordScrutineeBase(
     scrutinee.kind === "ReferenceExpression" ? scrutinee.operand : scrutinee,
     condition,
-    scopeStack,
+    bindings,
     resolved,
     aliases,
   );
-  // Pattern bindings must resolve inside thenBranch - pushed here,
-  // popped before elseBranch, so a borrow of one resolves its base
-  // correctly instead of silently failing.
-  scopeStack.push(new Map<string, BindingId>());
-  for (const declaration of declarationsOf(condition.pattern)) {
-    registerScopedName(scopeStack, declaration.name, declaration.id);
-  }
-  walkScopeForBorrowBases(thenBranch, scopeStack, resolved, aliases);
-  scopeStack.pop();
+  walkScopeContentsForBorrowBases(thenBranch, bindings, resolved, aliases);
 }
 
 /**
@@ -1131,28 +1083,28 @@ function walkIfLetThenBranch(
  */
 function walkStatementPositionExpression(
   expression: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
   if (expression.kind === "AssignExpression") {
-    forgetWrittenSlots(expression, scopeStack, aliases);
-    recordReassignedAlias(expression, scopeStack, resolved, aliases);
+    forgetWrittenSlots(expression, bindings, aliases);
+    recordReassignedAlias(expression, bindings, resolved, aliases);
     return;
   }
   if (expression.kind === "IfExpression") {
-    walkIfExpression(expression, scopeStack, resolved, aliases);
+    walkIfExpression(expression, bindings, resolved, aliases);
     return;
   }
   if (expression.kind === "Block") {
-    walkScopeForBorrowBases(expression, scopeStack, resolved, aliases);
+    walkScopeContentsForBorrowBases(expression, bindings, resolved, aliases);
   }
 }
 
 /** Each branch starts from the aliases in force before the `if`; afterward a binding may lead wherever either branch left it. */
 function walkIfExpression(
   expression: Semantics.IfExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
@@ -1161,14 +1113,14 @@ function walkIfExpression(
     walkIfLetThenBranch(
       expression.condition,
       expression.thenBranch,
-      scopeStack,
+      bindings,
       resolved,
       aliases,
     );
   } else {
-    walkScopeForBorrowBases(
+    walkScopeContentsForBorrowBases(
       expression.thenBranch,
-      scopeStack,
+      bindings,
       resolved,
       aliases,
     );
@@ -1181,28 +1133,12 @@ function walkIfExpression(
   if (isSome(expression.elseBranch)) {
     const elseBranch = expression.elseBranch.value;
     if (elseBranch.kind === "Block") {
-      walkScopeForBorrowBases(elseBranch, scopeStack, resolved, aliases);
+      walkScopeContentsForBorrowBases(elseBranch, bindings, resolved, aliases);
     } else {
-      walkStatementPositionExpression(
-        elseBranch,
-        scopeStack,
-        resolved,
-        aliases,
-      );
+      walkStatementPositionExpression(elseBranch, bindings, resolved, aliases);
     }
   }
   mergeAliases(aliases, afterThen);
-}
-
-function walkScopeForBorrowBases(
-  scope: Semantics.Block,
-  scopeStack: ScopeStack,
-  resolved: Map<BorrowSite, ResolvedBase>,
-  aliases: Aliases,
-): void {
-  scopeStack.push(new Map<string, BindingId>());
-  walkScopeContentsForBorrowBases(scope, scopeStack, resolved, aliases);
-  scopeStack.pop();
 }
 
 /**
@@ -1212,17 +1148,17 @@ function walkScopeForBorrowBases(
  */
 function walkScopeContentsForBorrowBases(
   scope: Semantics.Block,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   resolved: Map<BorrowSite, ResolvedBase>,
   aliases: Aliases,
 ): void {
   for (const statement of scope.statements) {
-    walkStatementForBorrowBases(statement, scopeStack, resolved, aliases);
+    walkStatementForBorrowBases(statement, bindings, resolved, aliases);
   }
   if (isSome(scope.trailingExpression)) {
     walkStatementPositionExpression(
       scope.trailingExpression.value,
-      scopeStack,
+      bindings,
       resolved,
       aliases,
     );
@@ -1240,16 +1176,11 @@ function walkScopeContentsForBorrowBases(
  */
 function resolveBorrowBases(
   fn: Semantics.FunctionDef,
+  bindings: Bindings,
 ): ReadonlyMap<BorrowSite, ResolvedBase> {
   const resolved = new Map<BorrowSite, ResolvedBase>();
   const aliases = new Map<BindingId, readonly AliasTarget[]>();
-  const scopeStack: ScopeStack = [new Map<string, BindingId>()];
-  for (const param of fn.signature.params) {
-    for (const declaration of declarationsOf(param.pattern)) {
-      registerScopedName(scopeStack, declaration.name, declaration.id);
-    }
-  }
-  walkScopeContentsForBorrowBases(fn.body, scopeStack, resolved, aliases);
+  walkScopeContentsForBorrowBases(fn.body, bindings, resolved, aliases);
   return resolved;
 }
 
@@ -1257,7 +1188,7 @@ function resolveBorrowBases(
  * Uses in a block's own statements plus its trailing expression, if any -
  * shared by the `Block` case below and an `IfExpression`'s `thenBranch`.
  */
-function collectBlockUses(block: Semantics.Block, out: Set<string>): void {
+function collectBlockUses(block: Semantics.Block, out: Set<number>): void {
   for (const stmt of block.statements) statementUses(stmt, out);
   if (isSome(block.trailingExpression)) {
     collectUses(block.trailingExpression.value, out);
@@ -1272,7 +1203,7 @@ function collectBlockUses(block: Semantics.Block, out: Set<string>): void {
 function collectCallLikeUses(
   target: Semantics.Expression,
   args: readonly Semantics.Expression[],
-  out: Set<string>,
+  out: Set<number>,
 ): void {
   collectUses(target, out);
   for (const argument of args) collectUses(argument, out);
@@ -1280,7 +1211,7 @@ function collectCallLikeUses(
 
 function collectRangeExpressionUses(
   expression: Semantics.RangeExpression,
-  out: Set<string>,
+  out: Set<number>,
 ): void {
   if (isSome(expression.start)) {
     collectUses(expression.start.value, out);
@@ -1292,7 +1223,7 @@ function collectRangeExpressionUses(
 
 function collectStructExpressionUses(
   expression: Semantics.StructExpression,
-  out: Set<string>,
+  out: Set<number>,
 ): void {
   for (const field of expression.fields) {
     collectUses(field.value, out);
@@ -1302,7 +1233,7 @@ function collectStructExpressionUses(
 
 function collectIfExpressionUses(
   expression: Semantics.IfExpression,
-  out: Set<string>,
+  out: Set<number>,
 ): void {
   collectUses(expression.condition, out);
   collectBlockUses(expression.thenBranch, out);
@@ -1319,7 +1250,7 @@ function collectIfExpressionUses(
  */
 function collectMatchExpressionUses(
   expression: Semantics.MatchExpression,
-  out: Set<string>,
+  out: Set<number>,
 ): void {
   collectUses(expression.scrutinee, out);
   for (const arm of expression.arms) {
@@ -1328,22 +1259,12 @@ function collectMatchExpressionUses(
   }
 }
 
-/**
- * Collect the names of single-segment paths referenced in an expression.
- * Deliberately name-based, not `BindingId`-based: matching by resolved
- * binding identity is the CFG's job, but a borrow's own last-use tracking
- * only needs to know whether its name is mentioned again later in the same
- * block.
- */
+/** Collect the `tokenId` of every path referenced in an expression. */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
-function collectUses(expression: Semantics.Expression, out: Set<string>): void {
+function collectUses(expression: Semantics.Expression, out: Set<number>): void {
   switch (expression.kind) {
     case "PathExpression": {
-      const { segments } = expression.path;
-      const name = segments.length === 1 ? segments[0] : undefined;
-      if (name !== undefined) {
-        out.add(name);
-      }
+      out.add(expression.tokenId);
       return;
     }
     case "CallExpression":
@@ -1418,8 +1339,8 @@ function collectUses(expression: Semantics.Expression, out: Set<string>): void {
   }
 }
 
-/** Collect the names of single-segment paths referenced in a statement. */
-function statementUses(statement: Semantics.Statement, out: Set<string>): void {
+/** Collect the `tokenId` of every path referenced in a statement. */
+function statementUses(statement: Semantics.Statement, out: Set<number>): void {
   switch (statement.kind) {
     case "LetStatement":
       if (isSome(statement.initializer)) {
@@ -1447,9 +1368,9 @@ function statementUses(statement: Semantics.Statement, out: Set<string>): void {
   }
 }
 
-/** Names used by a block's own fork condition and/or trailing expression - the "tail" past its own statement list. */
-function tailUses(block: BasicBlock): Set<string> {
-  const uses = new Set<string>();
+/** Paths used by a block's own fork condition and/or trailing expression - the "tail" past its own statement list. */
+function tailUses(block: BasicBlock): Set<number> {
+  const uses = new Set<number>();
   if (isSome(block.forkCondition)) {
     collectUses(block.forkCondition.value, uses);
   }
@@ -1468,22 +1389,25 @@ function tailUses(block: BasicBlock): Set<string> {
  */
 function localLastUseIndex(
   block: BasicBlock,
-  name: string,
+  bindingId: BindingId,
   declIndex: number,
+  bindings: Bindings,
 ): number {
+  const usedIn = (uses: ReadonlySet<number>): boolean =>
+    [...uses].some((use) => bindings.get(use) === bindingId);
   let last = declIndex;
   for (let index = declIndex + 1; index < block.statements.length; index += 1) {
     const statement = block.statements[index];
     if (statement === undefined) {
       continue;
     }
-    const uses = new Set<string>();
+    const uses = new Set<number>();
     statementUses(statement, uses);
-    if (uses.has(name)) {
+    if (usedIn(uses)) {
       last = index;
     }
   }
-  if (tailUses(block).has(name)) {
+  if (usedIn(tailUses(block))) {
     last = block.statements.length;
   }
   return last;
@@ -1495,7 +1419,6 @@ function localLastUseIndex(
  * still live out of this block (its extent continues into a successor
  * block, handled by `borrowsOverlap` via `reachSets`/`reachableWhileLive`).
  *
- * @param name - The binding's source name.
  * @param bindingId - The binding's own `BindingId`.
  * @param block - The block to compute the extent within.
  * @param liveness - The enclosing function's liveness dataflow result.
@@ -1504,17 +1427,21 @@ function localLastUseIndex(
  *   or `-1` to scan the whole block when the binding merely enters `block`
  *   already live, from an earlier block (`borrowReachesInto`).
  *
- * @returns The last statement index at which `name` is used within `block`,
+ * @returns The last statement index at which the binding is used within `block`,
  *   or `Number.POSITIVE_INFINITY` if the binding remains live past it.
  */
 function extentWithinBlock(
-  name: string,
   bindingId: BindingId,
   block: BasicBlock,
   liveness: Liveness,
   fromIndex: number,
 ): number {
-  const last = localLastUseIndex(block, name, fromIndex);
+  const last = localLastUseIndex(
+    block,
+    bindingId,
+    fromIndex,
+    liveness.graph.bindings,
+  );
   const liveOut =
     liveness.blocks.get(block.id)?.liveOut ?? new Set<BindingId>();
   return liveOut.has(bindingId) ? Number.POSITIVE_INFINITY : last;
@@ -1525,13 +1452,7 @@ function borrowLocalExtent(
   block: BasicBlock,
   liveness: Liveness,
 ): number {
-  return extentWithinBlock(
-    borrow.name,
-    borrow.bindingId,
-    block,
-    liveness,
-    borrow.declIndex,
-  );
+  return extentWithinBlock(borrow.bindingId, block, liveness, borrow.declIndex);
 }
 
 /**
@@ -1609,13 +1530,7 @@ function borrowReachesInto(
   if (!reach.has(atBlock.id)) {
     return false;
   }
-  const extent = extentWithinBlock(
-    borrow.name,
-    borrow.bindingId,
-    atBlock,
-    liveness,
-    -1,
-  );
+  const extent = extentWithinBlock(borrow.bindingId, atBlock, liveness, -1);
   return declIndex <= extent;
 }
 
@@ -2599,13 +2514,14 @@ function checkFunction(
   fn: Semantics.FunctionDef,
   diagnostics: Diagnostic[],
   tokens: readonly Token[],
+  bindings: Bindings,
 ): void {
-  const graph = buildControlFlowGraph(fn);
+  const graph = buildControlFlowGraph(fn, bindings);
   const liveness = computeLiveness(graph);
   const blockById = new Map<number, BasicBlock>(
     graph.blocks.map((block) => [block.id, block]),
   );
-  const baseIds = resolveBorrowBases(fn);
+  const baseIds = resolveBorrowBases(fn, bindings);
   const borrows = collectBorrowsFromGraph(graph, baseIds);
   const capabilities = capabilitiesFromDeclarations(collectDeclarations(graph));
   checkCapabilities(borrows, capabilities, diagnostics, tokens);
@@ -2632,10 +2548,11 @@ function checkFunction(
 export function checkBorrows(
   program: Semantics.Program,
   tokens: readonly Token[],
+  bindings: Bindings,
 ): readonly Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const fn of collectOwnedFunctions(program)) {
-    checkFunction(fn, diagnostics, tokens);
+    checkFunction(fn, diagnostics, tokens, bindings);
   }
   return diagnostics;
 }

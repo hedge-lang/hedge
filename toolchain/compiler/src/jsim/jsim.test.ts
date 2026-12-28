@@ -32,7 +32,10 @@ function jsimSource(source: string): JSIM.Program {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return toJsim(analysis.program, tokens, new Map(), emptyFacts());
+  return toJsim(analysis.program, tokens, new Map(), {
+    ...emptyFacts(),
+    bindings: analysis.facts.bindings,
+  });
 }
 
 /**
@@ -48,12 +51,19 @@ function jsimSourceWithOwnership(source: string): JSIM.Program {
     analysis.diagnostics.every((d) => d.severity !== "error"),
     analysis.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  const ownership = analyzeOwnership(analysis.program, tokens);
+  const ownership = analyzeOwnership(
+    analysis.program,
+    tokens,
+    analysis.facts.bindings,
+  );
   assert(
     ownership.diagnostics.every((d) => d.severity !== "error"),
     ownership.diagnostics.map((d) => messageOf(d)).join("; "),
   );
-  return toJsim(analysis.program, tokens, ownership.functions, emptyFacts());
+  return toJsim(analysis.program, tokens, ownership.functions, {
+    ...emptyFacts(),
+    bindings: analysis.facts.bindings,
+  });
 }
 
 /**
@@ -1230,7 +1240,7 @@ describe("conditional-drop-flag codegen (synthetic ownership)", () => {
       [
         "main",
         {
-          graph: buildControlFlowGraph(mainFn),
+          graph: buildControlFlowGraph(mainFn, analysis.facts.bindings),
           drops: new Map(),
           conditionalDrops: new Map([[mainFn.body.tokenId, [conditionalDrop]]]),
           partialDrops: new Map(),
@@ -1239,7 +1249,10 @@ describe("conditional-drop-flag codegen (synthetic ownership)", () => {
       ],
     ]);
 
-    const jsim = toJsim(analysis.program, tokens, ownership, emptyFacts());
+    const jsim = toJsim(analysis.program, tokens, ownership, {
+      ...emptyFacts(),
+      bindings: analysis.facts.bindings,
+    });
     const { javascript } = generate(jsim);
     assert(isSome(javascript), "Expected generated JavaScript");
     return javascript.value;
@@ -1275,7 +1288,7 @@ describe("conditional-drop-flag codegen (synthetic ownership)", () => {
     // frame entry for "x" (same-scope shadowing shares one frame, unlike a
     // nested confined scope's own frame, which pops before this guard
     // runs). By the time dropCheckStatements's guard is emitted at the
-    // block's own close, lookupLocalName(ctx, "x") would resolve to the
+    // block's own close, a use of "x" would read the
     // shadow's "x$1", not the original `x` the synthetic ConditionalDrop
     // actually names -- disposing the wrong binding. emittedNameForBinding
     // resolves by the declaration's own BindingId instead, so it can't be

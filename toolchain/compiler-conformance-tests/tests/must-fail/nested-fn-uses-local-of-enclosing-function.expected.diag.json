@@ -1,0 +1,10 @@
+[
+  {
+    "code": "HEDGE-NAME-008",
+    "kind": {
+      "kind": "SemFnUsesEnclosingLocal",
+      "name": "offset"
+    },
+    "relatedSpans": []
+  }
+]

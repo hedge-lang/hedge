@@ -1,3 +1,4 @@
+import { declarationsOf } from "../ownership/control-flow-graph.js";
 import { methodOwnershipKey } from "../ownership/move-check.js";
 import {
   defaultBodyWitnessArg,
@@ -32,12 +33,14 @@ import {
 } from "./signatures.js";
 import {
   bindLocalName,
-  lookupLocalName,
+  emittedNameForUse,
   popRenameFrame,
   pushRenameFrame,
   recordEmittedName,
   reserveLocalName,
   withFunctionCtx,
+  redirectUses,
+  emittedNameForBinding,
 } from "./rename.js";
 import {
   type DispatchedArm,
@@ -322,7 +325,7 @@ function parseFunctionBody(
   const docComment = isSome(innerDoc) ? innerDoc : outerDoc;
 
   // Param shadows must be computed (and their `bindLocalName` side effects
-  // applied) before the body is lowered, so `lookupLocalName` inside the
+  // applied) before the body is lowered, so a use inside the
   // body resolves references to the shadow, not the original parameter.
   const rootDrops = scopeDrops(ctx, block.tokenId);
   const paramDestructures = destructureFunctionParams(ctx, emittedParams);
@@ -607,7 +610,7 @@ function parseExpressionDispatch(
         assert(value !== undefined, "Unexpected undefined segment");
         return {
           kind: "Identifier",
-          value: lookupLocalName(ctx, value),
+          value: emittedNameForUse(ctx, expression.tokenId, value),
           type: none(),
         };
       }
@@ -1362,10 +1365,18 @@ function buildEnumMatchSwitch(
     const applicable = dispatched.flatMap(
       ({ arm, dispatch }): DispatchedArm[] => {
         if (dispatch === "universal") {
-          return [{ pattern: arm.pattern, guard: arm.guard, body: arm.body }];
+          return [
+            {
+              pattern: arm.pattern,
+              armPattern: arm.pattern,
+              guard: arm.guard,
+              body: arm.body,
+            },
+          ];
         }
         return (dispatch.get(tag) ?? []).map((pattern): DispatchedArm => ({
           pattern,
+          armPattern: arm.pattern,
           guard: arm.guard,
           body: arm.body,
         }));
@@ -1391,6 +1402,7 @@ function buildEnumMatchSwitch(
       .filter(({ dispatch }) => dispatch === "universal")
       .map(({ arm }) => ({
         pattern: arm.pattern,
+        armPattern: arm.pattern,
         guard: arm.guard,
         body: arm.body,
       })),
@@ -1422,6 +1434,7 @@ function buildNonEnumMatchChain(
   const arms: DispatchedArm[] = truncateAtFirstUnconditionalArm(
     matchExpr.arms.map((arm) => ({
       pattern: arm.pattern,
+      armPattern: arm.pattern,
       guard: arm.guard,
       body: arm.body,
     })),
@@ -1457,6 +1470,7 @@ function lowerMatchArmChain(
         false,
       );
       ctx.patternBindings.mutRef = false;
+      redirectOrPatternUses(ctx, arm);
       const returnStmt: JSIM.Statement = {
         kind: "ReturnStatement",
         value: some(parseExpression(ctx, arm.body)),
@@ -1477,6 +1491,19 @@ function lowerMatchArmChain(
     }
   }
   return stmts;
+}
+
+/** A name bound by several alternatives has one declaration in each, and uses
+ * are recorded against only one of them, so every declaration of the name has
+ * to read whatever the emitted alternative bound. */
+function redirectOrPatternUses(ctx: JsimContext, arm: DispatchedArm): void {
+  if (arm.armPattern.kind !== "OrPattern") return;
+  const bound = declarationsOf(arm.pattern);
+  for (const declaration of declarationsOf(arm.armPattern)) {
+    const emitted = bound.find(({ name }) => name === declaration.name);
+    if (emitted === undefined) continue;
+    redirectUses(ctx, declaration.id, emittedNameForBinding(ctx, emitted));
+  }
 }
 
 function compileRangePatternInto(

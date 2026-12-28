@@ -1,5 +1,6 @@
 import {
   bindLocalName,
+  redirectUses,
   emittedNameForBinding,
   reserveLocalName,
 } from "./rename.js";
@@ -254,11 +255,11 @@ export function dropCheckStatements(
  * scope-end drop, but a JS `using` binding can't reuse its own parameter's
  * name (`using p = p;` is a `SyntaxError`) and can't be reassigned (so a
  * `mut` parameter is excluded, matching the same restriction on local
- * `let` bindings, see `emitLet`). Re-binds the parameter's source name to
- * a fresh alpha-rename shadow via the existing collision-avoidance
+ * `let` bindings, see `emitLet`). Re-binds the parameter to a fresh
+ * alpha-rename shadow via the existing collision-avoidance
  * machinery, then returns a synthetic `using <shadow> = <original>;`
- * statement to prepend to the body: every later `lookupLocalName`
- * reference resolves to the shadow for free.
+ * statement to prepend to the body: every later use of the
+ * parameter is redirected to the shadow.
  */
 export function dropParamShadows(
   ctx: JsimContext,
@@ -282,6 +283,7 @@ export function dropParamShadows(
     const needsDrop = rootDrops.some((d) => d.id === identity.tokenId);
     if (!needsDrop) continue;
     const shadowName = bindLocalName(ctx, identity.text);
+    redirectUses(ctx, identity.tokenId, shadowName);
     shadows.push({
       kind: "LetStatement",
       name: shadowName,

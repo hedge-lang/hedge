@@ -1,0 +1,20 @@
+enum E { A(i32, i32), B(i32, i32), C(i32, i32) }
+
+fn pick(e: E) -> i32 {
+  let x = 90;
+  let y = 9;
+  match e {
+    E::A(x, y) | E::B(y, x) if x < 5 => x * 10 + y,
+    E::A(x, y) | E::B(y, x) | E::C(x, y) => x * 100 + y,
+  }
+}
+
+fn main() {
+  print(pick(E::A(1, 2)));
+  print(" ");
+  print(pick(E::B(3, 4)));
+  print(" ");
+  print(pick(E::A(6, 7)));
+  print(" ");
+  print(pick(E::C(8, 1)));
+}

@@ -1,0 +1,9 @@
+fn main() {
+  let offset = 5;
+
+  fn adjusted(reading: i32) -> i32 {
+    reading + offset
+  }
+
+  print(adjusted(1));
+}

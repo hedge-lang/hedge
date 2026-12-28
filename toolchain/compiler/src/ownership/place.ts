@@ -23,6 +23,11 @@ export interface PlacePath {
   readonly projections: readonly Projection[];
 }
 
+/** A place written in source, which also knows which use names its base. */
+export interface SourcePlace extends PlacePath {
+  readonly rootTokenId: number;
+}
+
 /** A `PlacePath` whose base has also been resolved to the `BindingId` it refers to at the point of borrow (see `resolveBorrowBases`), or `undefined` if it didn't resolve to a tracked local binding. */
 export interface Place extends PlacePath {
   readonly baseId: BindingId | undefined;
@@ -39,7 +44,7 @@ export interface Place extends PlacePath {
  * that step is recorded as the same `Deref` an explicit `*` produces.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
-export function placeOf(expr: Semantics.Expression): PlacePath | undefined {
+export function placeOf(expr: Semantics.Expression): SourcePlace | undefined {
   const projections: Projection[] = [];
   let current = expr;
   for (;;) {
@@ -51,7 +56,7 @@ export function placeOf(expr: Semantics.Expression): PlacePath | undefined {
           return undefined;
         }
         projections.reverse();
-        return { baseName, projections };
+        return { baseName, projections, rootTokenId: current.tokenId };
       }
       case "FieldAccessExpression":
         projections.push({ kind: "Field", name: current.field.text });

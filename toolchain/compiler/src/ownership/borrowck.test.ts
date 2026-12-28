@@ -20,7 +20,7 @@ function check(source: string): readonly Diagnostic[] {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return checkBorrows(analysis.program, tokens);
+  return checkBorrows(analysis.program, tokens, analysis.facts.bindings);
 }
 
 interface ConflictSide {
@@ -2820,6 +2820,19 @@ describe("mutable borrow of a place behind a shared reference outside a let init
       fn g(r: &mut dyn Draw) -> i32 { bump_dyn(&mut *r) }
       fn h(r: &mut dyn Draw) -> i32 { (&mut *r).draw() }
     `);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("ends a borrow at its holder's last use despite a later shadow of the holder", (): void => {
+    const diagnostics = check(`fn main() {
+      let mut n = 1;
+      let r = &mut n;
+      *r = 2;
+      let s = &mut n;
+      *s = 3;
+      let r = 0;
+      print(r);
+    }`);
     expect(diagnostics).toEqual([]);
   });
 });

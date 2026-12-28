@@ -1,0 +1,13 @@
+fn main() {
+  const SCALE: i32 = 2;
+
+  fn double(n: i32) -> i32 {
+    n * SCALE
+  }
+
+  fn quadruple(n: i32) -> i32 {
+    double(double(n))
+  }
+
+  print(quadruple(3));
+}

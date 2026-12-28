@@ -8,6 +8,6 @@ import { emptyFacts } from "../semantics/facts.js";
  * asserting no error along the way.
  */
 export function jsimSource(source: string): JSIM.Program {
-  const { program, tokens } = analyzeSource(source);
-  return toJsim(program, tokens, new Map(), emptyFacts());
+  const { program, tokens, bindings } = analyzeSource(source);
+  return toJsim(program, tokens, new Map(), { ...emptyFacts(), bindings });
 }

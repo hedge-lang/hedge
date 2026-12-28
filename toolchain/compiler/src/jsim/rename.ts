@@ -49,7 +49,7 @@ export function withFunctionCtx<T>(
   fn: () => T,
 ): T {
   ctx.rename.push({
-    frames: [new Map<string, string>()],
+    frames: [new Set<string>()],
     counters: new Map<string, number>(),
     emittedNames: new Set<string>(),
   });
@@ -68,6 +68,7 @@ export function withFunctionCtx<T>(
   );
   ctx.branchDrops.push(ctx.ownership.get(functionName)?.branchDrops ?? []);
   ctx.emittedNameByBindingId.push(new Map());
+  ctx.useNameByBindingId.push(new Map());
   ctx.witnessParamNames.push(new Map());
   try {
     return fn();
@@ -80,12 +81,13 @@ export function withFunctionCtx<T>(
     ctx.partialDrops.pop();
     ctx.branchDrops.pop();
     ctx.emittedNameByBindingId.pop();
+    ctx.useNameByBindingId.pop();
     ctx.witnessParamNames.pop();
   }
 }
 
 export function pushRenameFrame(ctx: JsimContext): void {
-  ctx.rename.at(-1)?.frames.push(new Map<string, string>());
+  ctx.rename.at(-1)?.frames.push(new Set<string>());
 }
 
 export function popRenameFrame(ctx: JsimContext): void {
@@ -197,7 +199,7 @@ const JS_UNUSABLE_NAMES: ReadonlySet<string> = new Set([
  * hoisted witness const, a static's backing variable. Those are looked up
  * by their exact spelling at the call site with no rename indirection of
  * their own, unlike a real Hedge-level name, which always goes through
- * `lookupLocalName`/`reserveWitnessParamName`'s own resolution.
+ * `emittedNameForUse`/`reserveWitnessParamName`'s own resolution.
  */
 function probeFreeName(
   renameCtx: RenameCtx,
@@ -235,7 +237,7 @@ export function bindLocalName(ctx: JsimContext, sourceName: string): string {
   const frame = renameCtx.value.frames.at(-1);
   assert(frame !== undefined, "Expected a rename frame to be present");
   const emitted = probeFreeName(renameCtx.value, ctx.topLevelNames, sourceName);
-  frame.set(sourceName, emitted);
+  frame.add(sourceName);
   renameCtx.value.emittedNames.add(emitted);
   return emitted;
 }
@@ -256,28 +258,23 @@ export function reserveLocalName(ctx: JsimContext, base: string): string {
   return emitted;
 }
 
-export function lookupLocalName(ctx: JsimContext, sourceName: string): string {
-  const renameCtx = getCurrentRenameContext(ctx);
-  if (!isSome(renameCtx)) {
-    return sourceName;
-  }
-  for (let i = renameCtx.value.frames.length - 1; i >= 0; i--) {
-    const frame = renameCtx.value.frames[i];
-    if (frame !== undefined) {
-      const hit = frame.get(sourceName);
-      if (hit !== undefined) {
-        return hit;
-      }
-    }
-  }
-  return sourceName;
+/** The emitted name a use reads. `sourceName` is for a use that names no local
+ * of the function, such as an item or a builtin, which is never renamed. */
+export function emittedNameForUse(
+  ctx: JsimContext,
+  useTokenId: number,
+  sourceName: string,
+): string {
+  const bindingId = ctx.facts.bindings.get(useTokenId);
+  if (bindingId === undefined) return sourceName;
+  return ctx.useNameByBindingId.at(-1)?.get(bindingId) ?? sourceName;
 }
 
 /**
  * Records that `declaration`'s own `BindingId` was emitted as `emittedName`
  * -- called once, at the binding's own bind site. See
- * `emittedNameForBinding` for why a drop site needs this instead of
- * `lookupLocalName`.
+ * `emittedNameForBinding` for why a drop site needs this instead of the
+ * name a use reads.
  */
 export function recordEmittedName(
   ctx: JsimContext,
@@ -285,17 +282,23 @@ export function recordEmittedName(
   emittedName: string,
 ): void {
   ctx.emittedNameByBindingId.at(-1)?.set(bindingId, emittedName);
+  redirectUses(ctx, bindingId, emittedName);
+}
+
+/** Makes later uses of `bindingId` read `emittedName`, leaving the name its
+ * drop sites release unchanged. */
+export function redirectUses(
+  ctx: JsimContext,
+  bindingId: BindingId,
+  emittedName: string,
+): void {
+  ctx.useNameByBindingId.at(-1)?.set(bindingId, emittedName);
 }
 
 /**
- * The emitted (alpha-renamed) name `declaration` was originally bound to,
- * resolved by its own `BindingId` rather than by re-resolving its source
- * name through the current frame stack. `lookupLocalName` is name-based:
- * if a shadow binding with the same source name is currently in scope (or,
- * for a use after the shadow's own frame has closed, was ever in scope),
- * it can silently return the wrong emitted name. A drop site needs the
- * exact binding instance a `Declaration`/`BindingId` names, never
- * "whatever this source name currently resolves to".
+ * The emitted (alpha-renamed) name `declaration` was originally bound to.
+ * A drop site releases that name even when uses have been redirected to a
+ * `using` shadow of it.
  */
 export function emittedNameForBinding(
   ctx: JsimContext,

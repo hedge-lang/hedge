@@ -16,10 +16,8 @@
  * (as {@link FunctionOwnership.graph}) so a future NLL borrow checker has
  * the necessary CFG to work with, but this pass doesn't use it for anything.
  *
- * The Semantics AST resolves every expression's type but not which
- * declaration a name refers to, so this pass re-derives name resolution
- * itself via a scope stack keyed by BindingId (a declaration's own tokenId,
- * so shadowing can never collide; see {@link resolve}/{@link registerBinding}).
+ * Which declaration each use names comes from the analyzer's record; move
+ * state is keyed by BindingId (a declaration's own tokenId).
  * See {@link useOrMove} for the core move/use state transition.
  */
 
@@ -40,6 +38,7 @@ import type * as Semantics from "../semantics/ast.js";
 import { collectOwnedFunctions } from "../semantics/walk.js";
 import type {
   BindingId,
+  Bindings,
   ControlFlowGraph,
   Declaration,
 } from "./control-flow-graph.js";
@@ -106,7 +105,6 @@ interface MovedPlace {
 }
 
 type StateMap = Map<BindingId, MoveState>;
-type ScopeStack = Map<string, BindingId>[];
 
 /**
  * A declaration whose scope-end drop can't be statically decided: it was
@@ -266,49 +264,22 @@ export function conditionalDropFlagWarning(name: string): string {
 }
 
 /**
- * Innermost frame wins, matching how the language actually resolves shadowing.
- */
-function resolve(scopeStack: ScopeStack, name: string): BindingId | undefined {
-  for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-    const id = scopeStack[i]?.get(name);
-    if (id !== undefined) {
-      return id;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Add `identifier` to the current scope frame and seed its move state.
+ * Seed the move state of the binding `identifier` declares.
  * Wildcard (`_`) patterns bind no name and are silently skipped - they can
  * never be read back, so there is nothing to track.
  */
 function registerBinding(
   state: StateMap,
-  scopeStack: ScopeStack,
   identifier: Semantics.Identifier,
   initialized: boolean,
 ): void {
   if (identifier.text === "_") {
     return;
   }
-  const frame = scopeStack.at(-1);
-  if (frame === undefined) {
-    throw new Error("No active scope frame");
-  }
-  frame.set(identifier.text, identifier.tokenId);
   state.set(
     identifier.tokenId,
     initialized ? { kind: "Owned" } : { kind: "Uninitialized" },
   );
-}
-
-/**
- * There's no module system yet, so a multi-segment path never resolves
- * to a local binding anyway.
- */
-function singleSegmentName(path: Semantics.Path): string | undefined {
-  return path.segments.length === 1 ? path.segments[0] : undefined;
 }
 
 interface ResolvedBinding {
@@ -317,22 +288,16 @@ interface ResolvedBinding {
 }
 
 /**
- * Combines `singleSegmentName` and `resolve`: `undefined` for a
- * multi-segment path or a name that doesn't resolve to a tracked local
- * binding (function names, builtins, already-diagnosed unresolved names).
+ * `undefined` for a use that names no local of the enclosing function:
+ * functions, builtins and already-diagnosed names.
  */
 function resolveBinding(
   pathExpr: Semantics.PathExpression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): ResolvedBinding | undefined {
-  const name = singleSegmentName(pathExpr.path);
-  if (name === undefined) {
-    return undefined;
-  }
-  const id = resolve(scopeStack, name);
-  if (id === undefined) {
-    return undefined;
-  }
+  const id = bindings.get(pathExpr.tokenId);
+  const name = pathExpr.path.segments[0];
+  if (id === undefined || name === undefined) return undefined;
   return { id, name };
 }
 
@@ -349,10 +314,10 @@ function useOrMove(
   ctx: Ctx,
   pathExpr: Semantics.PathExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   asMove: boolean,
 ): void {
-  const resolved = resolveBinding(pathExpr, scopeStack);
+  const resolved = resolveBinding(pathExpr, bindings);
   if (resolved === undefined) {
     return;
   }
@@ -429,9 +394,9 @@ function useOrMove(
 function reassign(
   pathExpr: Semantics.PathExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const resolved = resolveBinding(pathExpr, scopeStack);
+  const resolved = resolveBinding(pathExpr, bindings);
   if (resolved === undefined) {
     return;
   }
@@ -721,13 +686,13 @@ function walkStructExpression(
   ctx: Ctx,
   expression: Semantics.StructExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   for (const field of expression.fields) {
-    walkExpression(ctx, field.value, state, scopeStack);
+    walkExpression(ctx, field.value, state, bindings);
   }
   if (isSome(expression.base)) {
-    walkExpression(ctx, expression.base.value, state, scopeStack);
+    walkExpression(ctx, expression.base.value, state, bindings);
   }
 }
 
@@ -735,13 +700,13 @@ function walkAssignExpression(
   ctx: Ctx,
   expression: Semantics.AssignExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  walkExpression(ctx, expression.rhs, state, scopeStack);
+  walkExpression(ctx, expression.rhs, state, bindings);
   if (expression.lhs.kind === "PathExpression") {
-    reassign(expression.lhs, state, scopeStack);
+    reassign(expression.lhs, state, bindings);
   } else {
-    walkNonMovingPlace(ctx, expression.lhs, state, scopeStack);
+    walkNonMovingPlace(ctx, expression.lhs, state, bindings);
   }
 }
 
@@ -833,7 +798,7 @@ interface FieldChain {
  */
 function fieldChainOf(
   expression: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): FieldChain | undefined {
   const fields: Semantics.FieldAccessExpression[] = [];
   let current = expression;
@@ -845,7 +810,7 @@ function fieldChainOf(
   if (current.kind !== "PathExpression" || fields.length === 0) {
     return undefined;
   }
-  if (resolveBinding(current, scopeStack) === undefined) return undefined;
+  if (resolveBinding(current, bindings) === undefined) return undefined;
   return { root: current, fields };
 }
 
@@ -862,7 +827,7 @@ function useFieldPlace(
   ctx: Ctx,
   chain: FieldChain,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   usePlacePath(
     ctx,
@@ -872,7 +837,7 @@ function useFieldPlace(
       tokenId: chain.fields.at(-1)?.tokenId ?? chain.root.tokenId,
     },
     state,
-    scopeStack,
+    bindings,
   );
 }
 
@@ -886,12 +851,12 @@ function usePlacePath(
   ctx: Ctx,
   use: PlaceUse,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const resolved = resolveBinding(use.root, scopeStack);
+  const resolved = resolveBinding(use.root, bindings);
   const current = resolved === undefined ? undefined : state.get(resolved.id);
   if (resolved === undefined || current?.kind !== "PartiallyMoved") {
-    useOrMove(ctx, use.root, state, scopeStack, false);
+    useOrMove(ctx, use.root, state, bindings, false);
     return;
   }
   const clash = current.moved.find((m) => pathsOverlap(m.path, use.path));
@@ -992,9 +957,9 @@ function moveFieldPlace(
   ctx: Ctx,
   chain: FieldChain,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const resolved = resolveBinding(chain.root, scopeStack);
+  const resolved = resolveBinding(chain.root, bindings);
   const last = chain.fields.at(-1);
   if (resolved === undefined || last === undefined) return;
   const rejection = fieldMoveRejection(
@@ -1007,7 +972,7 @@ function moveFieldPlace(
     emitDiagnostic(ctx, rejection, last.tokenId);
     return;
   }
-  useFieldPlace(ctx, chain, state, scopeStack);
+  useFieldPlace(ctx, chain, state, bindings);
   recordMovedPlace(state, resolved.id, {
     path: chainPath(chain),
     siblings: chain.fields.map((f) => f.ownerFields),
@@ -1043,19 +1008,19 @@ function walkFieldAccessMove(
   ctx: Ctx,
   expression: Semantics.FieldAccessExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const chain = fieldChainOf(expression, scopeStack);
+  const chain = fieldChainOf(expression, bindings);
   if (chain === undefined) {
     checkProjectionMove(ctx, expression);
-    walkNonMovingPlace(ctx, expression.object, state, scopeStack);
+    walkNonMovingPlace(ctx, expression.object, state, bindings);
     return;
   }
   if (hasCapability(expression.type, "copy")) {
-    useFieldPlace(ctx, chain, state, scopeStack);
+    useFieldPlace(ctx, chain, state, bindings);
     return;
   }
-  moveFieldPlace(ctx, chain, state, scopeStack);
+  moveFieldPlace(ctx, chain, state, bindings);
 }
 
 /**
@@ -1073,34 +1038,34 @@ function walkNonMovingPlace(
   ctx: Ctx,
   expression: Semantics.Expression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   if (expression.kind === "PathExpression") {
-    useOrMove(ctx, expression, state, scopeStack, false);
+    useOrMove(ctx, expression, state, bindings, false);
     return;
   }
   if (expression.kind === "DereferenceExpression") {
-    walkNonMovingPlace(ctx, expression.operand, state, scopeStack);
+    walkNonMovingPlace(ctx, expression.operand, state, bindings);
     return;
   }
   // A projection reached this way is being borrowed or written through, so
   // it keeps recursing non-movingly rather than tripping the move-out check
   // `walkExpression` applies to the same node.
   if (expression.kind === "FieldAccessExpression") {
-    const chain = fieldChainOf(expression, scopeStack);
+    const chain = fieldChainOf(expression, bindings);
     if (chain !== undefined) {
-      useFieldPlace(ctx, chain, state, scopeStack);
+      useFieldPlace(ctx, chain, state, bindings);
       return;
     }
-    walkNonMovingPlace(ctx, expression.object, state, scopeStack);
+    walkNonMovingPlace(ctx, expression.object, state, bindings);
     return;
   }
   if (expression.kind === "IndexExpression") {
-    walkNonMovingPlace(ctx, expression.object, state, scopeStack);
-    walkExpression(ctx, expression.index, state, scopeStack);
+    walkNonMovingPlace(ctx, expression.object, state, bindings);
+    walkExpression(ctx, expression.index, state, bindings);
     return;
   }
-  walkExpression(ctx, expression, state, scopeStack);
+  walkExpression(ctx, expression, state, bindings);
 }
 
 const COMPARISON_OPERATORS: ReadonlySet<
@@ -1138,51 +1103,51 @@ function walkExpression(
   ctx: Ctx,
   expression: Semantics.Expression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   switch (expression.kind) {
     case "PathExpression":
-      useOrMove(ctx, expression, state, scopeStack, true);
+      useOrMove(ctx, expression, state, bindings, true);
       return;
     case "FieldAccessExpression":
-      walkFieldAccessMove(ctx, expression, state, scopeStack);
+      walkFieldAccessMove(ctx, expression, state, bindings);
       return;
     case "CallExpression":
-      walkExpression(ctx, expression.callee, state, scopeStack);
+      walkExpression(ctx, expression.callee, state, bindings);
       for (const argument of expression.arguments) {
-        walkExpression(ctx, argument, state, scopeStack);
+        walkExpression(ctx, argument, state, bindings);
       }
       return;
     case "AssignExpression":
-      walkAssignExpression(ctx, expression, state, scopeStack);
+      walkAssignExpression(ctx, expression, state, bindings);
       return;
     case "CompoundAssignExpression":
       // Unlike plain `=`, a compound assignment never replaces the LHS's own
       // identity - `x += y` desugars to a `&mut self` call, so the LHS is
       // always a borrow, never a whole-value reassignment eligible for
       // `walkAssignExpression`'s own `reassign` treatment.
-      walkExpression(ctx, expression.rhs, state, scopeStack);
-      walkNonMovingPlace(ctx, expression.lhs, state, scopeStack);
+      walkExpression(ctx, expression.rhs, state, bindings);
+      walkNonMovingPlace(ctx, expression.lhs, state, bindings);
       return;
     case "BinaryExpression":
       if (COMPARISON_OPERATORS.has(expression.operator)) {
         // Every comparison operator borrows its operands (see this
         // function's doc comment).
-        walkNonMovingPlace(ctx, expression.left, state, scopeStack);
-        walkNonMovingPlace(ctx, expression.right, state, scopeStack);
+        walkNonMovingPlace(ctx, expression.left, state, bindings);
+        walkNonMovingPlace(ctx, expression.right, state, bindings);
         return;
       }
-      walkExpression(ctx, expression.left, state, scopeStack);
-      walkExpression(ctx, expression.right, state, scopeStack);
+      walkExpression(ctx, expression.left, state, bindings);
+      walkExpression(ctx, expression.right, state, bindings);
       return;
     case "UnaryExpression":
-      walkExpression(ctx, expression.operand, state, scopeStack);
+      walkExpression(ctx, expression.operand, state, bindings);
       return;
     case "ReferenceExpression":
       // Borrowing (`&`/`&mut`) is a *use*, not a move: the operand's
       // ownership never transfers, matching FieldAccessExpression's own
       // use-not-move treatment above.
-      walkNonMovingPlace(ctx, expression.operand, state, scopeStack);
+      walkNonMovingPlace(ctx, expression.operand, state, bindings);
       return;
     case "DereferenceExpression":
       // Reached here only from a genuinely moving position (see this
@@ -1200,7 +1165,7 @@ function walkExpression(
           expression.tokenId,
         );
       }
-      walkExpression(ctx, expression.operand, state, scopeStack);
+      walkExpression(ctx, expression.operand, state, bindings);
       return;
     case "MethodCallExpression": {
       // A `self` (by-value) receiver moves the place it names, exactly like
@@ -1210,14 +1175,14 @@ function walkExpression(
       const byValueReceiver =
         isSome(expression.receiverKind) && !expression.receiverKind.value.byRef;
       if (byValueReceiver && expression.receiver.kind === "PathExpression") {
-        useOrMove(ctx, expression.receiver, state, scopeStack, true);
+        useOrMove(ctx, expression.receiver, state, bindings, true);
       } else if (byValueReceiver) {
-        walkExpression(ctx, expression.receiver, state, scopeStack);
+        walkExpression(ctx, expression.receiver, state, bindings);
       } else {
-        walkNonMovingPlace(ctx, expression.receiver, state, scopeStack);
+        walkNonMovingPlace(ctx, expression.receiver, state, bindings);
       }
       for (const argument of expression.arguments) {
-        walkExpression(ctx, argument, state, scopeStack);
+        walkExpression(ctx, argument, state, bindings);
       }
       return;
     }
@@ -1226,31 +1191,31 @@ function walkExpression(
       // own treatment above: `arr[i]` reads through the array, it doesn't
       // move `arr` out.
       checkProjectionMove(ctx, expression);
-      walkNonMovingPlace(ctx, expression.object, state, scopeStack);
-      walkExpression(ctx, expression.index, state, scopeStack);
+      walkNonMovingPlace(ctx, expression.object, state, bindings);
+      walkExpression(ctx, expression.index, state, bindings);
       return;
     case "TupleExpression":
     case "ArrayExpression":
       for (const element of expression.elements) {
-        walkExpression(ctx, element, state, scopeStack);
+        walkExpression(ctx, element, state, bindings);
       }
       return;
     case "ArrayRepeatExpression":
-      walkExpression(ctx, expression.value, state, scopeStack);
+      walkExpression(ctx, expression.value, state, bindings);
       return;
     case "RangeExpression":
       if (isSome(expression.start)) {
-        walkExpression(ctx, expression.start.value, state, scopeStack);
+        walkExpression(ctx, expression.start.value, state, bindings);
       }
       if (isSome(expression.end)) {
-        walkExpression(ctx, expression.end.value, state, scopeStack);
+        walkExpression(ctx, expression.end.value, state, bindings);
       }
       return;
     case "StructExpression":
-      walkStructExpression(ctx, expression, state, scopeStack);
+      walkStructExpression(ctx, expression, state, bindings);
       return;
     case "IfExpression":
-      walkIf(ctx, expression, state, scopeStack);
+      walkIf(ctx, expression, state, bindings);
       return;
     case "LetExpression":
       // Only the scrutinee is walked here - `walkIf` handles registering
@@ -1260,14 +1225,14 @@ function walkExpression(
         expression.scrutinee,
         expression.pattern,
         state,
-        scopeStack,
+        bindings,
       );
       return;
     case "MatchExpression":
-      walkMatchExpression(ctx, expression, state, scopeStack);
+      walkMatchExpression(ctx, expression, state, bindings);
       return;
     case "Block":
-      walkScope(ctx, expression, state, scopeStack, true);
+      walkScope(ctx, expression, state, bindings);
       return;
     case "StringLiteral":
     case "IntLiteral":
@@ -1388,18 +1353,18 @@ function walkMatchScrutinee(
   ctx: Ctx,
   expression: Semantics.MatchExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   if (expression.scrutinee.kind === "PathExpression") {
     useOrMove(
       ctx,
       expression.scrutinee,
       state,
-      scopeStack,
+      bindings,
       expression.arms.some((arm) => patternRequiresScrutineeMove(arm.pattern)),
     );
   } else {
-    walkExpression(ctx, expression.scrutinee, state, scopeStack);
+    walkExpression(ctx, expression.scrutinee, state, bindings);
   }
 }
 
@@ -1416,12 +1381,12 @@ function walkMatchExpression(
   ctx: Ctx,
   expression: Semantics.MatchExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const source = fieldScrutineeSource(expression.scrutinee, scopeStack);
+  const source = fieldScrutineeSource(expression.scrutinee, bindings);
   const armMoves = armPatternMoves(source, expression.arms);
   if (armMoves === undefined) {
-    walkMatchScrutinee(ctx, expression, state, scopeStack);
+    walkMatchScrutinee(ctx, expression, state, bindings);
   }
 
   // Arms are mutually exclusive alternatives, not a sequence -- mirroring
@@ -1440,15 +1405,14 @@ function walkMatchExpression(
         ctx,
         { source, pattern: arm.pattern, moves },
         armState,
-        scopeStack,
+        bindings,
       );
     }
-    scopeStack.push(new Map());
     const declarations: Declaration[] = [];
     for (const { identifier, mutable } of collectPatternDeclarations(
       arm.pattern,
     )) {
-      registerBinding(armState, scopeStack, identifier, true);
+      registerBinding(armState, identifier, true);
       const declaration: Declaration = {
         id: identifier.tokenId,
         name: identifier.text,
@@ -1460,11 +1424,10 @@ function walkMatchExpression(
       ctx.declarationsById.set(declaration.id, declaration);
     }
     if (isSome(arm.guard)) {
-      walkExpression(ctx, arm.guard.value, armState, scopeStack);
+      walkExpression(ctx, arm.guard.value, armState, bindings);
     }
-    walkExpression(ctx, arm.body, armState, scopeStack);
+    walkExpression(ctx, arm.body, armState, bindings);
     recordDrops(ctx, arm.tokenId, declarations, armState);
-    scopeStack.pop();
     merged =
       merged === undefined ? armState : mergeStates(ctx, merged, armState);
   }
@@ -1565,21 +1528,18 @@ function walkIf(
   ctx: Ctx,
   expression: Semantics.IfExpression,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  walkExpression(ctx, expression.condition, state, scopeStack);
+  walkExpression(ctx, expression.condition, state, bindings);
 
   const thenState = cloneState(state);
   if (expression.condition.kind === "LetExpression") {
-    // Pattern bindings are declarations of thenBranch alone - pushed here
-    // (mirrors walkFunction's param registration), popped after
-    // thenBranch, invisible to elseBranch below.
-    scopeStack.push(new Map());
+    // Pattern bindings are declarations of thenBranch alone.
     const declarations: Declaration[] = [];
     for (const { identifier, mutable } of collectPatternDeclarations(
       expression.condition.pattern,
     )) {
-      registerBinding(thenState, scopeStack, identifier, true);
+      registerBinding(thenState, identifier, true);
       const declaration: Declaration = {
         id: identifier.tokenId,
         name: identifier.text,
@@ -1590,26 +1550,18 @@ function walkIf(
       declarations.push(declaration);
       ctx.declarationsById.set(declaration.id, declaration);
     }
-    walkScope(
-      ctx,
-      expression.thenBranch,
-      thenState,
-      scopeStack,
-      false,
-      declarations,
-    );
-    scopeStack.pop();
+    walkScope(ctx, expression.thenBranch, thenState, bindings, declarations);
   } else {
-    walkScope(ctx, expression.thenBranch, thenState, scopeStack, true);
+    walkScope(ctx, expression.thenBranch, thenState, bindings);
   }
 
   const elseState = cloneState(state);
   if (expression.elseBranch.kind === "Some") {
     const elseBranch = expression.elseBranch.value;
     if (elseBranch.kind === "Block") {
-      walkScope(ctx, elseBranch, elseState, scopeStack, true);
+      walkScope(ctx, elseBranch, elseState, bindings);
     } else {
-      walkIf(ctx, elseBranch, elseState, scopeStack);
+      walkIf(ctx, elseBranch, elseState, bindings);
     }
   }
 
@@ -1830,10 +1782,10 @@ function moveStructPatternPlaces(
   ctx: Ctx,
   binding: StructPatternBinding,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   const { root, prefix, pattern, moves } = binding;
-  const resolved = resolveBinding(root, scopeStack);
+  const resolved = resolveBinding(root, bindings);
   if (resolved === undefined) return;
   const reads = patternReadPaths(pattern, prefix);
   if (moves.length === 0 && reads.length === 0) {
@@ -1841,7 +1793,7 @@ function moveStructPatternPlaces(
       ctx,
       { root, path: prefix, tokenId: root.tokenId },
       state,
-      scopeStack,
+      bindings,
     );
     return;
   }
@@ -1855,7 +1807,7 @@ function moveStructPatternPlaces(
       ctx,
       { root, path, tokenId: pattern.tokenId },
       state,
-      scopeStack,
+      bindings,
     );
   }
   for (const move of moves) {
@@ -1863,7 +1815,7 @@ function moveStructPatternPlaces(
       ctx,
       { root, path: move.path, tokenId: pattern.tokenId },
       state,
-      scopeStack,
+      bindings,
     );
     recordMovedPlace(state, resolved.id, {
       path: move.path,
@@ -1887,7 +1839,7 @@ interface PatternSource {
  */
 function patternSourceOf(
   initializer: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): PatternSource | undefined {
   if (initializer.kind === "PathExpression") {
     return {
@@ -1897,7 +1849,7 @@ function patternSourceOf(
       owners: [],
     };
   }
-  const chain = fieldChainOf(initializer, scopeStack);
+  const chain = fieldChainOf(initializer, bindings);
   if (chain === undefined) return undefined;
   const prefix = chainPath(chain);
   return {
@@ -1916,7 +1868,7 @@ function patternSourceOf(
  */
 function movesAbstractField(
   statement: Semantics.LetStatement,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): boolean {
   if (!isSome(statement.initializer)) return false;
   const initializer = statement.initializer.value;
@@ -1925,7 +1877,7 @@ function movesAbstractField(
     initializer.kind === "FieldAccessExpression" &&
     isAbstractType(initializer.type) &&
     !hasCapability(initializer.type, "copy") &&
-    fieldChainOf(initializer, scopeStack) !== undefined
+    fieldChainOf(initializer, bindings) !== undefined
   );
 }
 
@@ -1936,11 +1888,11 @@ function movesAbstractField(
  */
 function fieldScrutineeSource(
   scrutinee: Semantics.Expression,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): PatternSource | undefined {
   if (scrutinee.kind !== "FieldAccessExpression") return undefined;
   if (!isPatternOwner(scrutinee.type)) return undefined;
-  return patternSourceOf(scrutinee, scopeStack);
+  return patternSourceOf(scrutinee, bindings);
 }
 
 function patternMovesFrom(
@@ -1963,14 +1915,14 @@ function moveScrutineePlaces(
     readonly moves: readonly PatternMove[];
   },
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   const { source, pattern, moves } = scrutinee;
   moveStructPatternPlaces(
     ctx,
     { root: source.root, prefix: source.prefix, pattern, moves },
     state,
-    scopeStack,
+    bindings,
   );
 }
 
@@ -2001,11 +1953,11 @@ function walkLetInitializer(
   ctx: Ctx,
   statement: Semantics.LetStatement,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
   if (!isSome(statement.initializer)) return;
   const initializer = statement.initializer.value;
-  const source = patternSourceOf(initializer, scopeStack);
+  const source = patternSourceOf(initializer, bindings);
   if (source !== undefined && isPatternOwner(initializer.type)) {
     const moves = structPatternMoves(
       statement.pattern,
@@ -2023,7 +1975,7 @@ function walkLetInitializer(
           moves,
         },
         state,
-        scopeStack,
+        bindings,
       );
       return;
     }
@@ -2033,7 +1985,7 @@ function walkLetInitializer(
     statement.initializer.value,
     statement.pattern,
     state,
-    scopeStack,
+    bindings,
   );
 }
 
@@ -2048,24 +2000,24 @@ function walkScrutinee(
   scrutinee: Semantics.Expression,
   pattern: Semantics.Pattern,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
 ): void {
-  const source = fieldScrutineeSource(scrutinee, scopeStack);
+  const source = fieldScrutineeSource(scrutinee, bindings);
   const moves =
     source === undefined ? undefined : patternMovesFrom(source, pattern);
   if (source !== undefined && moves !== undefined) {
-    moveScrutineePlaces(ctx, { source, pattern, moves }, state, scopeStack);
+    moveScrutineePlaces(ctx, { source, pattern, moves }, state, bindings);
     return;
   }
   if (scrutinee.kind !== "PathExpression") {
-    walkExpression(ctx, scrutinee, state, scopeStack);
+    walkExpression(ctx, scrutinee, state, bindings);
     return;
   }
   useOrMove(
     ctx,
     scrutinee,
     state,
-    scopeStack,
+    bindings,
     patternRequiresScrutineeMove(pattern),
   );
 }
@@ -2075,7 +2027,7 @@ function walkStatement(
   ctx: Ctx,
   statement: Semantics.Statement,
   state: StateMap,
-  scopeStack: ScopeStack,
+  bindings: Bindings,
   declarations: Declaration[],
 ): void {
   ctx.currentStatementTokenId = statement.tokenId;
@@ -2085,17 +2037,12 @@ function walkStatement(
       // `x` against whatever `x` was already in scope (shadowing an outer
       // binding, if any) rather than the new one being declared - the new
       // binding doesn't exist yet as far as `resolve` is concerned.
-      walkLetInitializer(ctx, statement, state, scopeStack);
-      const takesAbstractField = movesAbstractField(statement, scopeStack);
+      walkLetInitializer(ctx, statement, state, bindings);
+      const takesAbstractField = movesAbstractField(statement, bindings);
       for (const { identifier, mutable } of collectPatternDeclarations(
         statement.pattern,
       )) {
-        registerBinding(
-          state,
-          scopeStack,
-          identifier,
-          isSome(statement.initializer),
-        );
+        registerBinding(state, identifier, isSome(statement.initializer));
         const declaration: Declaration = {
           id: identifier.tokenId,
           name: identifier.text,
@@ -2112,11 +2059,11 @@ function walkStatement(
     case "ExpressionStatement": {
       const { expression } = statement;
       if (expression.kind === "IfExpression") {
-        walkIf(ctx, expression, state, scopeStack);
+        walkIf(ctx, expression, state, bindings);
       } else if (expression.kind === "Block") {
-        walkScope(ctx, expression, state, scopeStack, true);
+        walkScope(ctx, expression, state, bindings);
       } else {
-        walkExpression(ctx, expression, state, scopeStack);
+        walkExpression(ctx, expression, state, bindings);
       }
       return;
     }
@@ -2369,23 +2316,17 @@ function isAbstractType(type: Semantics.Type): boolean {
 /**
  * Walk one lexical scope's statements and trailing expression, then close
  * its scope by recording drop annotations for its still-owned declarations.
- * `pushFrame` is false only for a function's own top-level body, whose
- * bindings share the parameters' scope frame.
  */
 function walkScope(
   ctx: Ctx,
   scope: Semantics.Block,
   state: StateMap,
-  scopeStack: ScopeStack,
-  pushFrame: boolean,
+  bindings: Bindings,
   initialDeclarations: readonly Declaration[] = [],
 ): void {
-  if (pushFrame) {
-    scopeStack.push(new Map());
-  }
   const declarations: Declaration[] = [...initialDeclarations];
   for (const statement of scope.statements) {
-    walkStatement(ctx, statement, state, scopeStack, declarations);
+    walkStatement(ctx, statement, state, bindings, declarations);
   }
   if (isSome(scope.trailingExpression)) {
     // currentStatementTokenId is otherwise only updated by walkStatement; a
@@ -2397,29 +2338,29 @@ function walkScope(
     // this module has no injectable synthetic-ownership seam to construct
     // an adversarial case against directly.
     ctx.currentStatementTokenId = scope.trailingExpression.value.tokenId;
-    walkExpression(ctx, scope.trailingExpression.value, state, scopeStack);
+    walkExpression(ctx, scope.trailingExpression.value, state, bindings);
   }
   recordDrops(ctx, scope.tokenId, declarations, state);
-  if (pushFrame) {
-    scopeStack.pop();
-  }
 }
 
 /**
- * Fresh `state`/`scopeStack` per call - move state never crosses a function
+ * Fresh `state` per call - move state never crosses a function
  * boundary, so two functions can freely reuse the same binding name without
  * interference. Parameters are always seeded `Owned` (never `Uninitialized`):
  * a function can't be called without its arguments already existing.
  */
-function walkFunction(ctx: Ctx, fn: Semantics.FunctionDef): void {
+function walkFunction(
+  ctx: Ctx,
+  fn: Semantics.FunctionDef,
+  bindings: Bindings,
+): void {
   const state: StateMap = new Map();
-  const scopeStack: ScopeStack = [new Map<string, BindingId>()];
   const paramDeclarations: Declaration[] = [];
   for (const param of fn.signature.params) {
     for (const { identifier, mutable } of collectPatternDeclarations(
       param.pattern,
     )) {
-      registerBinding(state, scopeStack, identifier, true);
+      registerBinding(state, identifier, true);
       const declaration: Declaration = {
         id: identifier.tokenId,
         name: identifier.text,
@@ -2431,7 +2372,7 @@ function walkFunction(ctx: Ctx, fn: Semantics.FunctionDef): void {
       ctx.declarationsById.set(declaration.id, declaration);
     }
   }
-  walkScope(ctx, fn.body, state, scopeStack, false, paramDeclarations);
+  walkScope(ctx, fn.body, state, bindings, paramDeclarations);
 }
 
 /**
@@ -2449,12 +2390,13 @@ export interface OwnershipOptions {
 export function analyzeOwnership(
   program: Semantics.Program,
   tokens: readonly Token[],
+  bindings: Bindings,
   options: OwnershipOptions = {},
 ): OwnershipCheckResult {
   const diagnostics: Diagnostic[] = [];
   const functions = new Map<string, FunctionOwnership>();
   const ownershipOf = (fn: Semantics.FunctionDef): FunctionOwnership => {
-    const graph = buildControlFlowGraph(fn);
+    const graph = buildControlFlowGraph(fn, bindings);
     const drops = new Map<number, Declaration[]>();
     const conditionalDrops = new Map<number, ConditionalDrop[]>();
     const partialDrops = new Map<number, PartialDrop[]>();
@@ -2473,7 +2415,7 @@ export function analyzeOwnership(
       hasDropImpl: options.hasDropImpl ?? ((): boolean => false),
       currentStatementTokenId: fn.tokenId,
     };
-    walkFunction(ctx, fn);
+    walkFunction(ctx, fn, bindings);
     return { graph, drops, conditionalDrops, partialDrops, branchDrops };
   };
   // A top-level function is keyed by name (codegen looks it up that way);

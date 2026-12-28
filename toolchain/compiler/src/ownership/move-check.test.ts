@@ -14,8 +14,8 @@ function check(
   source: string,
   options?: { readonly warnDropFlags?: boolean },
 ): OwnershipCheckResult {
-  const { tokens, program } = analyzeSource(source);
-  return analyzeOwnership(program, tokens, options);
+  const { tokens, program, bindings } = analyzeSource(source);
+  return analyzeOwnership(program, tokens, bindings, options);
 }
 
 /**
@@ -29,7 +29,7 @@ function checkLoose(source: string): OwnershipCheckResult {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return analyzeOwnership(analysis.program, tokens);
+  return analyzeOwnership(analysis.program, tokens, analysis.facts.bindings);
 }
 
 const BOXED = "struct Boxed { value: i32 }\n";

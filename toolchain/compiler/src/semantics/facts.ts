@@ -276,6 +276,9 @@ export interface UnsizeCoercion {
  * {@link emptyFacts} have it too, and no other file needs to change.
  */
 export interface SemanticFacts {
+  /** Each use of a local binding, keyed by the use's own `tokenId`, to the
+   * `tokenId` of the identifier that declared it. */
+  readonly bindings: ReadonlyMap<number, number>;
   /** Each call that should lower to a specialized copy of its callee, keyed
    * by the call's own `tokenId`. A call with any non-ground type argument
    * (an enclosing generic parameter, `dyn Trait`) carries no entry. */
@@ -348,6 +351,7 @@ export interface SemanticFacts {
 
 /** {@link SemanticFacts} while analysis is still filling it in. */
 export interface FactTables {
+  readonly bindings: Map<number, number>;
   readonly specializations: Map<number, Specialization>;
   readonly witnesses: Map<number, WitnessRef[]>;
   readonly methodTargets: Map<number, MethodTarget>;
@@ -364,6 +368,7 @@ export interface FactTables {
 
 export function emptyFacts(): FactTables {
   return {
+    bindings: new Map(),
     specializations: new Map(),
     witnesses: new Map(),
     methodTargets: new Map(),

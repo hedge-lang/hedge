@@ -15,7 +15,7 @@ import {
   emitError,
   lookupEnum,
   resolve,
-  isOutsideEnclosingMethod,
+  boundariesCrossed,
 } from "./context.js";
 import { type Option, isSome, none, some } from "../option.js";
 import type { DiagnosticKind } from "../diagnostics/index.js";
@@ -131,6 +131,26 @@ function analyzeEnumVariantPathConstruction(
   });
 }
 
+/** Records which local a use names, or rejects one that belongs to an
+ * enclosing function, since a `fn` or method captures nothing. A local `fn`
+ * has no declaration and stays visible to its sibling functions, though not
+ * to methods, which are emitted at module scope. */
+function recordLocalUse(
+  ctx: AnalysisContext,
+  useTokenId: number,
+  name: string,
+  declaration: Option<number>,
+): void {
+  const crossed = boundariesCrossed(ctx, name);
+  if (crossed.has("method")) {
+    emitError(ctx, { kind: "SemMethodUsesEnclosingLocal", name }, useTokenId);
+  } else if (crossed.has("fn") && isSome(declaration)) {
+    emitError(ctx, { kind: "SemFnUsesEnclosingLocal", name }, useTokenId);
+  } else if (isSome(declaration)) {
+    ctx.facts.bindings.set(useTokenId, declaration.value);
+  }
+}
+
 export function analyzePath(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
@@ -164,13 +184,7 @@ export function analyzePath(
   }
   const resolvedType = resolve(ctx, name);
   if (isSome(resolvedType)) {
-    if (isOutsideEnclosingMethod(ctx, name)) {
-      emitError(
-        ctx,
-        { kind: "SemMethodUsesEnclosingLocal", name },
-        path.tokenId,
-      );
-    }
+    recordLocalUse(ctx, path.tokenId, name, resolvedType.value.declaration);
     return { ...path, type: resolvedType.value.type };
   }
   // Post-parser-gate, a bare `self` can only appear inside a trait/impl method

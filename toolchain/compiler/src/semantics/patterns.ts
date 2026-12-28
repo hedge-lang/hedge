@@ -611,7 +611,11 @@ function analyzeBindingPattern(
     pattern.mutable,
     pattern.tokenId,
   );
-  bind(ctx, pattern.name.text, { type: boundType, mutable: localMutable });
+  bind(ctx, pattern.name.text, {
+    type: boundType,
+    mutable: localMutable,
+    declaration: some(pattern.name.tokenId),
+  });
   return {
     ...pattern,
     name: { ...pattern.name, type: boundType },
@@ -848,7 +852,11 @@ function analyzeStructPattern(
       false,
       field.name.tokenId,
     );
-    bind(ctx, field.name.text, { type: boundType, mutable: localMutable });
+    bind(ctx, field.name.text, {
+      type: boundType,
+      mutable: localMutable,
+      declaration: some(field.name.tokenId),
+    });
     return {
       ...field,
       name: { ...field.name, type: boundType },
@@ -964,6 +972,7 @@ function analyzeSlicePattern(
       bind(ctx, el.name.value.text, {
         type: boundType,
         mutable: localMutable,
+        declaration: some(el.name.value.tokenId),
       });
       return {
         ...el,

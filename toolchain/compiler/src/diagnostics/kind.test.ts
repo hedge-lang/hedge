@@ -116,6 +116,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "SemSelfOutsideTraitOrImpl" },
   { kind: "SemSelfWithoutReceiver" },
   { kind: "SemMethodUsesEnclosingLocal", name: "a" },
+  { kind: "SemFnUsesEnclosingLocal", name: "a" },
   { kind: "SemMutMethodThroughSharedRef", method: "bump" },
   { kind: "SemGenericParamShadowsType", name: "T" },
   { kind: "SemBlanketImplGlobalScope", trait: "Clone" },

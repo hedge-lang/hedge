@@ -12,13 +12,13 @@ import type { BlockLiveness, Liveness } from "./liveness.js";
 import { computeLiveness, dumpLiveness } from "./liveness.js";
 
 function mainGraph(source: string): ControlFlowGraph {
-  const { program } = analyzeSource(source);
+  const { program, bindings } = analyzeSource(source);
   const main = program.items.find(
     (item): item is Semantics.FunctionDef =>
       item.kind === "Function" && item.signature.name.text === "main",
   );
   assert(main !== undefined, "Expected a main function");
-  return buildControlFlowGraph(main);
+  return buildControlFlowGraph(main, bindings);
 }
 
 function idNamed(graph: ControlFlowGraph, name: string): BindingId {
