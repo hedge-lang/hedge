@@ -1,5 +1,4 @@
-import { some } from "../option.js";
-import { none } from "../option.js";
+import { none, some } from "../option.js";
 import { isNominalType } from "./names.js";
 import type {
   GenericBinding,
