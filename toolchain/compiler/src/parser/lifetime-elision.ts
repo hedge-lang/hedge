@@ -352,16 +352,20 @@ function elidedReturnLifetime(
 /**
  * Elides rules 1/2/3 across a signature's params/return type, shared by both a
  * bodiless `FunctionSignature` and a bodied `FunctionDef`'s own signature. The
- * returned `names` set (declared generics plus every lifetime name already
- * used in the signature) is what a bodied function's body elision must also
+ * returned `names` set (enclosing and own declared generics plus every lifetime
+ * name already used in the signature) is what a bodied function's body elision must also
  * avoid colliding with.
  */
 function elideFunctionSignature(
   decl: FunctionSignature,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
 ): { signature: FunctionSignature; names: Set<string> } {
-  const names = new Set<string>(declaredLifetimeNames(decl.generics));
+  const names = new Set<string>([
+    ...enclosing,
+    ...declaredLifetimeNames(decl.generics),
+  ]);
   for (const param of decl.params) {
     collectTypeLifetimeNames(param.type, names);
   }
@@ -465,19 +469,22 @@ function elideFunctionSignatureItem(
   decl: FunctionSignature,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string> = new Set(),
 ): FunctionSignature {
-  return elideFunctionSignature(decl, tokens, diagnostics).signature;
+  return elideFunctionSignature(decl, tokens, diagnostics, enclosing).signature;
 }
 
 function elideFunction(
   decl: FunctionDef,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string> = new Set(),
 ): FunctionDef {
   const { signature, names } = elideFunctionSignature(
     decl.signature,
     tokens,
     diagnostics,
+    enclosing,
   );
   return {
     ...decl,
@@ -612,12 +619,13 @@ function elideTraitItem(
   item: TraitItem,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
 ): TraitItem {
   switch (item.kind) {
     case "Function":
-      return elideFunction(item, tokens, diagnostics);
+      return elideFunction(item, tokens, diagnostics, enclosing);
     case "FunctionSignature":
-      return elideFunctionSignatureItem(item, tokens, diagnostics);
+      return elideFunctionSignatureItem(item, tokens, diagnostics, enclosing);
     case "TypeAlias":
       return elideTypeAliasDecl(item, tokens, diagnostics);
     case "Const":
@@ -635,17 +643,19 @@ function elideTraitDecl(
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
 ): TraitDecl {
+  const enclosing = new Set(declaredLifetimeNames(decl.generics));
   return {
     ...decl,
-    items: decl.items.map((item) => elideTraitItem(item, tokens, diagnostics)),
+    items: decl.items.map((item) =>
+      elideTraitItem(item, tokens, diagnostics, enclosing),
+    ),
   };
 }
 
 /**
  * An impl's own target `Type` (and any trait-ref type arguments) isn't a
  * function signature either, so it gets the same no-rule-applies treatment
- * as a type alias's value. Each item in the body still builds its own
- * independent scope via {@link elideItem}, same as `elideTraitItem`.
+ * as a type alias's value.
  */
 function elideImplDecl(
   decl: ImplDecl,
@@ -674,12 +684,31 @@ function elideImplDecl(
         ),
       })
     : decl.traitRef;
+  const enclosing = new Set(declaredLifetimeNames(decl.generics));
   return {
     ...decl,
     type,
     traitRef,
-    items: decl.items.map((item) => elideItem(item, tokens, diagnostics)),
+    items: decl.items.map((item) =>
+      elideImplItem(item, tokens, diagnostics, enclosing),
+    ),
   };
+}
+
+/** A method shares its impl's lifetime scope; any other item starts its own. */
+function elideImplItem(
+  item: Item,
+  tokens: readonly Token[],
+  diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
+): Item {
+  if (item.kind === "Function") {
+    return elideFunction(item, tokens, diagnostics, enclosing);
+  }
+  if (item.kind === "FunctionSignature") {
+    return elideFunctionSignatureItem(item, tokens, diagnostics, enclosing);
+  }
+  return elideItem(item, tokens, diagnostics);
 }
 
 /**

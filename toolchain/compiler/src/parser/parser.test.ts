@@ -7512,3 +7512,41 @@ describe("dyn as a type", (): void => {
     });
   });
 });
+
+describe("receiver lifetimes inside an impl", (): void => {
+  it("gives a receiver a lifetime distinct from the one the impl declares", (): void => {
+    const { tokens } = tokenize(
+      "impl<'_0> C<'_0> { fn get(&self) -> &i32 { self.s } }",
+    );
+    const { program, diagnostics } = parse(tokens);
+    expect(diagnostics).toEqual([]);
+    assert(isSome(program), "Parse failed");
+    const impl = program.value.items[0];
+    assert(impl?.kind === "Impl", "Expected an impl");
+    const method = impl.items[0];
+    assert(method?.kind === "Function", "Expected a method");
+    const { receiver } = method.signature;
+    assert(isSome(receiver), "Expected a receiver");
+    const { lifetime } = receiver.value;
+    assert(isSome(lifetime), "Expected a receiver lifetime");
+
+    expect(lifetime.value.name).not.toBe("_0");
+  });
+
+  it("gives a trait method's receiver a lifetime distinct from the one the trait declares", (): void => {
+    const { tokens } = tokenize("trait T<'_0> { fn get(&self) -> &i32; }");
+    const { program, diagnostics } = parse(tokens);
+    expect(diagnostics).toEqual([]);
+    assert(isSome(program), "Parse failed");
+    const trait = program.value.items[0];
+    assert(trait?.kind === "Trait", "Expected a trait");
+    const method = trait.items[0];
+    assert(method?.kind === "FunctionSignature", "Expected a signature");
+    const { receiver } = method;
+    assert(isSome(receiver), "Expected a receiver");
+    const { lifetime } = receiver.value;
+    assert(isSome(lifetime), "Expected a receiver lifetime");
+
+    expect(lifetime.value.name).not.toBe("_0");
+  });
+});
