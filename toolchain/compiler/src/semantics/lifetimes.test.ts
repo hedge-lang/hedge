@@ -250,4 +250,23 @@ describe("lifetimes in semantic types", (): void => {
     const { diagnostics } = diagnose(row.source);
     expect(diagnostics.map((d) => messageOf(d))).toEqual([row.message]);
   });
+
+  it("gives a parameter's binding and its uses the lifetimes its type records", (): void => {
+    const { program } = analyzeSource(
+      "struct C<'a> { s: &'a i32 } fn f(c: C) -> C { c }",
+    );
+    const fn = program.items.find((item) => item.kind === "Function");
+    assert(fn?.kind === "Function", "Expected a function");
+    const [param] = fn.signature.params;
+    assert(param !== undefined, "Expected a parameter");
+    assert(isSome(fn.body.trailingExpression), "Expected a result");
+    const use = fn.body.trailingExpression.value;
+    assert(use.kind === "PathExpression", "Expected a use of the parameter");
+
+    expect(
+      [param.type, param.pattern.type, use.type].map((type) =>
+        renderType(type, []),
+      ),
+    ).toEqual(["S<1>", "S<1>", "S<1>"]);
+  });
 });

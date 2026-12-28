@@ -1,3 +1,4 @@
+import { assert } from "../../assert.js";
 import { validateSlice1Type } from "../types/validate.js";
 import {
   materializeTraitTypeArguments,
@@ -203,17 +204,8 @@ export function buildFunctionSignature(
   expectedReturnType: Semantics.Type;
   suppressReturnTypeMismatch: boolean;
 } {
-  const analyzedParams = decl.params.map(
-    (param: Parser.Param): Semantics.Param => {
-      const paramType = validateSlice1Type(ctx, param.type, param.type.tokenId);
-      const pattern = analyzeLetOrParamPattern(
-        ctx,
-        param.pattern,
-        paramType,
-        none(),
-      );
-      return { ...param, type: paramType, pattern };
-    },
+  const paramTypes = decl.params.map((param: Parser.Param): Semantics.Type =>
+    validateSlice1Type(ctx, param.type, param.type.tokenId),
   );
   const returnType: Option<Semantics.Type> = mapSome(
     decl.returnType,
@@ -222,8 +214,22 @@ export function buildFunctionSignature(
   );
   const filled = fillSignatureLifetimes(
     decl.receiver,
-    { params: analyzedParams.map((param) => param.type), returnType },
+    { params: paramTypes, returnType },
     selfType,
+  );
+  // Patterns bind after filling, so their types carry the same lifetimes.
+  const params = decl.params.map(
+    (param: Parser.Param, index): Semantics.Param => {
+      const paramType = filled.params[index];
+      assert(paramType !== undefined, "Expected a type for every parameter");
+      const pattern = analyzeLetOrParamPattern(
+        ctx,
+        param.pattern,
+        paramType,
+        none(),
+      );
+      return { ...param, type: paramType, pattern };
+    },
   );
   const expectedReturnType: Semantics.Type = unwrapSomeOr(returnType, {
     kind: "UnitType",
@@ -243,10 +249,7 @@ export function buildFunctionSignature(
     attributes: decl.attributes.map((attr) => analyzeAttribute(ctx, attr)),
     generics: genericParamNames(decl.generics),
     whereClause: none(),
-    params: analyzedParams.map((param, index) => ({
-      ...param,
-      type: filled.params[index] ?? param.type,
-    })),
+    params,
     returnType: filled.returnType,
   };
   return { signature, expectedReturnType, suppressReturnTypeMismatch };
