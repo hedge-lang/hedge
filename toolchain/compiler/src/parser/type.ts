@@ -1,6 +1,7 @@
+import type { Diagnostic, DiagnosticKind } from "../diagnostics/index.js";
 import { errorDiagnostic } from "../diagnostics/index.js";
 import type { Token } from "../lexer/token.js";
-import { isSome, none, some, type Option } from "../option.js";
+import { isSome, mapSome, none, some, type Option } from "../option.js";
 import { err, isErr, ok } from "../result.js";
 import type {
   ArrayType,
@@ -278,8 +279,7 @@ function isNamedTypeLead(
 /**
  * Parses a path-rooted type at `pos` (an `ident`/`path_sep`/path-keyword
  * token already confirmed by the caller): a bare `NamedType`, one with a
- * `<...>` type-argument list, or a guardrail rejection for `::<...>`/`<...>`
- * lifetime arguments.
+ * `<...>` type-argument list, or a guardrail rejection for `::<...>`.
  */
 function parseNamedTypeWithCloseState(
   tokens: readonly Token[],
@@ -291,18 +291,7 @@ function parseNamedTypeWithCloseState(
   }
   const genericToken = tokens[pathResult.value.next];
   if (genericToken?.kind === "lt") {
-    if (isLifetimeGenericsStart(tokens, pathResult.value.next)) {
-      return err(
-        errorDiagnostic(
-          {
-            kind: "ParseConstructNotSupported",
-            construct: "lifetime arguments",
-          },
-          some(genericToken.span),
-        ),
-      );
-    }
-    const argsResult = parseTypeArgumentList(tokens, pathResult.value.next);
+    const argsResult = parseNamedTypeArguments(tokens, pathResult.value.next);
     if (isErr(argsResult)) {
       return argsResult;
     }
@@ -310,6 +299,7 @@ function parseNamedTypeWithCloseState(
       kind: "NamedType",
       tokenId: pos,
       path: pathResult.value.node,
+      lifetimeArguments: argsResult.value.lifetimeArguments,
       typeArguments: argsResult.value.typeArguments,
     };
     return ok({
@@ -334,6 +324,7 @@ function parseNamedTypeWithCloseState(
     kind: "NamedType",
     tokenId: pos,
     path: pathResult.value.node,
+    lifetimeArguments: [],
     typeArguments: [],
   };
   return ok({
@@ -460,6 +451,10 @@ export interface TypeArgumentListResult {
   readonly cursor: GenericsCursor;
 }
 
+interface NamedTypeArgumentsResult extends TypeArgumentListResult {
+  readonly lifetimeArguments: readonly Lifetime[];
+}
+
 /**
  * Parses a `<...>` type-argument list, `ltPos` at the opening `<` (the
  * caller has already confirmed it's there). Shared by a turbofish
@@ -484,7 +479,97 @@ export function parseTypeArgumentList(
   tokens: readonly Token[],
   ltPos: number,
 ): PR<TypeArgumentListResult> {
+  return parseTypeArgumentsFrom(tokens, ltPos + 1, none());
+}
+
+/** The arguments of a type-position `<...>` list: lifetimes, then types. */
+function parseNamedTypeArguments(
+  tokens: readonly Token[],
+  ltPos: number,
+): PR<NamedTypeArgumentsResult> {
   let cursor = ltPos + 1;
+  const lifetimeArguments: Lifetime[] = [];
+  let separated = true;
+  for (
+    let token = tokens[cursor];
+    separated && token?.kind === "lifetime";
+    token = tokens[cursor]
+  ) {
+    lifetimeArguments.push({
+      kind: "Lifetime",
+      tokenId: cursor,
+      name: token.text,
+    });
+    cursor += 1;
+    separated = tokens[cursor]?.kind === "comma";
+    if (separated) cursor += 1;
+  }
+  if (!separated) {
+    const close = tryCloseAngleList(tokens, cursor, false);
+    if (close.closed) {
+      return ok({
+        lifetimeArguments,
+        typeArguments: [],
+        cursor: close.cursor,
+      });
+    }
+    return err(expectedCommaOrCloseAngle(tokens, cursor));
+  }
+  const result = parseTypeArgumentsFrom(
+    tokens,
+    cursor,
+    some({ kind: "ParseLifetimeArgumentAfterType" }),
+  );
+  if (isErr(result)) {
+    return result;
+  }
+  return ok({ lifetimeArguments, ...result.value });
+}
+
+/** `parseNamedTypeArguments` for a path that may have no `<...>` at all. */
+export function parseOptionalTypeArguments(
+  tokens: readonly Token[],
+  pos: number,
+): PR<NamedTypeArgumentsResult> {
+  if (tokens[pos]?.kind === "lt") {
+    return parseNamedTypeArguments(tokens, pos);
+  }
+  return ok({
+    lifetimeArguments: [],
+    typeArguments: [],
+    cursor: { next: pos, pendingCloseHalf: false },
+  });
+}
+
+function expectedCommaOrCloseAngle(
+  tokens: readonly Token[],
+  pos: number,
+): Diagnostic {
+  const badToken = tokens[pos];
+  return errorDiagnostic(
+    {
+      kind: "ParseExpectedCommaOrCloseAngleInTypeArgs",
+      found: badToken?.kind ?? "end of input",
+    },
+    badToken !== undefined ? some(badToken.span) : none(),
+  );
+}
+
+function lifetimeAfterType(
+  token: Token | undefined,
+  preceding: readonly Type[],
+  diagnostic: Option<DiagnosticKind>,
+): Option<Diagnostic> {
+  if (token?.kind !== "lifetime" || preceding.length === 0) return none();
+  return mapSome(diagnostic, (kind) => errorDiagnostic(kind, some(token.span)));
+}
+
+function parseTypeArgumentsFrom(
+  tokens: readonly Token[],
+  start: number,
+  lateLifetime: Option<DiagnosticKind>,
+): PR<TypeArgumentListResult> {
+  let cursor = start;
   // An empty list (`<>`) still needs the `>>`-aware close check, not a bare
   // `kind === "gt"` peek - `Foo<>>` closes the empty list and an enclosing
   // one off the same `gt_gt` token, exactly like a non-empty list's own
@@ -496,6 +581,10 @@ export function parseTypeArgumentList(
   const typeArguments: Type[] = [];
   let pendingCloseHalf = false;
   for (;;) {
+    const late = lifetimeAfterType(tokens[cursor], typeArguments, lateLifetime);
+    if (isSome(late)) {
+      return err(late.value);
+    }
     const typeResult = parseTypeWithCloseState(tokens, cursor);
     if (isErr(typeResult)) {
       return typeResult;
@@ -517,14 +606,5 @@ export function parseTypeArgumentList(
   if (closeResult.closed) {
     return ok({ typeArguments, cursor: closeResult.cursor });
   }
-  const badToken = tokens[cursor];
-  return err(
-    errorDiagnostic(
-      {
-        kind: "ParseExpectedCommaOrCloseAngleInTypeArgs",
-        found: badToken?.kind ?? "end of input",
-      },
-      badToken !== undefined ? some(badToken.span) : none(),
-    ),
-  );
+  return err(expectedCommaOrCloseAngle(tokens, cursor));
 }

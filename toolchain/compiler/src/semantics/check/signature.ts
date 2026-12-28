@@ -37,6 +37,7 @@ import {
   unwrapSomeOr,
 } from "../../option.js";
 import { typesAgree } from "../type-equality.js";
+import { fillSignatureLifetimes } from "../lifetimes.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
 
@@ -50,6 +51,7 @@ export function syntheticSelfParam(
         kind: "ReferenceType",
         tokenId,
         mutable: receiver.mutable,
+        lifetime: mapSome(receiver.lifetime, (lifetime) => lifetime.name),
         referent: selfBaseType,
       }
     : selfBaseType;
@@ -195,6 +197,7 @@ export function checkFunctionReturnType(
 export function buildFunctionSignature(
   ctx: AnalysisContext,
   decl: Parser.FunctionSignature,
+  selfType: Option<Semantics.Type> = none(),
 ): {
   signature: Semantics.FunctionSignature;
   expectedReturnType: Semantics.Type;
@@ -217,6 +220,11 @@ export function buildFunctionSignature(
     (rt: Parser.Type): Semantics.Type =>
       validateSlice1Type(ctx, rt, rt.tokenId),
   );
+  const filled = fillSignatureLifetimes(
+    decl.receiver,
+    { params: analyzedParams.map((param) => param.type), returnType },
+    selfType,
+  );
   const expectedReturnType: Semantics.Type = unwrapSomeOr(returnType, {
     kind: "UnitType",
     tokenId: decl.tokenId,
@@ -235,8 +243,11 @@ export function buildFunctionSignature(
     attributes: decl.attributes.map((attr) => analyzeAttribute(ctx, attr)),
     generics: genericParamNames(decl.generics),
     whereClause: none(),
-    params: analyzedParams,
-    returnType,
+    params: analyzedParams.map((param, index) => ({
+      ...param,
+      type: filled.params[index] ?? param.type,
+    })),
+    returnType: filled.returnType,
   };
   return { signature, expectedReturnType, suppressReturnTypeMismatch };
 }

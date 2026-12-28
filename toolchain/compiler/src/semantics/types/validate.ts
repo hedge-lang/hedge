@@ -12,7 +12,8 @@ import {
   toMethodReceiver,
 } from "./resolve.js";
 import { resolveAssociatedTypeViaSupertrait } from "../traits/solver.js";
-import { withTypeArguments } from "../substitute.js";
+import { fillSignatureLifetimes } from "../lifetimes.js";
+import { withLifetimeArguments, withTypeArguments } from "../substitute.js";
 import {
   ALREADY_REPORTED,
   bareTypeName,
@@ -47,7 +48,14 @@ import {
   type FoldWidth,
   foldConstExpression,
 } from "../const-eval.js";
-import { type Option, isSome, mapSome, none, some } from "../../option.js";
+import {
+  type Option,
+  isSome,
+  mapSome,
+  none,
+  some,
+  unwrapSomeOr,
+} from "../../option.js";
 import type { DiagnosticKind } from "../../diagnostics/index.js";
 import { assert, assertNever } from "../../assert.js";
 import type * as Parser from "../../parser/ast.js";
@@ -388,11 +396,61 @@ function checkNominalArgCount(
   }
 }
 
+/** How many lifetime parameters the type at `segments` declares; `none` if it
+ * is unknown, so that it is only reported as missing. */
+function declaredLifetimeCount(
+  ctx: AnalysisContext,
+  segments: readonly string[],
+): Option<number> {
+  const [name] = segments;
+  if (segments.length !== 1 || name === undefined) return some(0);
+  if (isDeclaredGenericParam(ctx, name) || isSome(namedTypeToPrimitive(name))) {
+    return some(0);
+  }
+  if (name === "Self") {
+    const self = currentSelfContext(ctx);
+    return self?.kind === "Impl"
+      ? some(lifetimeCount(self.targetType))
+      : some(0);
+  }
+  const type = lookupStructOrEnumType(ctx, name);
+  return type === undefined ? none() : some(lifetimeCount(type));
+}
+
+function lifetimeCount(type: Semantics.Type): number {
+  return type.kind === "StructType" || type.kind === "EnumType"
+    ? type.lifetimeArguments.length
+    : 0;
+}
+
+function checkLifetimeArgCount(
+  ctx: AnalysisContext,
+  type: Parser.NamedType,
+  tokenId: number,
+): void {
+  const supplied = type.lifetimeArguments.length;
+  if (supplied === 0) return;
+  const declared = declaredLifetimeCount(ctx, type.path.segments);
+  if (isSome(declared) && declared.value !== supplied) {
+    emitError(
+      ctx,
+      {
+        kind: "SemLifetimeArgCountMismatch",
+        name: type.path.segments.join("::"),
+        declared: declared.value,
+        supplied,
+      },
+      tokenId,
+    );
+  }
+}
+
 function validateNamedType(
   ctx: AnalysisContext,
   type: Parser.NamedType,
   tokenId: number,
 ): Semantics.Type {
+  checkLifetimeArgCount(ctx, type, tokenId);
   if (type.path.segments.length === 2) {
     return validateProjectionType(ctx, type, tokenId);
   }
@@ -448,7 +506,10 @@ function validateNamedType(
             suppliedTypeArguments,
             tokenId,
           );
-    return withTypeArguments(resolved, typeArguments);
+    return withLifetimeArguments(
+      withTypeArguments(resolved, typeArguments),
+      type.lifetimeArguments,
+    );
   }
   return emitError(ctx, { kind: "SemCannotFindType", name }, tokenId);
 }
@@ -504,6 +565,7 @@ function validateReferenceToArrayType(
         kind: "ReferenceType",
         tokenId,
         mutable: type.mutable,
+        lifetime: mapSome(type.lifetime, (lifetime) => lifetime.name),
         referent: { kind: "ArrayType", elementType, length: length.value },
       }
     : ALREADY_REPORTED;
@@ -527,6 +589,7 @@ export function validateSlice1Type(
         kind: "ReferenceType",
         tokenId,
         mutable: type.mutable,
+        lifetime: mapSome(type.lifetime, (lifetime) => lifetime.name),
         referent: validateSlice1Type(ctx, type.referent, type.referent.tokenId),
       };
     }
@@ -1094,18 +1157,21 @@ export function fnSignatureType(
   pushGenericParams(ctx, signature.generics, signature.whereClause);
   validateGenericParamBounds(ctx, signature.generics, signature.whereClause);
   validateGenericParamDefaults(ctx, signature.generics);
-  const type: Semantics.FunctionType = {
-    kind: "FunctionType",
+  const filled = fillSignatureLifetimes(signature.receiver, {
     params: signature.params.map((p) =>
       resolveSlice1Type(ctx, p.type, p.type.tokenId),
     ),
-    returnType: isSome(signature.returnType)
-      ? resolveSlice1Type(
-          ctx,
-          signature.returnType.value,
-          signature.returnType.value.tokenId,
-        )
-      : { kind: "UnitType", tokenId: signature.tokenId },
+    returnType: mapSome(signature.returnType, (returnType) =>
+      resolveSlice1Type(ctx, returnType, returnType.tokenId),
+    ),
+  });
+  const type: Semantics.FunctionType = {
+    kind: "FunctionType",
+    params: filled.params,
+    returnType: unwrapSomeOr(filled.returnType, {
+      kind: "UnitType",
+      tokenId: signature.tokenId,
+    }),
     paramsArePlaceholder: false,
     genericParams: genericParamNames(signature.generics),
     genericParamBounds: resolveBoundNames(

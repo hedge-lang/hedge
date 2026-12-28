@@ -1,3 +1,5 @@
+import { some } from "../option.js";
+import { none } from "../option.js";
 import { isNominalType } from "./names.js";
 import type {
   GenericBinding,
@@ -8,6 +10,7 @@ import type {
 import type { TargetArgSlot } from "./facts.js";
 import { assertNever } from "../assert.js";
 import type * as Semantics from "./ast.js";
+import type * as Parser from "../parser/ast.js";
 
 /** Attaches a resolved type-argument list to a struct/enum's own type,
  * leaving any other `Semantics.Type` kind untouched. */
@@ -17,6 +20,19 @@ export function withTypeArguments(
 ): Semantics.Type {
   return type.kind === "StructType" || type.kind === "EnumType"
     ? { ...type, typeArguments }
+    : type;
+}
+
+export function withLifetimeArguments(
+  type: Semantics.Type,
+  written: readonly Parser.Lifetime[],
+): Semantics.Type {
+  if (written.length === 0) return type;
+  return type.kind === "StructType" || type.kind === "EnumType"
+    ? {
+        ...type,
+        lifetimeArguments: written.map((lifetime) => some(lifetime.name)),
+      }
     : type;
 }
 
@@ -125,6 +141,7 @@ export function resolveTargetArgSlotType(
       return {
         kind: slot.nominalKind,
         name: slot.name,
+        lifetimeArguments: [],
         typeArguments: slot.typeArguments.map((s) =>
           resolveTargetArgSlotType(s, bindings, tokenId),
         ),
@@ -144,6 +161,7 @@ export function resolveTargetArgSlotType(
         kind: "ReferenceType",
         tokenId,
         mutable: slot.mutable,
+        lifetime: none(),
         referent: resolveTargetArgSlotType(slot.referent, bindings, tokenId),
       };
     default:

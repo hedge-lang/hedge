@@ -116,6 +116,7 @@ export type DiagnosticKind =
       readonly kind: "ParseExpectedCommaOrCloseAngleInTypeArgs";
       readonly found: string;
     }
+  | { readonly kind: "ParseLifetimeArgumentAfterType" }
   | {
       readonly kind: "ParseExpectedNumericLiteralAfterMinusInPattern";
       readonly found: string;
@@ -536,6 +537,12 @@ export type DiagnosticKind =
       readonly declared: number;
       readonly supplied: number;
     }
+  | {
+      readonly kind: "SemLifetimeArgCountMismatch";
+      readonly name: string;
+      readonly declared: number;
+      readonly supplied: number;
+    }
   | { readonly kind: "SemNonExhaustivePatterns"; readonly missing: string }
   | { readonly kind: "SemUnreachablePattern" }
   | {
@@ -715,6 +722,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["ParseExpectedTraitBodyItem", "HEDGE-PARSE-001"],
   ["ParseExpectedSemiOrCloseBracketInArrayType", "HEDGE-PARSE-001"],
   ["ParseExpectedCommaOrCloseAngleInTypeArgs", "HEDGE-PARSE-001"],
+  ["ParseLifetimeArgumentAfterType", "HEDGE-PARSE-001"],
   ["ParseExpectedNumericLiteralAfterMinusInPattern", "HEDGE-PARSE-001"],
   ["ParseExpectedLiteralAfterRangeInPattern", "HEDGE-PARSE-001"],
   ["ParseExpectedCommaOrParenInParens", "HEDGE-PARSE-001"],
@@ -878,6 +886,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemTurbofishArgCountMismatch", "HEDGE-TYPE-011"],
   ["SemTraitArgCountMismatch", "HEDGE-TYPE-017"],
   ["SemTypeArgCountMismatch", "HEDGE-TYPE-018"],
+  ["SemLifetimeArgCountMismatch", "HEDGE-TYPE-018"],
   ["SemNonExhaustivePatterns", "HEDGE-PATTERN-002"],
   ["SemUnreachablePattern", "HEDGE-PATTERN-003"],
   ["SemOrPatternInconsistentNames", "HEDGE-PATTERN-004"],

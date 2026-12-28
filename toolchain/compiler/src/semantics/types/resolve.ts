@@ -1,4 +1,8 @@
-import { bindingOrDefault, withTypeArguments } from "../substitute.js";
+import {
+  bindingOrDefault,
+  withLifetimeArguments,
+  withTypeArguments,
+} from "../substitute.js";
 import {
   REPORTED_LATER,
   bareTypeName,
@@ -605,7 +609,10 @@ function resolveDeclaredType(
           suppliedTypeArguments,
           fallbackTokenId,
         );
-  return withTypeArguments(resolved, typeArguments);
+  return withLifetimeArguments(
+    withTypeArguments(resolved, typeArguments),
+    type.lifetimeArguments,
+  );
 }
 
 /**
@@ -660,6 +667,7 @@ function resolveReferenceType(
     kind: "ReferenceType",
     tokenId: fallbackTokenId,
     mutable: type.mutable,
+    lifetime: mapSome(type.lifetime, (lifetime) => lifetime.name),
     referent: resolveSlice1Type(ctx, type.referent, type.referent.tokenId),
   };
 }

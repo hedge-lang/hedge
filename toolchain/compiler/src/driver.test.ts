@@ -2924,7 +2924,6 @@ describe("a rejected construct is named without an internal roadmap slice", (): 
     ["fn f(x: (i32, i32)) {}", "tuple types are not yet supported"],
     ["fn f(x: [i32]) {}", "slice types (`[T]`) are not yet supported"],
     ["fn f(x: !) {}", "the never type (`!`) is not yet supported"],
-    ["let x: Vec<'a> = v;", "lifetime arguments are not yet supported"],
     ["async fn f() {}", "`async` is not yet supported"],
     ["export fn f() {}", "`export` declarations are not yet supported"],
     ["extern fn f() {}", "`extern` declarations are not yet supported"],

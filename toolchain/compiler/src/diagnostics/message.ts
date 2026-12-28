@@ -81,6 +81,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `expected ';' or ']' in array type, found "${kind.found}"`;
     case "ParseExpectedCommaOrCloseAngleInTypeArgs":
       return `expected ',' or '>' in type argument list, found "${kind.found}"`;
+    case "ParseLifetimeArgumentAfterType":
+      return "lifetime arguments must come before type arguments";
     case "ParseExpectedNumericLiteralAfterMinusInPattern":
       return `Expected a numeric literal after "-" in a pattern, found ${kind.found}`;
     case "ParseExpectedLiteralAfterRangeInPattern":
@@ -420,6 +422,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `trait \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${kind.supplied} ${kind.supplied === 1 ? "was" : "were"} supplied`;
     case "SemTypeArgCountMismatch":
       return `type \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${kind.supplied} ${kind.supplied === 1 ? "was" : "were"} supplied`;
+    case "SemLifetimeArgCountMismatch":
+      return `type \`${kind.name}\` declares ${kind.declared} lifetime parameter(s), but ${kind.supplied} ${kind.supplied === 1 ? "was" : "were"} supplied`;
     case "SemNonExhaustivePatterns":
       return `non-exhaustive patterns: \`${kind.missing}\` not covered`;
     case "SemUnreachablePattern":

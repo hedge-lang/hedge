@@ -131,6 +131,8 @@ export interface Receiver extends AstNode {
   readonly kind: "Receiver";
   readonly byRef: boolean;
   readonly mutable: boolean;
+  /** Synthesized by lifetime elision for a `byRef` receiver. */
+  readonly lifetime: Option<Lifetime>;
 }
 
 /** A function signature with no implementation - `fn f(&self) -> i32;`. */
@@ -521,6 +523,7 @@ export type Type = NamedType | UnitType | ReferenceType | ArrayType | DynType;
 export interface NamedType extends AstNode {
   readonly kind: "NamedType";
   readonly path: Path;
+  readonly lifetimeArguments: readonly Lifetime[];
   readonly typeArguments: readonly Type[];
 }
 

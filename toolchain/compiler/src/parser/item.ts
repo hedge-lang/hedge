@@ -70,7 +70,7 @@ import {
 import {
   parsePathTraitBound,
   parseType,
-  parseTypeArgumentList,
+  parseOptionalTypeArguments,
   parseTypeWithCloseState,
 } from "./type.js";
 
@@ -190,7 +190,7 @@ function parseReceiver(
   }
 
   return some({
-    node: { kind: "Receiver", tokenId: pos, byRef, mutable },
+    node: { kind: "Receiver", tokenId: pos, byRef, mutable, lifetime: none() },
     next: afterMut + 1,
   });
 }
@@ -1768,19 +1768,11 @@ function parsePathLedImplTarget(
   if (isErr(pathResult)) {
     return pathResult;
   }
-  let cursor: GenericsCursor = {
-    next: pathResult.value.next,
-    pendingCloseHalf: false,
-  };
-  let typeArguments: readonly Type[] = [];
-  if (tokens[cursor.next]?.kind === "lt") {
-    const argsResult = parseTypeArgumentList(tokens, cursor.next);
-    if (isErr(argsResult)) {
-      return argsResult;
-    }
-    typeArguments = argsResult.value.typeArguments;
-    cursor = argsResult.value.cursor;
+  const headResult = parseOptionalTypeArguments(tokens, pathResult.value.next);
+  if (isErr(headResult)) {
+    return headResult;
   }
+  const { lifetimeArguments, typeArguments, cursor } = headResult.value;
 
   const forToken = tokens[cursor.next];
   if (
@@ -1788,6 +1780,18 @@ function parsePathLedImplTarget(
     forToken?.kind === "keyword" &&
     forToken.text === "for"
   ) {
+    const lifetime = lifetimeArguments[0];
+    if (lifetime !== undefined) {
+      return err(
+        errorDiagnostic(
+          {
+            kind: "ParseConstructNotSupported",
+            construct: "lifetime arguments",
+          },
+          spanAt(tokens, lifetime.tokenId),
+        ),
+      );
+    }
     const typeResult = parseType(tokens, cursor.next + 1);
     if (isErr(typeResult)) {
       return typeResult;
@@ -1825,6 +1829,7 @@ function parsePathLedImplTarget(
       kind: "NamedType",
       tokenId: pathStart,
       path: pathResult.value.node,
+      lifetimeArguments,
       typeArguments,
     },
     next,

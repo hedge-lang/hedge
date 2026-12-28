@@ -18,9 +18,12 @@ rules:
 
 1. Each unannotated reference parameter is given its own lifetime.
 2. If there is exactly one reference parameter, its lifetime is given to every
-   reference in the return type.
+   reference in the return type. A struct or enum in the return type that leaves
+   off its lifetime arguments takes a parameter's lifetime only if exactly one
+   parameter borrows; a reference borrows, and so does a struct or enum with a
+   lifetime parameter.
 3. In a method, a `&self` or `&mut self` receiver's lifetime is given to every
-   reference in the return type.
+   reference in the return type, ahead of rule 2.
 
 ```hedge
 fn first(s: &str) -> &str        // rule 2: the result borrows s

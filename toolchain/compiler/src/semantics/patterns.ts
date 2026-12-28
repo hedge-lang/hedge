@@ -237,6 +237,7 @@ function effectiveBindingType(
           kind: "ReferenceType",
           tokenId,
           mutable: mode === "mut",
+          lifetime: none(),
           referent: fieldType,
         };
   return { type, localMutable: byRef ? false : mutable };

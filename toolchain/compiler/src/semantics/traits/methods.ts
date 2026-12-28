@@ -180,14 +180,14 @@ function structuralFrame(
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Struct") continue;
     if (lookupStruct(ctx, name)?.name.tokenId === tokenId) continue;
-    const type = structTypeOf(name, tokenId);
+    const type = structTypeOf(name, tokenId, item.generics);
     frame.types.set(name, structPlaceholder(item, type));
   }
   for (const [name, tokenId] of scope.enums) {
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Enum") continue;
     if (lookupEnum(ctx, name)?.name.tokenId === tokenId) continue;
-    const type = enumTypeOf(name, tokenId);
+    const type = enumTypeOf(name, tokenId, item.generics);
     frame.enums.set(name, enumPlaceholder(item, type));
   }
   for (const [name, tokenId] of scope.traits) frame.traits.set(name, tokenId);

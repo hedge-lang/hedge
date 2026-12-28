@@ -168,16 +168,14 @@ describe("parseType - generic type arguments", (): void => {
     expect(result.value.next).toBe(tokens.length - 1);
   });
 
-  it("still produces the lifetime guardrail diagnostic for Ref<'a, T>", (): void => {
+  it("keeps the lifetime and type arguments of Ref<'a, T> apart", (): void => {
     const { tokens } = tokenize("Ref<'a, T>");
-    const lt = tokens.find((t) => t.kind === "lt");
-    assert(lt !== undefined, "Expected to find a lt token");
     const result = parseType(tokens, 0);
-    assert(isErr(result), "Expected an error result");
-    expect(messageOf(result.error)).toBe(
-      "lifetime arguments are not yet supported",
-    );
-    expect(result.error.span).toEqual(some(lt.span));
+    assert(!isErr(result), "Expected a successful parse");
+    expect(result.value.node).toMatchObject({
+      lifetimeArguments: [{ name: "a" }],
+      typeArguments: [{ path: { segments: ["T"] } }],
+    });
   });
 
   it("parses Foo<Bar<Baz<T>>>, splitting the trailing >>> across all three nesting levels", (): void => {

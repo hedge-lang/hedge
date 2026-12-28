@@ -1,0 +1,12 @@
+[
+  {
+    "code": "HEDGE-TYPE-018",
+    "kind": {
+      "kind": "SemLifetimeArgCountMismatch",
+      "name": "Cursor",
+      "declared": 1,
+      "supplied": 2
+    },
+    "relatedSpans": []
+  }
+]

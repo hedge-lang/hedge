@@ -220,7 +220,7 @@ function analyzeMethodItem(
   );
   pushGenericParams(ctx, merged.generics, merged.whereClause);
   const { signature, expectedReturnType, suppressReturnTypeMismatch } =
-    buildFunctionSignature(ctx, sig);
+    buildFunctionSignature(ctx, sig, some(selfBaseType));
   const selfParam = isSome(sig.receiver)
     ? syntheticSelfParam(sig.receiver.value, selfBaseType, sig.tokenId)
     : undefined;
@@ -1295,6 +1295,7 @@ function analyzeReferenceExpression(
       kind: "ReferenceType",
       tokenId: expression.tokenId,
       mutable: expression.mutable,
+      lifetime: none(),
       referent: getType(operand),
     },
   };
