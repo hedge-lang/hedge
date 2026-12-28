@@ -231,7 +231,7 @@ export function buildFunctionSignature(
       return { ...param, type: paramType, pattern };
     },
   );
-  const expectedReturnType: Semantics.Type = unwrapSomeOr(returnType, {
+  const expectedReturnType: Semantics.Type = unwrapSomeOr(filled.returnType, {
     kind: "UnitType",
     tokenId: decl.tokenId,
   });

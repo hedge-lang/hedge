@@ -269,4 +269,33 @@ describe("lifetimes in semantic types", (): void => {
       ),
     ).toEqual(["S<1>", "S<1>", "S<1>"]);
   });
+
+  it.each([
+    {
+      owner: "Impl",
+      source:
+        "struct C<'a> { s: &'a i32 } struct F {} impl F { fn make(x: &i32) -> C { C { s: x } } }",
+    },
+    {
+      owner: "Trait",
+      source: "struct C<'a> { s: &'a i32 } trait T { fn make(x: &i32) -> C; }",
+    },
+  ])("records what a method's result borrows from in its $owner", (row) => {
+    const { program } = analyzeSource(row.source);
+    const owner = program.items.find((item) => item.kind === row.owner);
+    assert(
+      owner?.kind === "Impl" || owner?.kind === "Trait",
+      "Expected an impl or a trait",
+    );
+    const [method] =
+      owner.kind === "Impl" ? owner.resolvedMethods : owner.methods;
+    assert(method !== undefined, "Expected a method");
+    const seen: string[] = [];
+
+    expect(
+      [...method.params, method.returnType].map((type) =>
+        renderType(type, seen),
+      ),
+    ).toEqual(["&1 i32", "S<1>"]);
+  });
 });
