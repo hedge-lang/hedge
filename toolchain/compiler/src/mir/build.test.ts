@@ -2204,3 +2204,13 @@ describe("lowering programs found in review", (): void => {
     ).toContain("    check _1[_2] ->");
   });
 });
+
+describe("lowering programs raised in review comments", (): void => {
+  it("stores unit for control flow used as a value", (): void => {
+    const lowered = bodyOfF(
+      `fn f() { let u = if true {} else {}; let w = {}; }`,
+    );
+    expect(lowered).toContain(`_1 = const ()`);
+    expect(lowered).toContain(`_2 = const ()`);
+  });
+});

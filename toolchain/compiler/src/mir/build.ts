@@ -550,12 +550,36 @@ function evaluate(
   return construct(expression.path.segments.join("::"), { kind: "Unit" });
 }
 
+/** Whether `expression` only runs, leaving unit to be stored for it. */
+function yieldsOnlyUnit(expression: Semantics.Expression): boolean {
+  if (
+    expression.kind === "AssignExpression" ||
+    expression.kind === "CompoundAssignExpression"
+  ) {
+    return true;
+  }
+  if (expression.type.kind !== "UnitType") return false;
+  return (
+    expression.kind === "IfExpression" ||
+    expression.kind === "MatchExpression" ||
+    expression.kind === "Block"
+  );
+}
+
 /** Stores the value of `expression` in `place`. */
 function lowerInto(
   builder: Builder,
   place: Place,
   expression: Semantics.Expression,
 ): void {
+  if (yieldsOnlyUnit(expression)) {
+    lowerDiscarded(builder, expression);
+    // A function's unit result is never read back.
+    if (place.local === RETURN_LOCAL) return;
+    const unit: Operand = { kind: "Const", value: "()" };
+    store(builder, place, expression.tokenId, use(unit, false));
+    return;
+  }
   if (expression.kind === "IfExpression") {
     lowerIf(builder, some(place), expression);
     return;
@@ -566,15 +590,6 @@ function lowerInto(
   }
   if (expression.kind === "Block") {
     lowerBlock(builder, some(place), expression);
-    return;
-  }
-  if (
-    expression.kind === "AssignExpression" ||
-    expression.kind === "CompoundAssignExpression"
-  ) {
-    lowerDiscarded(builder, expression);
-    const unit: Operand = { kind: "Const", value: "()" };
-    store(builder, place, expression.tokenId, use(unit, false));
     return;
   }
   if (isShortCircuit(expression)) {
