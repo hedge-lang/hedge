@@ -2259,4 +2259,20 @@ describe("lowering programs raised in review comments", (): void => {
     );
     expect(lowered).toContain(`&(*_3)`);
   });
+  it("calls the impl of an operator applied to references", (): void => {
+    const lowered = bodyOfF(
+      `struct Pt { x: i32 } trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; } impl Add for Pt { type Output = Pt; fn add(self, o: Pt) -> Pt { o } } fn f(a: &Pt, b: &Pt) { let c = a + b; }`,
+    );
+    expect(lowered).toContain(`call Pt::add(copy _1, copy _2) ->`);
+    expect(
+      bodyOfF(
+        "struct Pt { x: i32 } trait Neg { type Output; fn neg(self) -> Self::Output; } impl Neg for Pt { type Output = Pt; fn neg(self) -> Pt { self } } fn f(a: &Pt) { let c = -a; }",
+      ),
+    ).toContain("call Pt::neg(copy _1) ->");
+    expect(
+      bodyOfF(
+        "struct Pt { x: i32 } trait AddAssign<Rhs = Self> { fn add_assign(&mut self, rhs: Rhs); } impl AddAssign for Pt { fn add_assign(&mut self, o: Pt) {} } fn f(mut a: &mut Pt, b: Pt) { a += b; }",
+      ),
+    ).toMatch(/&mut \(\*_1\)[\s\S]*call Pt::add_assign\(/);
+  });
 });

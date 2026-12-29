@@ -442,10 +442,9 @@ function evaluateBinary(
     readBefore(builder, first, right, left),
     lowerOperand(builder, right),
   ];
-  if (callsImpl(left.type)) {
-    const callee = named(
-      `${describeType(left.type)}::${operator.toLowerCase()}`,
-    );
+  const owner = referent(left.type);
+  if (callsImpl(owner)) {
+    const callee = named(`${describeType(owner)}::${operator.toLowerCase()}`);
     return { kind: "Call", callee, arguments: sides };
   }
   const value: Rvalue = {
@@ -465,8 +464,9 @@ function evaluateUnary(
   const { operator } = expression;
   const { type } = expression.operand;
   const operand = lowerOperand(builder, expression.operand);
-  if (callsImpl(type)) {
-    const callee = named(`${describeType(type)}::${operator.toLowerCase()}`);
+  const owner = referent(type);
+  if (callsImpl(owner)) {
+    const callee = named(`${describeType(owner)}::${operator.toLowerCase()}`);
     return { kind: "Call", callee, arguments: [operand] };
   }
   const value: Rvalue = { kind: "Unary", operator, operand };
@@ -822,15 +822,20 @@ function lowerAssignCall(
   expression: Semantics.CompoundAssignExpression,
 ): void {
   const { lhs, rhs, tokenId } = expression;
-  const place = lowerTarget(builder, lhs, tokenId, rhs);
+  const written = lowerTarget(builder, lhs, tokenId, rhs);
+  const base = throughReferences(written, lhs.type);
+  let place = base.place;
+  if (runsCode(builder, rhs)) {
+    place = pin(builder, place, innermostReference(lhs.type), tokenId);
+  }
   const unit: Semantics.Type = { kind: "UnitType", tokenId };
   const destination = localPlace(declareTemporary(builder, unit));
   const right = readApart(builder, lowerOperand(builder, rhs), place, rhs);
-  const target = borrow(builder, place, lhs.type, true, tokenId);
+  const target = borrow(builder, place, base.type, true, tokenId);
   const method = `${expression.operator.slice(0, -6).toLowerCase()}_assign`;
   store(builder, destination, tokenId, {
     kind: "Call",
-    callee: named(`${describeType(lhs.type)}::${method}`),
+    callee: named(`${describeType(base.type)}::${method}`),
     arguments: [target, right],
   });
 }
@@ -839,7 +844,7 @@ function lowerCompoundAssign(
   builder: Builder,
   expression: Semantics.CompoundAssignExpression,
 ): void {
-  if (callsImpl(expression.lhs.type)) {
+  if (callsImpl(referent(expression.lhs.type))) {
     lowerAssignCall(builder, expression);
     return;
   }
