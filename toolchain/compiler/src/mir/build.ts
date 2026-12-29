@@ -48,6 +48,7 @@ import {
   store,
   endTemporaries,
   endLocals,
+  rank,
   finishBlocks,
   type Label,
   type Builder,
@@ -925,6 +926,7 @@ function localOf(
   const local = builder.locals.length;
   builder.locals.push({ name: some(binding.name), type: binding.type });
   builder.scope.push(local);
+  rank(builder, local);
   if (binding.mutable) builder.reassignable.add(local);
   name.local = some(local);
   return local;
@@ -1289,10 +1291,16 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     return;
   }
   const initializer = statement.initializer.value;
+  // What the statement binds outlives its temporaries.
+  const started = builder.ranked++;
   if (!isPlainBinding(statement.pattern)) {
+    const mark = builder.scope.length;
     const place = lowerPlace(builder, initializer);
     checkIndexes(builder, place, statement.tokenId);
     destructure(builder, statement.pattern, place, initializer.type);
+    for (const local of builder.scope.slice(mark)) {
+      builder.ranks.set(local, started);
+    }
     return;
   }
   // The name is bound after the initializer, which may read what it shadows.
@@ -1300,11 +1308,13 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     const local = allocateBinding(builder, statement.pattern);
     lowerInto(builder, localPlace(local), initializer);
     bind(builder, statement.pattern, local);
+    builder.ranks.set(local, started);
     return;
   }
   const value = evaluate(builder, initializer);
   const local = allocateBinding(builder, statement.pattern);
   bind(builder, statement.pattern, local);
+  builder.ranks.set(local, started);
   store(builder, localPlace(local), statement.tokenId, value);
 }
 
@@ -1365,6 +1375,7 @@ function lowerParameters(
     const local = builder.locals.length;
     builder.locals.push({ name: none(), type });
     builder.scope.push(local);
+    rank(builder, local);
     patterned.push([param, local]);
   }
   for (const [param, local] of patterned) {
@@ -1398,6 +1409,8 @@ function lowerFunction(
     statements: [],
     scope: [],
     temporaries: [],
+    ranks: new Map(),
+    ranked: 0,
   };
   lowerParameters(builder, fn.signature.params);
   // The parameters end with the body's own bindings.

@@ -92,6 +92,9 @@ export interface Builder {
   readonly scope: LocalId[];
   /** Temporaries of the open statements. */
   readonly temporaries: LocalId[];
+  /** When each local takes its place in cleanup: a higher one goes first. */
+  readonly ranks: Map<LocalId, number>;
+  ranked: number;
 }
 
 /** An expression whose operands are evaluated, ready to be stored. */
@@ -134,6 +137,11 @@ export function bind(
   builder.localsByBinding.set(pattern.name.tokenId, local);
   if (pattern.mutable) builder.reassignable.add(local);
   builder.scope.push(local);
+  rank(builder, local);
+}
+
+export function rank(builder: Builder, local: LocalId): void {
+  builder.ranks.set(local, builder.ranked++);
 }
 
 export function declareTemporary(
@@ -143,6 +151,7 @@ export function declareTemporary(
   const local = builder.locals.length;
   builder.locals.push({ name: none(), type });
   builder.temporaries.push(local);
+  rank(builder, local);
   return local;
 }
 
@@ -265,14 +274,17 @@ function needsDropping(builder: Builder, local: LocalId): boolean {
   return builder.needsDrop(declared.type);
 }
 
-/** `locals` as cleanup meets them. A later local was declared later, or is a
- * temporary that ends before the binding it initializes. */
+/** `locals` as cleanup meets them. The names of one pattern share a rank, and
+ * go in reverse. */
 function outstanding(
   builder: Builder,
   locals: Iterable<LocalId>,
 ): Outstanding[] {
   return [...locals]
-    .sort((left, right) => right - left)
+    .sort((left, right) => {
+      const ranked = (local: LocalId): number => builder.ranks.get(local) ?? -1;
+      return ranked(right) - ranked(left) || right - left;
+    })
     .map((local) => ({ local, drops: needsDropping(builder, local) }));
 }
 

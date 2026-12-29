@@ -31,6 +31,24 @@ function bodyOfF(source: string): string {
   return verified(body);
 }
 
+/** The locals dropped on the way out if the first drop of `local` throws. */
+function unwoundFrom(dump: string, local: number): string[] {
+  const blocks = new Map<string, string>();
+  for (const block of dump.split(/\n {2}(?=bb\d+:)/)) {
+    blocks.set(block.slice(0, block.indexOf(":")), block);
+  }
+  const thrown = new RegExp(`drop _${local} -> bb\\d+, unwind (bb\\d+)`);
+  let at = thrown.exec(dump)?.[1];
+  const dropped: string[] = [];
+  while (at !== undefined) {
+    const block: string = blocks.get(at) ?? "";
+    const drop = /drop (_\d+) -> (bb\d+)/.exec(block);
+    if (drop?.[1] !== undefined) dropped.push(drop[1]);
+    at = drop?.[2] ?? /goto -> (bb\d+)/.exec(block)?.[1];
+  }
+  return dropped;
+}
+
 describe("lowering a function to MIR", (): void => {
   it("lowers a straight-line function to assignments into locals", (): void => {
     expect(
@@ -2540,5 +2558,18 @@ describe("lowering programs raised in a third review", (): void => {
         `struct S { v: Nope } fn f(s: S) { match s.v { [a, ..r] => {} } }`,
       ),
     ).toEqual({ errors: 1, lowered: ["f"] });
+  });
+  it("ends a statement's temporaries before the name it binds when unwinding", (): void => {
+    const lowered = bodyOfF(
+      `trait Drop { fn drop(&mut self); } struct D {} impl Drop for D { fn drop(&mut self) {} } fn make() -> D { D {} } fn build(a: D, b: D) -> D { D {} } fn f() { let x = build(make(), make()); }`,
+    );
+    const second = /_(\d+) = call make\(\)[\s\S]*_(\d+) = call make\(\)/.exec(
+      lowered,
+    );
+    const bound = /_(\d+) = call build\(/.exec(lowered);
+    expect(unwoundFrom(lowered, Number(second?.[2]))).toEqual([
+      `_${second?.[1]}`,
+      `_${bound?.[1]}`,
+    ]);
   });
 });
