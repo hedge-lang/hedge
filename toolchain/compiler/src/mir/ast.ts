@@ -1,0 +1,199 @@
+import type { Option } from "../option.js";
+import type * as Semantics from "../semantics/ast.js";
+
+/** A local's position in its body's `locals`. */
+export type LocalId = number;
+
+/** The local holding a body's result. Parameters follow it. */
+export const RETURN_LOCAL: LocalId = 0;
+
+export interface Local {
+  /** `none()` for the result and for temporaries. */
+  readonly name: Option<string>;
+  readonly type: Semantics.Type;
+}
+
+export type Projection =
+  | { readonly kind: "Field"; readonly name: string }
+  | { readonly kind: "Deref" }
+  /** The payload of an enum known to be this variant. */
+  | { readonly kind: "Variant"; readonly name: string }
+  /** The elements of a fixed-length array from `start` up to `end`. */
+  | { readonly kind: "Range"; readonly start: number; readonly end: number }
+  /** A constant index of a fixed-length array, in bounds by construction. */
+  | { readonly kind: "Element"; readonly position: number }
+  /** A computed index, held in a local. */
+  | { readonly kind: "Index"; readonly index: LocalId };
+
+export interface Place {
+  readonly local: LocalId;
+  /** Applied outward from the local. */
+  readonly projections: readonly Projection[];
+}
+
+export type Operand =
+  | { readonly kind: "Copy"; readonly place: Place }
+  | { readonly kind: "Move"; readonly place: Place }
+  | { readonly kind: "Const"; readonly value: string };
+
+export type BinaryOperator = Semantics.BinaryExpression["operator"];
+
+/** What a constructed struct or enum variant holds. */
+export type Fields =
+  | { readonly kind: "Unit" }
+  | { readonly kind: "Tuple"; readonly operands: readonly Operand[] }
+  | { readonly kind: "Record"; readonly fields: readonly NamedOperand[] };
+
+export interface NamedOperand {
+  readonly name: string;
+  readonly operand: Operand;
+}
+
+/** The comparisons answered by looking at what `partial_cmp` returned. */
+export type OrderingOperator = "Lt" | "Gt" | "Le" | "Ge";
+
+export interface RangeValue {
+  readonly kind: "Range";
+  readonly start: Option<Operand>;
+  readonly end: Option<Operand>;
+  readonly inclusive: boolean;
+}
+
+export type Rvalue =
+  | {
+      readonly kind: "OrderingTest";
+      readonly operator: OrderingOperator;
+      readonly operand: Operand;
+    }
+  | {
+      readonly kind: "Construct";
+      /** The struct, or the enum and variant. */
+      readonly path: string;
+      readonly fields: Fields;
+    }
+  | { readonly kind: "Array"; readonly elements: readonly Operand[] }
+  | { readonly kind: "Tuple"; readonly elements: readonly Operand[] }
+  | RangeValue
+  | {
+      readonly kind: "Repeat";
+      readonly value: Operand;
+      readonly count: number;
+    }
+  | {
+      readonly kind: "Unary";
+      readonly operator: Semantics.UnaryExpression["operator"];
+      readonly operand: Operand;
+    }
+  | { readonly kind: "Use"; readonly operand: Operand }
+  | {
+      readonly kind: "Ref";
+      readonly mutable: boolean;
+      readonly place: Place;
+    }
+  | {
+      readonly kind: "Binary";
+      readonly operator: BinaryOperator;
+      readonly left: Operand;
+      readonly right: Operand;
+    };
+
+export type Statement =
+  | {
+      readonly kind: "Assign";
+      readonly tokenId: number;
+      readonly place: Place;
+      readonly value: Rvalue;
+    }
+  | {
+      readonly kind: "ScopeEnd";
+      readonly tokenId: number;
+      readonly local: LocalId;
+    };
+
+/** A position in a body's `blocks`. */
+type BlockId = number;
+
+/** Work that can throw, so it has to end its block. */
+export type Operation =
+  /** Releases what `place` holds, if it still holds it. */
+  | { readonly kind: "Drop"; readonly tokenId: number; readonly place: Place }
+  /** Stores `value` in `place` and releases what was there, if anything. */
+  | {
+      readonly kind: "Replace";
+      readonly tokenId: number;
+      readonly place: Place;
+      readonly value: Operand;
+    }
+  /** Throws unless every computed index of `place` is in bounds. */
+  | { readonly kind: "Check"; readonly tokenId: number; readonly place: Place }
+  | {
+      readonly kind: "Assign";
+      readonly tokenId: number;
+      readonly place: Place;
+      readonly value: Rvalue;
+    }
+  | {
+      readonly kind: "Call";
+      readonly tokenId: number;
+      readonly destination: Place;
+      /** A constant naming a function, or a value holding one. */
+      readonly callee: Operand;
+      readonly arguments: readonly Operand[];
+    };
+
+/** A question a pattern asks of a place. */
+export type PatternTest =
+  | { readonly kind: "Variant"; readonly name: string }
+  | {
+      readonly kind: "Compare";
+      readonly operator: "Eq" | "Ge" | "Le";
+      readonly value: string;
+    };
+
+export type Terminator =
+  | {
+      readonly kind: "Test";
+      readonly tokenId: number;
+      readonly place: Place;
+      readonly test: PatternTest;
+      readonly whenTrue: BlockId;
+      readonly whenFalse: BlockId;
+    }
+  | { readonly kind: "Return"; readonly tokenId: number }
+  /** Carries a thrown error on to the caller. */
+  | { readonly kind: "Resume"; readonly tokenId: number }
+  | {
+      readonly kind: "Goto";
+      readonly tokenId: number;
+      readonly target: BlockId;
+    }
+  | {
+      readonly kind: "Branch";
+      readonly tokenId: number;
+      readonly condition: Operand;
+      readonly whenTrue: BlockId;
+      readonly whenFalse: BlockId;
+    }
+  | {
+      readonly kind: "MayThrow";
+      readonly operation: Operation;
+      readonly target: BlockId;
+      readonly unwind: BlockId;
+    };
+
+export interface BasicBlock {
+  readonly statements: readonly Statement[];
+  readonly terminator: Terminator;
+}
+
+export interface Body {
+  readonly name: string;
+  readonly tokenId: number;
+  readonly locals: readonly Local[];
+  readonly parameterCount: number;
+  readonly blocks: readonly BasicBlock[];
+}
+
+export interface MirProgram {
+  readonly bodies: readonly Body[];
+}

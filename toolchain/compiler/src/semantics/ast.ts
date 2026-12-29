@@ -648,7 +648,7 @@ export interface FunctionType {
   readonly monomorphizeDeclTokenId: Option<number>;
 }
 
-interface ReferenceType extends AstNode {
+export interface ReferenceType extends AstNode {
   readonly kind: "ReferenceType";
   readonly mutable: boolean;
   /** Set for a type written in a signature or annotation, and read only by

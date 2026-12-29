@@ -369,12 +369,29 @@ export function emitError(
   tokenId: number,
   relatedSpans?: readonly RelatedSpan[],
 ): Semantics.ErrorType {
+  if (isSome(ctx.currentFunction)) {
+    ctx.facts.failedFunctions.add(ctx.currentFunction.value);
+  }
   pushDiagnostic(
     ctx,
     errorDiagnostic(kind, spanForToken(ctx, tokenId)),
     relatedSpans,
   );
   return ALREADY_REPORTED;
+}
+
+/** Runs `analyze` with errors attributed to the function named at
+ * `nameTokenId`. */
+export function withinFunction<T>(
+  ctx: AnalysisContext,
+  nameTokenId: number,
+  analyze: () => T,
+): T {
+  const outer = ctx.currentFunction;
+  ctx.currentFunction = some(nameTokenId);
+  const result = analyze();
+  ctx.currentFunction = outer;
+  return result;
 }
 
 export function emitWarning(

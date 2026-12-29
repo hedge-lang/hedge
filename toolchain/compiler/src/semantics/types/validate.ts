@@ -1014,6 +1014,7 @@ export function analyzeStaticReference(
     return none();
   }
   const type = resolved.value.type;
+  ctx.facts.staticReads.add(path.tokenId);
   const callee: Semantics.PathExpression = {
     kind: "PathExpression",
     tokenId: path.tokenId,
