@@ -1799,12 +1799,20 @@ describe("lowering drops", (): void => {
         "fn f(_1 a: D) -> D",
         "  bb0:",
         "    _0 = move _1",
-        "    drop _1 -> bb1, unwind bb2",
+        "    drop _1 -> bb1, unwind bb5",
         "  bb1:",
         "    end _1",
         "    return",
         "  bb2:",
         "    resume",
+        "  bb3:",
+        "    drop _0 -> bb4, unwind bb4",
+        "  bb4:",
+        "    end _0",
+        "    goto -> bb2",
+        "  bb5:",
+        "    end _1",
+        "    goto -> bb3",
       ].join("\n"),
     );
   });
@@ -2571,5 +2579,19 @@ describe("lowering programs raised in a third review", (): void => {
       `_${second?.[1]}`,
       `_${bound?.[1]}`,
     ]);
+  });
+  it("drops a value already written to a result or a name when unwinding", (): void => {
+    const returned = bodyOfF(
+      `trait Drop { fn drop(&mut self); } struct D {} impl Drop for D { fn drop(&mut self) {} } fn f(d: D) -> D { D {} }`,
+    );
+    expect(unwoundFrom(returned, 1)).toEqual(["_0"]);
+    const branched = bodyOfF(
+      `trait Drop { fn drop(&mut self); } struct D {} impl Drop for D { fn drop(&mut self) {} } fn f(e: D) { let x = match e { a => D {} }; }`,
+    );
+    const written = /_(\d+) = D \{/.exec(branched);
+    const bound = /let _(\d+) a: D/.exec(branched);
+    expect(unwoundFrom(branched, Number(bound?.[1]))).toContain(
+      `_${written?.[1]}`,
+    );
   });
 });

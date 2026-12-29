@@ -49,6 +49,7 @@ import {
   endTemporaries,
   endLocals,
   rank,
+  hold,
   finishBlocks,
   type Label,
   type Builder,
@@ -1306,7 +1307,11 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
   // The name is bound after the initializer, which may read what it shadows.
   if (branches(initializer)) {
     const local = allocateBinding(builder, statement.pattern);
+    builder.ranks.set(local, started);
+    const held = builder.held.length;
+    hold(builder, local);
     lowerInto(builder, localPlace(local), initializer);
+    builder.held.splice(held);
     bind(builder, statement.pattern, local);
     builder.ranks.set(local, started);
     return;
@@ -1348,6 +1353,10 @@ function lowerBlock(
   for (const statement of block.statements) {
     lowerStatement(builder, statement);
   }
+  const held = builder.held.length;
+  if (place.kind === "Some" && place.value.local === RETURN_LOCAL) {
+    hold(builder, RETURN_LOCAL);
+  }
   if (isSome(block.trailingExpression)) {
     const result = block.trailingExpression.value;
     const mark = builder.temporaries.length;
@@ -1357,6 +1366,7 @@ function lowerBlock(
   }
   const ended = builder.scope.splice(scopeMark).reverse();
   endLocals(builder, block.tokenId, ended);
+  builder.held.splice(held);
 }
 
 /** A parameter with a pattern arrives in an unnamed local, which is taken
@@ -1409,6 +1419,7 @@ function lowerFunction(
     statements: [],
     scope: [],
     temporaries: [],
+    held: [],
     ranks: new Map(),
     ranked: 0,
   };

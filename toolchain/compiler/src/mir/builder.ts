@@ -92,6 +92,8 @@ export interface Builder {
   readonly scope: LocalId[];
   /** Temporaries of the open statements. */
   readonly temporaries: LocalId[];
+  /** Destinations being initialized that own what has been written. */
+  readonly held: LocalId[];
   /** When each local takes its place in cleanup: a higher one goes first. */
   readonly ranks: Map<LocalId, number>;
   ranked: number;
@@ -274,6 +276,16 @@ function needsDropping(builder: Builder, local: LocalId): boolean {
   return builder.needsDrop(declared.type);
 }
 
+/** Has a throw drop `local` until it is released. */
+export function hold(builder: Builder, local: LocalId): void {
+  if (needsDropping(builder, local)) builder.held.push(local);
+}
+
+/** Every local a throw has to deal with. */
+function liveLocals(builder: Builder): Set<LocalId> {
+  return new Set([...builder.scope, ...builder.temporaries, ...builder.held]);
+}
+
 /** `locals` as cleanup meets them. The names of one pattern share a rank, and
  * go in reverse. */
 function outstanding(
@@ -288,8 +300,8 @@ function outstanding(
     .map((local) => ({ local, drops: needsDropping(builder, local) }));
 }
 
-/** The temporary that `operation` would write, which is not yet live if it
- * throws. */
+/** The temporary or destination that `operation` would write, which holds
+ * nothing new if it throws. */
 function unwritten(
   builder: Builder,
   operation: Operation,
@@ -301,7 +313,10 @@ function unwritten(
   if (operation.kind === "Call") written = operation.destination;
   else written = operation.place;
   if (written.projections.length > 0) return undefined;
-  if (!builder.temporaries.includes(written.local)) return undefined;
+  const { local } = written;
+  if (!builder.temporaries.includes(local) && !builder.held.includes(local)) {
+    return undefined;
+  }
   return written.local;
 }
 
@@ -313,7 +328,7 @@ export function throwingBlock(
   const target = newLabel(builder);
   let entries = cleanup;
   if (entries === undefined) {
-    const live = new Set([...builder.scope, ...builder.temporaries]);
+    const live = liveLocals(builder);
     const pending = unwritten(builder, operation);
     if (pending !== undefined) live.delete(pending);
     entries = outstanding(builder, live);
@@ -370,7 +385,7 @@ export function endLocals(
   tokenId: number,
   locals: readonly LocalId[],
 ): void {
-  const live = new Set([...builder.scope, ...builder.temporaries, ...locals]);
+  const live = new Set([...liveLocals(builder), ...locals]);
   for (const local of locals) {
     live.delete(local);
     if (needsDropping(builder, local)) {
