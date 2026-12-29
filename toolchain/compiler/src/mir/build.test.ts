@@ -2364,4 +2364,10 @@ describe("lowering programs raised in a second review", (): void => {
       ),
     ).toEqual({ errors: 1, lowered: ["f"] });
   });
+  it("leaves out a drop method whose impl is rejected", (): void => {
+    const lowered = loweredFrom(
+      "trait Drop { fn drop(&mut self); } enum E { A } impl Drop for E { fn drop(&mut self) {} } fn f() {}",
+    );
+    expect(lowered).toEqual({ errors: 1, lowered: ["f"] });
+  });
 });

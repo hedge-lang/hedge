@@ -463,14 +463,16 @@ function analyzeImplDecl(
           registeredImpl?.traitTypeArguments ?? [],
           shallow.isBlanket,
         );
-        recordDropImpl(
-          ctx,
-          decl,
-          targetType,
-          traitName,
-          registeredImpl?.traitTypeArguments ?? [],
-          registeredImpl?.targetTypeArguments ?? [],
-        );
+        withinFunction(ctx, decl.signature.name.tokenId, () => {
+          recordDropImpl(
+            ctx,
+            decl,
+            targetType,
+            traitName,
+            registeredImpl?.traitTypeArguments ?? [],
+            registeredImpl?.targetTypeArguments ?? [],
+          );
+        });
       }
       return [
         {
