@@ -2316,4 +2316,10 @@ describe("lowering programs raised in review comments", (): void => {
       ),
     ).toMatch(/check _1\[_2\] ->[\s\S]*call g\(\)/);
   });
+  it("lets the sigil of a rest binding decide how it borrows", (): void => {
+    const lowered = bodyOfF(
+      `fn f() { let mut arr = [1, 2]; match &mut arr { [..&tail] => {} } }`,
+    );
+    expect(lowered).toContain(`_3 = &(*_2)[0..2]`);
+  });
 });

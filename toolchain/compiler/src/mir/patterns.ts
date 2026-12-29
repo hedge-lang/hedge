@@ -188,10 +188,10 @@ function expandRest(
     elementType: element,
     length: range.end - range.start,
   };
-  if (isSome(matched.through)) {
-    type = referenceTo(type, matched.through.value, tokenId);
-  } else if (rest.byRef) {
+  if (rest.byRef) {
     type = referenceTo(type, rest.mutable, tokenId);
+  } else if (isSome(matched.through)) {
+    type = referenceTo(type, matched.through.value, tokenId);
   }
   const place = project(matched.place, { kind: "Range", ...range });
   const binding = { tokenId, name: text, type, mutable: rest.mutable };
