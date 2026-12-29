@@ -4,17 +4,18 @@
 
 import { assertNever } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
-import type {
-  BasicBlock,
-  Body,
-  Fields,
-  LocalId,
-  Operand,
-  Operation,
-  Place,
-  Rvalue,
-  Statement,
-  Terminator,
+import {
+  RETURN_LOCAL,
+  type BasicBlock,
+  type Body,
+  type Fields,
+  type LocalId,
+  type Operand,
+  type Operation,
+  type Place,
+  type Rvalue,
+  type Statement,
+  type Terminator,
 } from "./ast.js";
 
 /** The places a step reads, and the one it then writes. */
@@ -106,8 +107,9 @@ function terminatorReads(terminator: Terminator): readonly Place[] {
       return [terminator.place];
     case "MayThrow":
       return operationEffect(terminator.operation).reads;
-    case "Goto":
     case "Return":
+      return [{ local: RETURN_LOCAL, projections: [] }];
+    case "Goto":
     case "Resume":
       return [];
     default:

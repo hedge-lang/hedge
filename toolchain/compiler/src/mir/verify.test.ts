@@ -209,3 +209,13 @@ describe("verifying a MIR body", (): void => {
     expect(verifyBody(body([]))).toEqual(["there is no bb0"]);
   });
 });
+
+describe("verifying what a return reads", (): void => {
+  it("rejects a return whose result local has ended or does not exist", (): void => {
+    expect(verifyBody(body([block([end(0)], RETURN)]))).toEqual([
+      "bb0: _0 is used after its scope ended",
+    ]);
+    const resultless = { ...body([block([], RETURN)]), locals: [] };
+    expect(verifyBody(resultless)).toEqual(["bb0: there is no _0"]);
+  });
+});
