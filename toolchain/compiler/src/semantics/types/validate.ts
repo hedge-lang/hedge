@@ -42,6 +42,7 @@ import {
   popGenericParams,
   pushGenericParams,
   resolve,
+  withinFunction,
 } from "../context.js";
 import {
   type ConstFoldOutcome,
@@ -1175,6 +1176,15 @@ export function resolveTraitMethodSignature(
 }
 
 export function fnSignatureType(
+  ctx: AnalysisContext,
+  signature: Parser.FunctionSignature,
+): Semantics.FunctionType {
+  return withinFunction(ctx, signature.name.tokenId, () =>
+    resolveFnSignatureType(ctx, signature),
+  );
+}
+
+function resolveFnSignatureType(
   ctx: AnalysisContext,
   signature: Parser.FunctionSignature,
 ): Semantics.FunctionType {

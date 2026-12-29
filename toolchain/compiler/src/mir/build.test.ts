@@ -2275,4 +2275,14 @@ describe("lowering programs raised in review comments", (): void => {
       ),
     ).toMatch(/&mut \(\*_1\)[\s\S]*call Pt::add_assign\(/);
   });
+  it("leaves out the function whose own signature names an unknown trait", (): void => {
+    expect(loweredFrom("fn bad<T: Missing>() {} fn f() {}")).toEqual({
+      errors: 1,
+      lowered: ["f"],
+    });
+    expect(loweredFrom("fn f() { fn bad<T: Missing>() {} }")).toEqual({
+      errors: 1,
+      lowered: ["f"],
+    });
+  });
 });
