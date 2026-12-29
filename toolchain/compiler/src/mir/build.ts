@@ -1072,7 +1072,8 @@ function lowerArmBody(
   endTemporaries(builder, body.tokenId, mark);
 }
 
-/** Lowers one arm. A failed test or guard goes to `next`; the arm that is
+/** Lowers one arm. A failed guard, or a failed last test, goes to `next`; the
+ * arm that is
  * `final` is not tested, since nothing else is left to match. */
 function lowerArm(
   builder: Builder,
@@ -1099,7 +1100,7 @@ function lowerArm(
     }
     if (isSome(arm.guard)) {
       const guard = arm.guard.value;
-      failures.push(lowerGuard(builder, guard, alternative, names, fail));
+      failures.push(lowerGuard(builder, guard, alternative, names, next));
     }
     // A guard has already bound the references.
     const bindings = alternative.bindings.filter(

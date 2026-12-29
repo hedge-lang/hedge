@@ -1612,7 +1612,7 @@ describe("lowering match and patterns", (): void => {
     );
   });
 
-  it("ends only the guard temporary when a later alternative fails the guard", (): void => {
+  it("ends only the guard temporary when a guard fails under an or-pattern", (): void => {
     expect(
       bodyOfF(
         "enum T { L(i32), R(i32) } fn f(t: T) -> i32 { match t { T::L(n) | T::R(n) if n > 0 => n, _ => 0 } }",
@@ -1647,7 +1647,7 @@ describe("lowering match and patterns", (): void => {
         "    goto -> bb10",
         "  bb7:",
         "    end _2",
-        "    goto -> bb3",
+        "    goto -> bb9",
         "  bb8:",
         "    end _4",
         "    goto -> bb9",
@@ -2331,5 +2331,14 @@ describe("lowering programs raised in a second review", (): void => {
     );
     expect(lowered).toContain(`const S::N`);
     expect(lowered).toContain(`_1[_`);
+  });
+  it("goes to the next arm when a guard fails under an or-pattern", (): void => {
+    expect(
+      bodyOfF(
+        `fn g() -> bool { false } fn f(n: i32) -> i32 { match n { 1..=3 | 2..=4 if g() => 1, _ => 0 } }`,
+      ),
+    ).toMatch(
+      /if copy _\d -> bb\d+, else (bb\d+)[\s\S]*if copy _\d -> bb\d+, else (bb\d+)[\s\S]*\1:\n    end _\d\n    goto -> (bb\d+)[\s\S]*\2:\n    end _\d\n    goto -> \3\n/,
+    );
   });
 });
