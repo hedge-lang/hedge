@@ -164,7 +164,14 @@ import {
 } from "../context.js";
 import { intLiteralValue, foldConstExpression } from "../const-eval.js";
 import { checkCallGenericBounds, recordSpecialization } from "../calls.js";
-import { type Option, isSome, mapSome, none, some } from "../../option.js";
+import {
+  type Option,
+  isSome,
+  mapSome,
+  none,
+  some,
+  unwrapSomeOr,
+} from "../../option.js";
 import { assert, assertNever } from "../../assert.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
@@ -219,10 +226,18 @@ function analyzeMethodItem(
     sig.whereClause,
   );
   pushGenericParams(ctx, merged.generics, merged.whereClause);
-  const { signature, expectedReturnType, suppressReturnTypeMismatch } =
-    buildFunctionSignature(ctx, sig, some(selfBaseType));
+  const {
+    signature,
+    expectedReturnType,
+    suppressReturnTypeMismatch,
+    filledSelfType,
+  } = buildFunctionSignature(ctx, sig, some(selfBaseType));
   const selfParam = isSome(sig.receiver)
-    ? syntheticSelfParam(sig.receiver.value, selfBaseType, sig.tokenId)
+    ? syntheticSelfParam(
+        sig.receiver.value,
+        unwrapSomeOr(filledSelfType, selfBaseType),
+        sig.tokenId,
+      )
     : undefined;
   let ownershipView: Option<Semantics.FunctionDef> = none();
   if (method.kind === "Function") {

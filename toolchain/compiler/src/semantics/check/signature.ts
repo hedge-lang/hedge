@@ -203,6 +203,7 @@ export function buildFunctionSignature(
   signature: Semantics.FunctionSignature;
   expectedReturnType: Semantics.Type;
   suppressReturnTypeMismatch: boolean;
+  filledSelfType: Option<Semantics.Type>;
 } {
   const paramTypes = decl.params.map((param: Parser.Param): Semantics.Type =>
     validateSlice1Type(ctx, param.type, param.type.tokenId),
@@ -252,7 +253,12 @@ export function buildFunctionSignature(
     params,
     returnType: filled.returnType,
   };
-  return { signature, expectedReturnType, suppressReturnTypeMismatch };
+  return {
+    signature,
+    expectedReturnType,
+    suppressReturnTypeMismatch,
+    filledSelfType: filled.selfType,
+  };
 }
 
 export function analyzeFunctionSignature(

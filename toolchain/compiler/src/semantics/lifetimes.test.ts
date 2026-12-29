@@ -190,6 +190,15 @@ describe("lifetimes in semantic types", (): void => {
         "struct C<'a> { s: &'a i32 } impl<'a> C<'a> { fn g(self) -> C { self } }",
       expected: ["S<1>", "S<1>"],
     },
+    {
+      source: "struct C<'a> { s: &'a i32 } impl C { fn g(self) -> C { self } }",
+      expected: ["S<1>", "S<1>"],
+    },
+    {
+      source:
+        "struct C<'a> { s: &'a i32 } impl C { fn g(self, x: &i32) -> C { self } }",
+      expected: ["S<1>", "&2 i32", "S<3>"],
+    },
   ])("counts a struct argument as borrowing in $source", (row): void => {
     expect(signatureOf(row.source)).toEqual(row.expected);
   });

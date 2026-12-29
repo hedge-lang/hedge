@@ -70,20 +70,26 @@ function returnedLifetime(
   return borrowed.length === 1 && first !== undefined ? first : none();
 }
 
+interface FilledSignatureTypes extends SignatureTypes {
+  readonly selfType: Option<Semantics.Type>;
+}
+
 /** Names the lifetimes a signature leaves off its struct and enum types.
  * Parser elision handles references, but cannot know which types take one. */
 export function fillSignatureLifetimes(
   receiver: Option<Parser.Receiver>,
   signature: SignatureTypes,
   selfType: Option<Semantics.Type> = none(),
-): SignatureTypes {
+): FilledSignatureTypes {
   let count = 0;
   // `#` cannot appear in a written lifetime.
   const fresh = (): string => `#${(count++).toString()}`;
+  const filledSelf = mapSome(selfType, (type) => fill(type, fresh));
   const params = signature.params.map((param) => fill(param, fresh));
-  const returned = returnedLifetime(receiver, params, selfType);
+  const returned = returnedLifetime(receiver, params, filledSelf);
   const next = isSome(returned) ? (): string => returned.value : fresh;
   return {
+    selfType: filledSelf,
     params,
     returnType: mapSome(signature.returnType, (type) => fill(type, next)),
   };
