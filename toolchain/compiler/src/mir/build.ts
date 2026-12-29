@@ -76,6 +76,13 @@ import {
   innermostReference,
 } from "./shapes.js";
 
+/** Whether `operand` is a whole local that nothing can reassign. */
+function isFixedLocal(builder: Builder, operand: Operand): boolean {
+  if (operand.kind === "Const") return false;
+  const { local, projections } = operand.place;
+  return projections.length === 0 && !builder.reassignable.has(local);
+}
+
 function lowerIndexPlace(
   builder: Builder,
   expression: Semantics.IndexExpression,
@@ -98,14 +105,12 @@ function lowerIndexPlace(
     return project(object, { kind: "Element", position });
   }
   let operand = lowerOperand(builder, index);
-  assert(operand.kind !== "Const", "Cannot lower a constant slice index yet");
   // The place names a local, which has to hold the index for as long as the
   // place is used.
-  const { local, projections } = operand.place;
-  if (projections.length > 0 || builder.reassignable.has(local)) {
+  if (!isFixedLocal(builder, operand)) {
     operand = save(builder, operand, index);
-    assert(operand.kind !== "Const", "Expected the saved index in a local");
   }
+  assert(operand.kind !== "Const", "Expected the index in a local");
   return project(object, { kind: "Index", index: operand.place.local });
 }
 

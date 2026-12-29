@@ -2323,3 +2323,13 @@ describe("lowering programs raised in review comments", (): void => {
     expect(lowered).toContain(`_3 = &(*_2)[0..2]`);
   });
 });
+
+describe("lowering programs raised in a second review", (): void => {
+  it("holds a constant index in a local", (): void => {
+    const lowered = bodyOfF(
+      `struct S {} impl S { const N: usize = 1; } fn f(a: [i32; 3]) -> i32 { a[S::N] }`,
+    );
+    expect(lowered).toContain(`const S::N`);
+    expect(lowered).toContain(`_1[_`);
+  });
+});
