@@ -2526,4 +2526,19 @@ describe("lowering programs raised in a third review", (): void => {
       ),
     ).toEqual({ errors: 1, lowered: ["f"] });
   });
+  it("lowers an array pattern on a value whose type failed", (): void => {
+    expect(
+      loweredFrom(`struct S { v: Nope } fn f(s: S) { let [x] = s.v; }`),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+    expect(
+      loweredFrom(
+        `struct S { v: Nope } fn f(s: S) { match s.v { [a, b] => {} } }`,
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+    expect(
+      loweredFrom(
+        `struct S { v: Nope } fn f(s: S) { match s.v { [a, ..r] => {} } }`,
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+  });
 });

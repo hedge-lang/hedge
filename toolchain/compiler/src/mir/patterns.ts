@@ -212,7 +212,8 @@ function expandSlice(
   pattern: Semantics.SlicePattern,
   matched: Matched,
 ): Alternative[] {
-  const { type } = matched;
+  let { type } = matched;
+  if (type.kind === "ErrorType") type = pattern.type;
   assert(
     type.kind === "ArrayType",
     "Cannot lower a slice pattern on a slice yet",
