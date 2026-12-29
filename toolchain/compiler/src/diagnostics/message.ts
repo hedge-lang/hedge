@@ -431,6 +431,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `type \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${suppliedPhrase(kind.supplied)}`;
     case "SemLifetimeArgCountMismatch":
       return `type \`${kind.name}\` declares ${kind.declared} lifetime parameter(s), but ${suppliedPhrase(kind.supplied)}`;
+    case "SemSelfTakesNoLifetimeArguments":
+      return "`Self` takes no lifetime arguments";
     case "SemNonExhaustivePatterns":
       return `non-exhaustive patterns: \`${kind.missing}\` not covered`;
     case "SemUnreachablePattern":

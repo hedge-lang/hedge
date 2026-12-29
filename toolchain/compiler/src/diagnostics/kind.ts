@@ -537,6 +537,7 @@ export type DiagnosticKind =
       readonly declared: number;
       readonly supplied: number;
     }
+  | { readonly kind: "SemSelfTakesNoLifetimeArguments" }
   | {
       readonly kind: "SemLifetimeArgCountMismatch";
       readonly name: string;
@@ -887,6 +888,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemTraitArgCountMismatch", "HEDGE-TYPE-017"],
   ["SemTypeArgCountMismatch", "HEDGE-TYPE-018"],
   ["SemLifetimeArgCountMismatch", "HEDGE-TYPE-018"],
+  ["SemSelfTakesNoLifetimeArguments", "HEDGE-TYPE-018"],
   ["SemNonExhaustivePatterns", "HEDGE-PATTERN-002"],
   ["SemUnreachablePattern", "HEDGE-PATTERN-003"],
   ["SemOrPatternInconsistentNames", "HEDGE-PATTERN-004"],

@@ -30,6 +30,9 @@ fn first(s: &str) -> &str        // rule 2: the result borrows s
 fn peek(&self) -> &Token         // rule 3: the result borrows self
 ```
 
+`Self` already names the implementing type together with its lifetime arguments,
+so it takes none of its own: `Self<'a>` is rejected.
+
 ## When annotations are required
 
 When the rules cannot determine where a returned reference borrows from, the

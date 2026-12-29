@@ -247,8 +247,16 @@ describe("lifetimes in semantic types", (): void => {
     {
       source:
         "struct C<'a> { s: &'a i32 } impl<'a> C<'a> { fn g<'b>(x: Self<'a, 'b>) {} }",
-      message:
-        "type `Self` declares 1 lifetime parameter(s), but 2 were supplied",
+      message: "`Self` takes no lifetime arguments",
+    },
+    {
+      source:
+        "struct C<'a> { s: &'a i32 } impl<'a> C<'a> { fn g<'b>(x: Self<'b>) {} }",
+      message: "`Self` takes no lifetime arguments",
+    },
+    {
+      source: "trait T { fn g<'a>(x: Self<'a>); }",
+      message: "`Self` takes no lifetime arguments",
     },
     {
       source: "trait T { type A; fn g<'a>(x: Self::A<'a>); }",

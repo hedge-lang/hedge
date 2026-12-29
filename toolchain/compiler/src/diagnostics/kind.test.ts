@@ -292,6 +292,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
     declared: 1,
     supplied: 2,
   },
+  { kind: "SemSelfTakesNoLifetimeArguments" },
   {
     kind: "SemLifetimeArgCountMismatch",
     name: "Cursor",

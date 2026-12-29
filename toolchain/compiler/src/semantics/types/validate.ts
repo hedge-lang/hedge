@@ -407,12 +407,6 @@ function declaredLifetimeCount(
   if (isDeclaredGenericParam(ctx, name) || isSome(namedTypeToPrimitive(name))) {
     return some(0);
   }
-  if (name === "Self") {
-    const self = currentSelfContext(ctx);
-    return self?.kind === "Impl"
-      ? some(lifetimeCount(self.targetType))
-      : some(0);
-  }
   const type = lookupStructOrEnumType(ctx, name);
   return type === undefined ? none() : some(lifetimeCount(type));
 }
@@ -423,6 +417,16 @@ function lifetimeCount(type: Semantics.Type): number {
     : 0;
 }
 
+/** `Self` already names the implementing type with its lifetimes. Outside a
+ * trait or impl it means nothing, which is reported on its own. */
+function rejectSelfLifetimeArguments(
+  ctx: AnalysisContext,
+  tokenId: number,
+): void {
+  if (currentSelfContext(ctx) === undefined) return;
+  emitError(ctx, { kind: "SemSelfTakesNoLifetimeArguments" }, tokenId);
+}
+
 function checkLifetimeArgCount(
   ctx: AnalysisContext,
   type: Parser.NamedType,
@@ -430,6 +434,10 @@ function checkLifetimeArgCount(
 ): void {
   const supplied = type.lifetimeArguments.length;
   if (supplied === 0) return;
+  if (type.path.segments.join("::") === "Self") {
+    rejectSelfLifetimeArguments(ctx, tokenId);
+    return;
+  }
   const declared = declaredLifetimeCount(ctx, type.path.segments);
   if (isSome(declared) && declared.value !== supplied) {
     emitError(
