@@ -37,8 +37,10 @@ function unwoundFrom(dump: string, local: number): string[] {
   for (const block of dump.split(/\n {2}(?=bb\d+:)/)) {
     blocks.set(block.slice(0, block.indexOf(":")), block);
   }
-  const thrown = new RegExp(`drop _${local} -> bb\\d+, unwind (bb\\d+)`);
-  let at = thrown.exec(dump)?.[1];
+  const thrown = [
+    ...dump.matchAll(/drop _(\d+) -> bb\d+, unwind (bb\d+)/g),
+  ].find((match) => match[1] === String(local));
+  let at = thrown?.[2];
   const dropped: string[] = [];
   while (at !== undefined) {
     const block: string = blocks.get(at) ?? "";
