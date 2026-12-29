@@ -176,8 +176,8 @@ function expandTupleStruct(
   const { tested, fields } = shape(pattern.path, pattern.type, matched.place);
   let alternatives = tested;
   pattern.elements.forEach((element, index) => {
-    const owner = pattern.ownerFields[index];
-    assert(owner !== undefined, "Expected the element to be declared");
+    const found = pattern.ownerFields[index];
+    const owner = declared(found, String(index), matched);
     const inner = member(matched, fields, owner);
     alternatives = sequence(alternatives, expand(element, inner));
   });

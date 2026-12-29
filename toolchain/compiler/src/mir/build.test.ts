@@ -2514,4 +2514,16 @@ describe("lowering programs raised in a third review", (): void => {
       ),
     ).toEqual({ errors: 1, lowered: ["f"] });
   });
+  it("lowers a tuple struct pattern on a value whose type failed", (): void => {
+    expect(
+      loweredFrom(
+        `struct S { v: Nope } struct P(i32); fn f(s: S) { match s.v { P(x) => {} } }`,
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+    expect(
+      loweredFrom(
+        `struct S { v: Nope } enum E { A(i32), B } fn f(s: S) { match s.v { E::A(n) => {} _ => {} } }`,
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+  });
 });
