@@ -298,4 +298,34 @@ describe("lifetimes in semantic types", (): void => {
       ),
     ).toEqual(["&1 i32", "S<1>"]);
   });
+
+  it.each([
+    {
+      source:
+        "struct C<'a> { s: &'a i32 } impl<'a> C<'a> { fn id(self) -> Self { self } } fn main() { let v = 1; let c = C { s: &v }; let d = c.id(); }",
+      expected: "S<1>",
+    },
+    {
+      source:
+        "enum E<'a> { A(&'a i32) } impl<'a> E<'a> { fn id(self) -> Self { self } } fn main() { let v = 1; let c = E::A(&v); let d = c.id(); }",
+      expected: "S<1>",
+    },
+    {
+      source:
+        "struct C<'a> { s: &'a i32 } impl C { fn id(self) -> Self { self } } fn main() { let v = 1; let c = C { s: &v }; let d = c.id(); }",
+      expected: "S<_>",
+    },
+  ])("keeps the lifetime arguments of a Self result in $source", (row) => {
+    const { program } = analyzeSource(row.source);
+    const main = program.items.find(
+      (item) => item.kind === "Function" && item.signature.name.text === "main",
+    );
+    assert(main?.kind === "Function", "Expected main");
+    const statement = main.body.statements[2];
+    assert(statement?.kind === "LetStatement", "Expected the result's let");
+
+    assert(isSome(statement.initializer), "Expected an initializer");
+
+    expect(renderType(statement.initializer.value.type, [])).toBe(row.expected);
+  });
 });

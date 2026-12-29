@@ -69,6 +69,7 @@ import {
   isDeclaredGenericParam,
   lookupEnum,
   lookupStruct,
+  lookupStructOrEnumType,
   lookupTrait,
   popGenericParams,
   popSelfContext,
@@ -287,10 +288,31 @@ function resolveConcreteImplTargetType(
   }
   return {
     ...structuralTargetType,
+    lifetimeArguments: implTargetLifetimes(ctx, itemType),
     typeArguments: itemType.typeArguments.map((arg) =>
       resolveSlice1Type(ctx, arg, arg.tokenId),
     ),
   };
+}
+
+/** One slot per lifetime parameter the target declares, naming the lifetime
+ * the impl wrote there, so `Self` carries it into a method's signature. */
+function implTargetLifetimes(
+  ctx: AnalysisContext,
+  itemType: Parser.NamedType,
+): readonly Option<string>[] {
+  const declared = lookupStructOrEnumType(
+    ctx,
+    itemType.path.segments.join("::"),
+  );
+  if (declared?.kind !== "StructType" && declared?.kind !== "EnumType") {
+    return [];
+  }
+  return declared.lifetimeArguments.map((slot, index) => {
+    const written = itemType.lifetimeArguments[index];
+    if (written === undefined) return slot;
+    return some(written.name);
+  });
 }
 
 /** A trait impl's methods, with the trait's abstract `Self` / `Self::Assoc`
