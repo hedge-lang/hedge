@@ -3,6 +3,13 @@ import { assertNever } from "../assert.js";
 import type { Diagnostic } from "./diagnostic.js";
 import type { DiagnosticKind, RadixName, RelatedLabelKind } from "./kind.js";
 
+function suppliedPhrase(count: number): string {
+  if (count === 1) {
+    return "1 was supplied";
+  }
+  return `${count} were supplied`;
+}
+
 /**
  * The sole place a `DiagnosticKind` becomes English. One exhaustive switch, so
  * a new variant fails to compile until it has text here. Imports nothing from
@@ -81,6 +88,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `expected ';' or ']' in array type, found "${kind.found}"`;
     case "ParseExpectedCommaOrCloseAngleInTypeArgs":
       return `expected ',' or '>' in type argument list, found "${kind.found}"`;
+    case "ParseLifetimeArgumentAfterType":
+      return "lifetime arguments must come before type arguments";
     case "ParseExpectedNumericLiteralAfterMinusInPattern":
       return `Expected a numeric literal after "-" in a pattern, found ${kind.found}`;
     case "ParseExpectedLiteralAfterRangeInPattern":
@@ -405,7 +414,7 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
     case "SemMissingRequiredField":
       return `missing required field \`${kind.field}\` in struct literal of type \`${kind.structName}\``;
     case "SemVariantTakesNoArguments":
-      return `variant \`${kind.variant}\` takes no arguments, but ${kind.count} ${kind.count === 1 ? "was" : "were"} supplied`;
+      return `variant \`${kind.variant}\` takes no arguments, but ${suppliedPhrase(kind.count)}`;
     case "SemVariantHasNamedFields":
       return `variant \`${kind.variant}\` has named fields; use \`${kind.variant} { ... }\``;
     case "SemVariantIsTupleVariantConstruct":
@@ -413,13 +422,17 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
     case "SemVariantIsUnitVariantConstruct":
       return `variant \`${kind.variant}\` is a unit variant; use \`${kind.variant}\` with no braces`;
     case "SemConstructorArgCountMismatch":
-      return `${kind.calleeKind} \`${kind.name}\` takes ${kind.expected} argument(s), but ${kind.count} ${kind.count === 1 ? "was" : "were"} supplied`;
+      return `${kind.calleeKind} \`${kind.name}\` takes ${kind.expected} argument(s), but ${suppliedPhrase(kind.count)}`;
     case "SemTurbofishArgCountMismatch":
       return `\`${kind.calleeName}\` declares ${kind.declared} generic parameter(s), but the turbofish supplies ${kind.supplied}`;
     case "SemTraitArgCountMismatch":
-      return `trait \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${kind.supplied} ${kind.supplied === 1 ? "was" : "were"} supplied`;
+      return `trait \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${suppliedPhrase(kind.supplied)}`;
     case "SemTypeArgCountMismatch":
-      return `type \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${kind.supplied} ${kind.supplied === 1 ? "was" : "were"} supplied`;
+      return `type \`${kind.name}\` declares ${kind.declared} generic parameter(s), but ${suppliedPhrase(kind.supplied)}`;
+    case "SemLifetimeArgCountMismatch":
+      return `type \`${kind.name}\` declares ${kind.declared} lifetime parameter(s), but ${suppliedPhrase(kind.supplied)}`;
+    case "SemSelfTakesNoLifetimeArguments":
+      return "`Self` takes no lifetime arguments";
     case "SemNonExhaustivePatterns":
       return `non-exhaustive patterns: \`${kind.missing}\` not covered`;
     case "SemUnreachablePattern":

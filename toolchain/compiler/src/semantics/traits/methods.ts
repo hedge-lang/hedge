@@ -69,6 +69,7 @@ import {
   isDeclaredGenericParam,
   lookupEnum,
   lookupStruct,
+  lookupStructOrEnumType,
   lookupTrait,
   popGenericParams,
   popSelfContext,
@@ -180,14 +181,14 @@ function structuralFrame(
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Struct") continue;
     if (lookupStruct(ctx, name)?.name.tokenId === tokenId) continue;
-    const type = structTypeOf(name, tokenId);
+    const type = structTypeOf(name, tokenId, item.generics);
     frame.types.set(name, structPlaceholder(item, type));
   }
   for (const [name, tokenId] of scope.enums) {
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Enum") continue;
     if (lookupEnum(ctx, name)?.name.tokenId === tokenId) continue;
-    const type = enumTypeOf(name, tokenId);
+    const type = enumTypeOf(name, tokenId, item.generics);
     frame.enums.set(name, enumPlaceholder(item, type));
   }
   for (const [name, tokenId] of scope.traits) frame.traits.set(name, tokenId);
@@ -287,10 +288,31 @@ function resolveConcreteImplTargetType(
   }
   return {
     ...structuralTargetType,
+    lifetimeArguments: implTargetLifetimes(ctx, itemType),
     typeArguments: itemType.typeArguments.map((arg) =>
       resolveSlice1Type(ctx, arg, arg.tokenId),
     ),
   };
+}
+
+/** One slot per lifetime parameter the target declares, naming the lifetime
+ * the impl wrote there, so `Self` carries it into a method's signature. */
+function implTargetLifetimes(
+  ctx: AnalysisContext,
+  itemType: Parser.NamedType,
+): readonly Option<string>[] {
+  const declared = lookupStructOrEnumType(
+    ctx,
+    itemType.path.segments.join("::"),
+  );
+  if (declared?.kind !== "StructType" && declared?.kind !== "EnumType") {
+    return [];
+  }
+  return declared.lifetimeArguments.map((slot, index) => {
+    const written = itemType.lifetimeArguments[index];
+    if (written === undefined) return slot;
+    return some(written.name);
+  });
 }
 
 /** A trait impl's methods, with the trait's abstract `Self` / `Self::Assoc`

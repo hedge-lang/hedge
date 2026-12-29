@@ -1,0 +1,7 @@
+struct Cursor<'a> {
+  source: &'a i32,
+}
+
+fn read<'a, 'b>(cursor: Cursor<'a, 'b>) {}
+
+fn main() {}

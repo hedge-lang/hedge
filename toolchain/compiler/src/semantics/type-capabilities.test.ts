@@ -1,3 +1,4 @@
+import { none } from "../option.js";
 import { describe, expect, it } from "vitest";
 
 import type * as Semantics from "./ast.js";
@@ -21,6 +22,7 @@ describe("copy capability", (): void => {
     const type: Semantics.Type = {
       kind: "StructType",
       name: "Boxed",
+      lifetimeArguments: [],
       typeArguments: [],
     };
     expect(hasCapability(type, "copy")).toBe(false);
@@ -36,13 +38,20 @@ describe("copy capability", (): void => {
       kind: "ReferenceType",
       tokenId: 0,
       mutable: false,
+      lifetime: none(),
       referent: { kind: "PrimitiveStringType" },
     };
     const mutStruct: Semantics.Type = {
       kind: "ReferenceType",
       tokenId: 0,
       mutable: true,
-      referent: { kind: "StructType", name: "Boxed", typeArguments: [] },
+      lifetime: none(),
+      referent: {
+        kind: "StructType",
+        name: "Boxed",
+        lifetimeArguments: [],
+        typeArguments: [],
+      },
     };
     expect(hasCapability(sharedStr, "copy")).toBe(true);
     expect(hasCapability(mutStruct, "copy")).toBe(true);

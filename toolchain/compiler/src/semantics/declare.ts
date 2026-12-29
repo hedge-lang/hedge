@@ -20,7 +20,7 @@ import {
   relatedSpanAt,
   scopedTypeName,
 } from "./context.js";
-import { isSome, mapSome } from "../option.js";
+import { type Option, isSome, mapSome, none } from "../option.js";
 import { assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
 import type * as Semantics from "./ast.js";
@@ -200,13 +200,23 @@ export function structPlaceholder(
   };
 }
 
+function omittedLifetimes(
+  generics: readonly Parser.GenericParam[],
+): readonly Option<string>[] {
+  return generics
+    .filter((param) => param.kind === "LifetimeParam")
+    .map(() => none());
+}
+
 export function structTypeOf(
   name: string,
   tokenId: number,
+  generics: readonly Parser.GenericParam[],
 ): Semantics.StructType {
   return {
     kind: "StructType",
     name: scopedTypeName(tokenId, name),
+    lifetimeArguments: omittedLifetimes(generics),
     typeArguments: [],
   };
 }
@@ -234,7 +244,7 @@ function declareStructName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type = structTypeOf(item.name.text, item.name.tokenId);
+  const type = structTypeOf(item.name.text, item.name.tokenId, item.generics);
   warnIfShadowsOuterDeclaration(
     ctx,
     "struct",
@@ -263,10 +273,15 @@ export function enumPlaceholder(
   };
 }
 
-export function enumTypeOf(name: string, tokenId: number): Semantics.EnumType {
+export function enumTypeOf(
+  name: string,
+  tokenId: number,
+  generics: readonly Parser.GenericParam[],
+): Semantics.EnumType {
   return {
     kind: "EnumType",
     name: scopedTypeName(tokenId, name),
+    lifetimeArguments: omittedLifetimes(generics),
     typeArguments: [],
   };
 }
@@ -289,7 +304,7 @@ function declareEnumName(
     return;
   }
   checkGenericDefaultForwardReferences(ctx, item.generics);
-  const type = enumTypeOf(item.name.text, item.name.tokenId);
+  const type = enumTypeOf(item.name.text, item.name.tokenId, item.generics);
   warnIfShadowsOuterDeclaration(
     ctx,
     "enum",
@@ -681,6 +696,7 @@ export function analyzeEnum(
   const enumType: Semantics.Type = {
     kind: "EnumType",
     name: scopedName,
+    lifetimeArguments: omittedLifetimes(item.generics),
     typeArguments: [],
   };
   const seenVariantNames = new Set<string>();
@@ -792,7 +808,12 @@ export function analyzeStruct(
     ...item,
     name: {
       ...item.name,
-      type: { kind: "StructType", name: scopedName, typeArguments: [] },
+      type: {
+        kind: "StructType",
+        name: scopedName,
+        lifetimeArguments: omittedLifetimes(item.generics),
+        typeArguments: [],
+      },
     },
     generics: genericParamNames(item.generics),
     genericParamDefaults,
@@ -801,6 +822,7 @@ export function analyzeStruct(
     type: {
       kind: "StructType",
       name: scopedName,
+      lifetimeArguments: omittedLifetimes(item.generics),
       typeArguments: [],
     },
   };

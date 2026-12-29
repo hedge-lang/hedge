@@ -648,15 +648,12 @@ export interface FunctionType {
   readonly monomorphizeDeclTokenId: Option<number>;
 }
 
-/**
- * `&T` / `&mut T`, erased of lifetime identity - nothing downstream of
- * parsing does lifetime-aware checking yet (the borrow checker still
- * consumes the parser-level `Program`, not this one), so only the mutability
- * and referent type are meaningful here.
- */
 interface ReferenceType extends AstNode {
   readonly kind: "ReferenceType";
   readonly mutable: boolean;
+  /** Set for a type written in a signature or annotation, and read only by
+   * ownership analysis: type equality ignores it. */
+  readonly lifetime: Option<string>;
   readonly referent: Type;
 }
 
@@ -766,6 +763,9 @@ interface PrimitiveStringType {
 export interface StructType {
   readonly kind: "StructType";
   readonly name: string;
+  /** One per declared lifetime parameter, read only by ownership analysis
+   * like `ReferenceType.lifetime`. */
+  readonly lifetimeArguments: readonly Option<string>[];
   readonly typeArguments: readonly Type[];
 }
 
@@ -773,6 +773,9 @@ export interface StructType {
 export interface EnumType {
   readonly kind: "EnumType";
   readonly name: string;
+  /** One per declared lifetime parameter, read only by ownership analysis
+   * like `ReferenceType.lifetime`. */
+  readonly lifetimeArguments: readonly Option<string>[];
   readonly typeArguments: readonly Type[];
 }
 

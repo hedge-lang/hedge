@@ -1066,32 +1066,30 @@ describe("generic type arguments - type position", (): void => {
   });
 });
 
-describe("lifetime guardrail - generic type argument position", (): void => {
-  it("produces a lifetime-specific diagnostic for Vec<'a>", (): void => {
-    const { tokens } = tokenize("let x: Vec<'a>;");
-    const lt = tokens.find((t) => t.kind === "lt");
-    assert(lt !== undefined, "Expected to find a lt token");
+describe("lifetime arguments - generic type argument position", (): void => {
+  it.each([
+    { source: "fn f() { let x: Vec<'a>; }", typeArguments: [] },
+    {
+      source: "fn f() { let x: Vec<'a, T>; }",
+      typeArguments: [{ kind: "NamedType", path: { segments: ["T"] } }],
+    },
+  ])("keeps the lifetime argument of $source", (row): void => {
+    const { tokens } = tokenize(row.source);
     const { diagnostics, program } = parse(tokens);
-    expect(program).toEqual(none());
-    assert(diagnostics[0] !== undefined, "Expected diagnostics");
-    expect(diagnostics[0].severity).toBe("error");
-    expect(messageOf(diagnostics[0])).toBe(
-      "lifetime arguments are not yet supported",
-    );
-    expect(diagnostics[0].span).toEqual(some(lt.span));
-  });
-
-  it("produces a lifetime-specific diagnostic for Vec<'a, T>", (): void => {
-    const { tokens } = tokenize("let x: Vec<'a, T>;");
-    const lt = tokens.find((t) => t.kind === "lt");
-    assert(lt !== undefined, "Expected to find a lt token");
-    const { diagnostics, program } = parse(tokens);
-    expect(program).toEqual(none());
-    assert(diagnostics[0] !== undefined, "Expected diagnostics");
-    expect(messageOf(diagnostics[0])).toBe(
-      "lifetime arguments are not yet supported",
-    );
-    expect(diagnostics[0].span).toEqual(some(lt.span));
+    expect(diagnostics).toHaveLength(0);
+    assert(isSome(program), "Expected a program");
+    expect(program.value.items[0]).toMatchObject({
+      body: {
+        statements: [
+          {
+            type: some({
+              lifetimeArguments: [{ kind: "Lifetime", name: "a" }],
+              typeArguments: row.typeArguments,
+            }),
+          },
+        ],
+      },
+    });
   });
 
   it("produces a lifetime-specific diagnostic for a turbofish-shaped Vec::<'a>", (): void => {
@@ -6007,29 +6005,33 @@ describe("lifetime + reference type interactions", (): void => {
 });
 
 describe("lifetime guardrail - nested and reversed-order generics", (): void => {
-  it("let x: Vec<Vec<'a>>; now reaches and diagnoses the inner lifetime, since the outer generic actually recurses into it", (): void => {
-    const { tokens } = tokenize("let x: Vec<Vec<'a>>;");
-    const innerLt = tokens.filter((t) => t.kind === "lt")[1];
-    assert(innerLt !== undefined, "Expected to find the inner lt token");
+  it("keeps a lifetime argument inside a nested list (Vec<Vec<'a>>)", (): void => {
+    const { tokens } = tokenize("fn f() { let x: Vec<Vec<'a>>; }");
     const { program, diagnostics } = parse(tokens);
-    expect(program).toEqual(none());
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toBe(
-      "lifetime arguments are not yet supported",
-    );
-    expect(diagnostics[0].span).toEqual(some(innerLt.span));
+    expect(diagnostics).toHaveLength(0);
+    assert(isSome(program), "Expected a program");
+    expect(program.value.items[0]).toMatchObject({
+      body: {
+        statements: [
+          {
+            type: some({
+              typeArguments: [{ lifetimeArguments: [{ name: "a" }] }],
+            }),
+          },
+        ],
+      },
+    });
   });
 
-  it("let x: Vec<T, 'a>; now diagnoses the lifetime directly, since a non-first argument is reached too (lifetime not listed first)", (): void => {
-    const { tokens } = tokenize("let x: Vec<T, 'a>;");
+  it("rejects a lifetime argument written after a type argument (Vec<T, 'a>)", (): void => {
+    const { tokens } = tokenize("fn f() { let x: Vec<T, 'a>; }");
     const lifetime = tokens.find((t) => t.kind === "lifetime");
     assert(lifetime !== undefined, "Expected to find the lifetime token");
     const { program, diagnostics } = parse(tokens);
     expect(program).toEqual(none());
     assert(diagnostics[0] !== undefined, "Expected a diagnostic");
     expect(messageOf(diagnostics[0])).toBe(
-      "lifetime annotations are not yet supported",
+      "lifetime arguments must come before type arguments",
     );
     expect(diagnostics[0].span).toEqual(some(lifetime.span));
   });
@@ -7508,5 +7510,43 @@ describe("dyn as a type", (): void => {
         },
       ],
     });
+  });
+});
+
+describe("receiver lifetimes inside an impl", (): void => {
+  it("gives a receiver a lifetime distinct from the one the impl declares", (): void => {
+    const { tokens } = tokenize(
+      "impl<'_0> C<'_0> { fn get(&self) -> &i32 { self.s } }",
+    );
+    const { program, diagnostics } = parse(tokens);
+    expect(diagnostics).toEqual([]);
+    assert(isSome(program), "Parse failed");
+    const impl = program.value.items[0];
+    assert(impl?.kind === "Impl", "Expected an impl");
+    const method = impl.items[0];
+    assert(method?.kind === "Function", "Expected a method");
+    const { receiver } = method.signature;
+    assert(isSome(receiver), "Expected a receiver");
+    const { lifetime } = receiver.value;
+    assert(isSome(lifetime), "Expected a receiver lifetime");
+
+    expect(lifetime.value.name).not.toBe("_0");
+  });
+
+  it("gives a trait method's receiver a lifetime distinct from the one the trait declares", (): void => {
+    const { tokens } = tokenize("trait T<'_0> { fn get(&self) -> &i32; }");
+    const { program, diagnostics } = parse(tokens);
+    expect(diagnostics).toEqual([]);
+    assert(isSome(program), "Parse failed");
+    const trait = program.value.items[0];
+    assert(trait?.kind === "Trait", "Expected a trait");
+    const method = trait.items[0];
+    assert(method?.kind === "FunctionSignature", "Expected a signature");
+    const { receiver } = method;
+    assert(isSome(receiver), "Expected a receiver");
+    const { lifetime } = receiver.value;
+    assert(isSome(lifetime), "Expected a receiver lifetime");
+
+    expect(lifetime.value.name).not.toBe("_0");
   });
 });

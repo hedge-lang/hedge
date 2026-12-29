@@ -19,6 +19,7 @@ import type {
   NamedFieldsBody,
   Param,
   Program,
+  Receiver,
   StaticDecl,
   Statement,
   StructBody,
@@ -88,6 +89,9 @@ function collectTypeLifetimeNames(type: Type, names: Set<string>): void {
       collectTypeLifetimeNames(type.referent, names);
       return;
     case "NamedType":
+      for (const lifetime of type.lifetimeArguments) {
+        names.add(lifetime.name);
+      }
       for (const typeArgument of type.typeArguments) {
         collectTypeLifetimeNames(typeArgument, names);
       }
@@ -322,19 +326,46 @@ function elideStructDecl(
   };
 }
 
+function elideReceiver(
+  receiver: Option<Receiver>,
+  synth: (anchorTokenId: number) => Lifetime,
+): Option<Receiver> {
+  return mapSome(receiver, (self) =>
+    self.byRef ? { ...self, lifetime: some(synth(self.tokenId)) } : self,
+  );
+}
+
+/** A reference receiver wins over any reference parameter. */
+function elidedReturnLifetime(
+  receiver: Option<Receiver>,
+  paramLifetimes: readonly Lifetime[],
+): Option<Lifetime> {
+  if (isSome(receiver) && isSome(receiver.value.lifetime)) {
+    return receiver.value.lifetime;
+  }
+  const [first] = paramLifetimes;
+  return paramLifetimes.length === 1 && first !== undefined
+    ? some(first)
+    : none();
+}
+
 /**
- * Elides rules 1/2 across a signature's params/return type, shared by both a
+ * Elides rules 1/2/3 across a signature's params/return type, shared by both a
  * bodiless `FunctionSignature` and a bodied `FunctionDef`'s own signature. The
- * returned `names` set (declared generics plus every lifetime name already
- * used in the signature) is what a bodied function's body elision must also
- * avoid colliding with.
+ * returned `names` set (enclosing and own declared generics plus every lifetime
+ * name already used in the signature) is what a bodied function's body elision
+ * must also avoid colliding with.
  */
 function elideFunctionSignature(
   decl: FunctionSignature,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
 ): { signature: FunctionSignature; names: Set<string> } {
-  const names = new Set<string>(declaredLifetimeNames(decl.generics));
+  const names = new Set<string>([
+    ...enclosing,
+    ...declaredLifetimeNames(decl.generics),
+  ]);
   for (const param of decl.params) {
     collectTypeLifetimeNames(param.type, names);
   }
@@ -342,6 +373,7 @@ function elideFunctionSignature(
     collectTypeLifetimeNames(decl.returnType.value, names);
   }
   const synth = createSynthesizer(names);
+  const receiver = elideReceiver(decl.receiver, synth);
 
   // Rule 1: each unannotated top-level reference parameter gets its own
   // fresh lifetime. Resolve every param's type first, as a pure per-element
@@ -380,8 +412,7 @@ function elideFunctionSignature(
       ? [param.type.lifetime.value]
       : [],
   );
-  const referenceParamCount = referenceParamLifetimes.length;
-  const soleReferenceParamLifetime = referenceParamLifetimes[0];
+  const elided = elidedReturnLifetime(receiver, referenceParamLifetimes);
 
   let newReturnType = decl.returnType;
   if (isSome(decl.returnType)) {
@@ -395,17 +426,14 @@ function elideFunctionSignature(
       let lifetime: Lifetime;
       if (isSome(returnType.lifetime)) {
         lifetime = returnType.lifetime.value;
-      } else if (
-        referenceParamCount === 1 &&
-        soleReferenceParamLifetime !== undefined
-      ) {
-        lifetime = soleReferenceParamLifetime;
+      } else if (isSome(elided)) {
+        lifetime = elided.value;
       } else {
         diagnostics.push(
           errorDiagnostic(
             {
               kind: "ElisionAmbiguousReturnLifetime",
-              referenceParamCount,
+              referenceParamCount: referenceParamLifetimes.length,
             },
             spanOf(tokens, returnType.tokenId),
           ),
@@ -427,7 +455,12 @@ function elideFunctionSignature(
   }
 
   return {
-    signature: { ...decl, params: newParams, returnType: newReturnType },
+    signature: {
+      ...decl,
+      receiver,
+      params: newParams,
+      returnType: newReturnType,
+    },
     names,
   };
 }
@@ -436,19 +469,22 @@ function elideFunctionSignatureItem(
   decl: FunctionSignature,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string> = new Set(),
 ): FunctionSignature {
-  return elideFunctionSignature(decl, tokens, diagnostics).signature;
+  return elideFunctionSignature(decl, tokens, diagnostics, enclosing).signature;
 }
 
 function elideFunction(
   decl: FunctionDef,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string> = new Set(),
 ): FunctionDef {
   const { signature, names } = elideFunctionSignature(
     decl.signature,
     tokens,
     diagnostics,
+    enclosing,
   );
   return {
     ...decl,
@@ -583,12 +619,13 @@ function elideTraitItem(
   item: TraitItem,
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
 ): TraitItem {
   switch (item.kind) {
     case "Function":
-      return elideFunction(item, tokens, diagnostics);
+      return elideFunction(item, tokens, diagnostics, enclosing);
     case "FunctionSignature":
-      return elideFunctionSignatureItem(item, tokens, diagnostics);
+      return elideFunctionSignatureItem(item, tokens, diagnostics, enclosing);
     case "TypeAlias":
       return elideTypeAliasDecl(item, tokens, diagnostics);
     case "Const":
@@ -606,17 +643,19 @@ function elideTraitDecl(
   tokens: readonly Token[],
   diagnostics: Diagnostic[],
 ): TraitDecl {
+  const enclosing = new Set(declaredLifetimeNames(decl.generics));
   return {
     ...decl,
-    items: decl.items.map((item) => elideTraitItem(item, tokens, diagnostics)),
+    items: decl.items.map((item) =>
+      elideTraitItem(item, tokens, diagnostics, enclosing),
+    ),
   };
 }
 
 /**
  * An impl's own target `Type` (and any trait-ref type arguments) isn't a
  * function signature either, so it gets the same no-rule-applies treatment
- * as a type alias's value. Each item in the body still builds its own
- * independent scope via {@link elideItem}, same as `elideTraitItem`.
+ * as a type alias's value.
  */
 function elideImplDecl(
   decl: ImplDecl,
@@ -645,12 +684,31 @@ function elideImplDecl(
         ),
       })
     : decl.traitRef;
+  const enclosing = new Set(declaredLifetimeNames(decl.generics));
   return {
     ...decl,
     type,
     traitRef,
-    items: decl.items.map((item) => elideItem(item, tokens, diagnostics)),
+    items: decl.items.map((item) =>
+      elideImplItem(item, tokens, diagnostics, enclosing),
+    ),
   };
+}
+
+/** A method shares its impl's lifetime scope; any other item starts its own. */
+function elideImplItem(
+  item: Item,
+  tokens: readonly Token[],
+  diagnostics: Diagnostic[],
+  enclosing: ReadonlySet<string>,
+): Item {
+  if (item.kind === "Function") {
+    return elideFunction(item, tokens, diagnostics, enclosing);
+  }
+  if (item.kind === "FunctionSignature") {
+    return elideFunctionSignatureItem(item, tokens, diagnostics, enclosing);
+  }
+  return elideItem(item, tokens, diagnostics);
 }
 
 /**
@@ -758,8 +816,7 @@ function elideItem(
 
 /**
  * Resolves every reference type's lifetime across the whole `Program`,
- * applying the three-rule elision algorithm (rules 1 and 2 - rule 3, the
- * self-receiver case, is out of scope; see the plan) to function
+ * applying the three-rule elision algorithm to function
  * parameters/return types, and rejecting elided references anywhere else
  * (struct fields, `let` annotations, nested references) since no elision
  * rule applies there. Pushes diagnostics onto `diagnostics` for any

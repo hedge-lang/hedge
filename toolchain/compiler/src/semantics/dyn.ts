@@ -39,6 +39,7 @@ function downcastPayloadType(
       return {
         kind: "ReferenceType",
         mutable: false,
+        lifetime: none(),
         referent: target,
         tokenId,
       };
@@ -46,6 +47,7 @@ function downcastPayloadType(
       return {
         kind: "ReferenceType",
         mutable: true,
+        lifetime: none(),
         referent: target,
         tokenId,
       };

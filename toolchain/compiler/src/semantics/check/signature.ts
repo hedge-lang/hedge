@@ -1,3 +1,4 @@
+import { assert } from "../../assert.js";
 import { validateSlice1Type } from "../types/validate.js";
 import {
   materializeTraitTypeArguments,
@@ -37,6 +38,7 @@ import {
   unwrapSomeOr,
 } from "../../option.js";
 import { typesAgree } from "../type-equality.js";
+import { fillSignatureLifetimes } from "../lifetimes.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
 
@@ -50,6 +52,7 @@ export function syntheticSelfParam(
         kind: "ReferenceType",
         tokenId,
         mutable: receiver.mutable,
+        lifetime: mapSome(receiver.lifetime, (lifetime) => lifetime.name),
         referent: selfBaseType,
       }
     : selfBaseType;
@@ -195,14 +198,31 @@ export function checkFunctionReturnType(
 export function buildFunctionSignature(
   ctx: AnalysisContext,
   decl: Parser.FunctionSignature,
+  selfType: Option<Semantics.Type> = none(),
 ): {
   signature: Semantics.FunctionSignature;
   expectedReturnType: Semantics.Type;
   suppressReturnTypeMismatch: boolean;
+  filledSelfType: Option<Semantics.Type>;
 } {
-  const analyzedParams = decl.params.map(
-    (param: Parser.Param): Semantics.Param => {
-      const paramType = validateSlice1Type(ctx, param.type, param.type.tokenId);
+  const paramTypes = decl.params.map((param: Parser.Param): Semantics.Type =>
+    validateSlice1Type(ctx, param.type, param.type.tokenId),
+  );
+  const returnType: Option<Semantics.Type> = mapSome(
+    decl.returnType,
+    (rt: Parser.Type): Semantics.Type =>
+      validateSlice1Type(ctx, rt, rt.tokenId),
+  );
+  const filled = fillSignatureLifetimes(
+    decl.receiver,
+    { params: paramTypes, returnType },
+    selfType,
+  );
+  // Patterns bind after filling, so their types carry the same lifetimes.
+  const params = decl.params.map(
+    (param: Parser.Param, index): Semantics.Param => {
+      const paramType = filled.params[index];
+      assert(paramType !== undefined, "Expected a type for every parameter");
       const pattern = analyzeLetOrParamPattern(
         ctx,
         param.pattern,
@@ -212,12 +232,7 @@ export function buildFunctionSignature(
       return { ...param, type: paramType, pattern };
     },
   );
-  const returnType: Option<Semantics.Type> = mapSome(
-    decl.returnType,
-    (rt: Parser.Type): Semantics.Type =>
-      validateSlice1Type(ctx, rt, rt.tokenId),
-  );
-  const expectedReturnType: Semantics.Type = unwrapSomeOr(returnType, {
+  const expectedReturnType: Semantics.Type = unwrapSomeOr(filled.returnType, {
     kind: "UnitType",
     tokenId: decl.tokenId,
   });
@@ -235,10 +250,15 @@ export function buildFunctionSignature(
     attributes: decl.attributes.map((attr) => analyzeAttribute(ctx, attr)),
     generics: genericParamNames(decl.generics),
     whereClause: none(),
-    params: analyzedParams,
-    returnType,
+    params,
+    returnType: filled.returnType,
   };
-  return { signature, expectedReturnType, suppressReturnTypeMismatch };
+  return {
+    signature,
+    expectedReturnType,
+    suppressReturnTypeMismatch,
+    filledSelfType: filled.selfType,
+  };
 }
 
 export function analyzeFunctionSignature(

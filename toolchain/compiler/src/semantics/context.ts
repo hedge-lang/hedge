@@ -512,6 +512,7 @@ export function structuralStructOrEnumType(
     return {
       kind: "StructType",
       name: scopedTypeName(structTokenId, name),
+      lifetimeArguments: [],
       typeArguments: [],
     };
   }
@@ -520,6 +521,7 @@ export function structuralStructOrEnumType(
     return {
       kind: "EnumType",
       name: scopedTypeName(enumTokenId, name),
+      lifetimeArguments: [],
       typeArguments: [],
     };
   }

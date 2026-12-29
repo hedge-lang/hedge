@@ -50,6 +50,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "ParseExpectedTraitBodyItem", found: "eof" },
   { kind: "ParseExpectedSemiOrCloseBracketInArrayType", found: "eof" },
   { kind: "ParseExpectedCommaOrCloseAngleInTypeArgs", found: "eof" },
+  { kind: "ParseLifetimeArgumentAfterType" },
   { kind: "ParseExpectedNumericLiteralAfterMinusInPattern", found: "eof" },
   { kind: "ParseExpectedLiteralAfterRangeInPattern", found: "eof" },
   { kind: "ParseExpectedCommaOrParenInParens" },
@@ -288,6 +289,13 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   {
     kind: "SemTypeArgCountMismatch",
     name: "Wrapper",
+    declared: 1,
+    supplied: 2,
+  },
+  { kind: "SemSelfTakesNoLifetimeArguments" },
+  {
+    kind: "SemLifetimeArgCountMismatch",
+    name: "Cursor",
     declared: 1,
     supplied: 2,
   },

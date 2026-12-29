@@ -1,0 +1,12 @@
+struct Cursor<'a> {
+  source: &'a i32,
+}
+
+fn read<'a>(cursor: Cursor<'a>) -> i32 {
+  *cursor.source
+}
+
+fn main() {
+  let value = 4;
+  print(read(Cursor { source: &value }));
+}

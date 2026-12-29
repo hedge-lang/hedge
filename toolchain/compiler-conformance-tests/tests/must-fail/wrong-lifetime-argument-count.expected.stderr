@@ -1,0 +1,1 @@
+error[HEDGE-TYPE-018]: type `Cursor` declares 1 lifetime parameter(s), but 2 were supplied
