@@ -39,6 +39,8 @@ type Exit =
       readonly kind: "MayThrow";
       readonly operation: Operation;
       readonly target: Label;
+      /** What a throw has to drop and end, latest first. */
+      readonly cleanup: readonly Outstanding[];
     }
   | {
       readonly kind: "Goto";
@@ -52,6 +54,12 @@ type Exit =
       readonly whenTrue: Label;
       readonly whenFalse: Label;
     };
+
+/** A local still live where an operation can throw. */
+interface Outstanding {
+  readonly local: LocalId;
+  readonly drops: boolean;
+}
 
 interface FinishedBlock {
   readonly statements: readonly Statement[];
@@ -251,9 +259,59 @@ export function goto(builder: Builder, tokenId: number, target: Label): void {
   endBlock(builder, { kind: "Goto", tokenId, target });
 }
 
-export function throwingBlock(builder: Builder, operation: Operation): void {
+function needsDropping(builder: Builder, local: LocalId): boolean {
+  const declared = builder.locals[local];
+  assert(declared !== undefined, "Expected a declared local");
+  return builder.needsDrop(declared.type);
+}
+
+/** `locals` as cleanup meets them. A later local was declared later, or is a
+ * temporary that ends before the binding it initializes. */
+function outstanding(
+  builder: Builder,
+  locals: Iterable<LocalId>,
+): Outstanding[] {
+  return [...locals]
+    .sort((left, right) => right - left)
+    .map((local) => ({ local, drops: needsDropping(builder, local) }));
+}
+
+/** The temporary that `operation` would write, which is not yet live if it
+ * throws. */
+function unwritten(
+  builder: Builder,
+  operation: Operation,
+): LocalId | undefined {
+  if (operation.kind !== "Assign" && operation.kind !== "Call") {
+    return undefined;
+  }
+  let written: Place;
+  if (operation.kind === "Call") written = operation.destination;
+  else written = operation.place;
+  if (written.projections.length > 0) return undefined;
+  if (!builder.temporaries.includes(written.local)) return undefined;
+  return written.local;
+}
+
+export function throwingBlock(
+  builder: Builder,
+  operation: Operation,
+  cleanup?: readonly Outstanding[],
+): void {
   const target = newLabel(builder);
-  endBlock(builder, { kind: "MayThrow", operation, target });
+  let entries = cleanup;
+  if (entries === undefined) {
+    const live = new Set([...builder.scope, ...builder.temporaries]);
+    const pending = unwritten(builder, operation);
+    if (pending !== undefined) live.delete(pending);
+    entries = outstanding(builder, live);
+  }
+  endBlock(builder, {
+    kind: "MayThrow",
+    operation,
+    target,
+    cleanup: entries,
+  });
   startBlock(builder, target);
 }
 
@@ -300,15 +358,68 @@ export function endLocals(
   tokenId: number,
   locals: readonly LocalId[],
 ): void {
+  const live = new Set([...builder.scope, ...builder.temporaries, ...locals]);
   for (const local of locals) {
-    const declared = builder.locals[local];
-    assert(declared !== undefined, "Expected a declared local");
-    if (builder.needsDrop(declared.type)) {
+    live.delete(local);
+    if (needsDropping(builder, local)) {
       const place = localPlace(local);
-      throwingBlock(builder, { kind: "Drop", tokenId, place });
+      // A drop that throws still ends its local.
+      const cleanup = [{ local, drops: false }, ...outstanding(builder, live)];
+      throwingBlock(builder, { kind: "Drop", tokenId, place }, cleanup);
     }
     builder.statements.push({ kind: "ScopeEnd", tokenId, local });
   }
+}
+
+/** The blocks that unwind, following the body's own. */
+interface Unwinding {
+  readonly resume: number;
+  readonly blocks: BasicBlock[];
+  /** The first block of each chain already built. */
+  readonly chains: Map<string, number>;
+}
+
+/** The block a throw goes to with `entries` outstanding. Chains that end the
+ * same way share their blocks. */
+function unwindTo(
+  unwinding: Unwinding,
+  entries: readonly Outstanding[],
+  tokenId: number,
+): number {
+  const [head, ...rest] = entries;
+  // Ending a local matters only to a drop that comes after it.
+  if (head === undefined || !entries.some((entry) => entry.drops)) {
+    return unwinding.resume;
+  }
+  const key = entries.map((entry) => `${entry.local}:${entry.drops}`).join(",");
+  const built = unwinding.chains.get(key);
+  if (built !== undefined) return built;
+  const next = unwindTo(unwinding, rest, tokenId);
+  const first = unwinding.resume + 1 + unwinding.blocks.length;
+  const { local } = head;
+  if (head.drops) {
+    const operation: Operation = {
+      kind: "Drop",
+      tokenId,
+      place: localPlace(local),
+    };
+    const after = first + 1;
+    unwinding.blocks.push({
+      statements: [],
+      terminator: {
+        kind: "MayThrow",
+        operation,
+        target: after,
+        unwind: after,
+      },
+    });
+  }
+  unwinding.blocks.push({
+    statements: [{ kind: "ScopeEnd", tokenId, local }],
+    terminator: { kind: "Goto", tokenId, target: next },
+  });
+  unwinding.chains.set(key, first);
+  return first;
 }
 
 function blockAt(builder: Builder, label: Label): number {
@@ -320,7 +431,7 @@ function blockAt(builder: Builder, label: Label): number {
 function terminatorOf(
   builder: Builder,
   exit: Exit,
-  resume: number,
+  unwinding: Unwinding,
 ): Terminator {
   switch (exit.kind) {
     case "Goto":
@@ -332,12 +443,15 @@ function terminatorOf(
         whenTrue: blockAt(builder, exit.whenTrue),
         whenFalse: blockAt(builder, exit.whenFalse),
       };
-    case "MayThrow":
+    case "MayThrow": {
+      const { operation, cleanup } = exit;
       return {
-        ...exit,
+        kind: "MayThrow",
+        operation,
         target: blockAt(builder, exit.target),
-        unwind: resume,
+        unwind: unwindTo(unwinding, cleanup, operation.tokenId),
       };
+    }
     default:
       return assertNever(exit);
   }
@@ -345,10 +459,14 @@ function terminatorOf(
 
 /** The body's blocks in order, with the block that resumes a throw last. */
 export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
-  const resume = builder.blocks.length + 1;
+  const unwinding: Unwinding = {
+    resume: builder.blocks.length + 1,
+    blocks: [],
+    chains: new Map(),
+  };
   const blocks: BasicBlock[] = builder.blocks.map((finished) => ({
     statements: finished.statements,
-    terminator: terminatorOf(builder, finished.exit, resume),
+    terminator: terminatorOf(builder, finished.exit, unwinding),
   }));
   blocks.push({
     statements: builder.statements,
@@ -356,6 +474,7 @@ export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
   });
   if (builder.blocks.some((finished) => finished.exit.kind === "MayThrow")) {
     blocks.push({ statements: [], terminator: { kind: "Resume", tokenId } });
+    blocks.push(...unwinding.blocks);
   }
   return blocks;
 }
