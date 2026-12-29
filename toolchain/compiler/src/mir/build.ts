@@ -324,6 +324,7 @@ function lowerReceiver(
   }
   let place = base.place;
   if (expression.arguments.some((each) => runsCode(builder, each))) {
+    checkIndexes(builder, place, expression.tokenId);
     const reference = innermostReference(expression.receiver.type);
     let followed = lastReference(expression.receiver);
     if (isSome(reference)) followed = reference;

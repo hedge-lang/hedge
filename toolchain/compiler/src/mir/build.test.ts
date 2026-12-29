@@ -2309,4 +2309,11 @@ describe("lowering programs raised in review comments", (): void => {
       ),
     ).toMatch(/check _1\[_2\] ->[\s\S]*call g\(\)/);
   });
+  it("checks an indexed receiver before evaluating the arguments", (): void => {
+    expect(
+      bodyOfF(
+        `struct C {} impl C { fn m(&self, x: i32) {} } fn g() -> i32 { 0 } fn f(a: [C; 2], i: usize) { a[i].m(g()); }`,
+      ),
+    ).toMatch(/check _1\[_2\] ->[\s\S]*call g\(\)/);
+  });
 });
