@@ -204,7 +204,7 @@ function dumpLocal(local: Local, id: number): string {
 }
 
 export function dumpMir(body: Body): string {
-  const locals = body.locals.map(dumpLocal);
+  const locals = body.locals.map((local, id) => dumpLocal(local, id));
   const firstDeclared = RETURN_LOCAL + 1 + body.parameterCount;
   const parameters = locals.slice(RETURN_LOCAL + 1, firstDeclared);
   const result = body.locals[RETURN_LOCAL];
@@ -213,6 +213,6 @@ export function dumpMir(body: Body): string {
   return [
     `fn ${body.name}(${parameters.join(", ")}) -> ${returnType}`,
     ...locals.slice(firstDeclared).map((local) => `  let ${local}`),
-    ...body.blocks.flatMap(dumpBlock),
+    ...body.blocks.flatMap((block, index) => dumpBlock(block, index)),
   ].join("\n");
 }
