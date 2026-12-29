@@ -5,7 +5,7 @@ import { assertNever } from "../assert.js";
 import { isSome } from "../option.js";
 import type * as Semantics from "./ast.js";
 import type { GenericBindings } from "./model.js";
-import { describeType } from "./names.js";
+import { monomorphizedTypeIdentity } from "./names.js";
 import { substituteGenericType } from "./substitute.js";
 
 export type NeedsDrop = (type: Semantics.Type) => boolean;
@@ -53,7 +53,7 @@ function anyFieldNeedsDrop(
   query: Query,
   type: Semantics.StructType | Semantics.EnumType,
 ): boolean {
-  const key = describeType(type);
+  const key = monomorphizedTypeIdentity(type);
   // A type met again inside itself adds nothing that is not already asked.
   if (query.inside.some((each) => each.type === key)) return false;
   const nested = query.inside.filter((each) => each.name === type.name);

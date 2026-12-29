@@ -2285,4 +2285,21 @@ describe("lowering programs raised in review comments", (): void => {
       lowered: ["f"],
     });
   });
+  it("drops a value whose type shares its name with an outer one", (): void => {
+    // Shadowing draws a warning, which `analyzeSource` does not accept.
+    const { tokens } = tokenize(
+      "trait Drop { fn drop(&mut self); } struct D {} impl Drop for D { fn drop(&mut self) {} } struct S { d: D } struct W { s: S } fn f() { struct S { w: W } fn g(x: S) {} }",
+    );
+    const parsed = parse(tokens);
+    assert(isSome(parsed.program), "Expected the program to parse");
+    const analysis = analyze(parsed.program.value, tokens);
+    const mir = buildMir(
+      analysis.program,
+      analysis.facts,
+      analysis.dropImplApplies,
+    );
+    const g = mir.bodies.find((body) => body.name === "g");
+    assert(g !== undefined, "Expected a function named g");
+    expect(verified(g)).toContain("drop _1");
+  });
 });
