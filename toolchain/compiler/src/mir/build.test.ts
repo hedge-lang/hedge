@@ -2253,4 +2253,10 @@ describe("lowering programs raised in review comments", (): void => {
     expect(lowered).toContain(`let _1 x: i32`);
     expect(lowered).toContain(`end _1`);
   });
+  it("borrows the referent for a borrowing name matched against a reference", (): void => {
+    const lowered = bodyOfF(
+      `fn f() { let x = 1; let y = match &x { &name => name }; }`,
+    );
+    expect(lowered).toContain(`&(*_3)`);
+  });
 });

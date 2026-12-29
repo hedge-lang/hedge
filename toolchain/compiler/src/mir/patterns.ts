@@ -297,5 +297,19 @@ export function expandPattern(
   place: Place,
   type: Semantics.Type,
 ): Alternative[] {
+  // A borrowing name looks through the one reference that analysis peels.
+  if (
+    pattern.kind === "BindingPattern" &&
+    pattern.byRef &&
+    type.kind === "ReferenceType"
+  ) {
+    const referent = project(place, { kind: "Deref" });
+    const matched: Matched = {
+      place: referent,
+      type: type.referent,
+      through: none(),
+    };
+    return expand(pattern, matched);
+  }
   return expand(pattern, { place, type, through: none() });
 }
