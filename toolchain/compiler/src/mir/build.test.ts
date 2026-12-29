@@ -2420,7 +2420,7 @@ describe("lowering programs raised in a second review", (): void => {
         `fn g() -> bool { false } fn f(n: i32) -> i32 { match n { 1..=3 | 2..=4 if g() => 1, _ => 0 } }`,
       ),
     ).toMatch(
-      /if copy _\d -> bb\d+, else (bb\d+)[\s\S]*if copy _\d -> bb\d+, else (bb\d+)[\s\S]*\1:\n    end _\d\n    goto -> (bb\d+)[\s\S]*\2:\n    end _\d\n    goto -> \3\n/,
+      /if copy _\d -> bb\d+, else (bb\d+)[\s\S]*if copy _\d -> bb\d+, else (bb\d+)[\s\S]*\1:\n {4}end _\d\n {4}goto -> (bb\d+)[\s\S]*\2:\n {4}end _\d\n {4}goto -> \3\n/,
     );
   });
   it("tests what was matched even if a guard replaces it", (): void => {
