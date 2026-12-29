@@ -1195,7 +1195,14 @@ function lowerDiscarded(
     lowerBlock(builder, none(), expression);
     return;
   }
-  lowerOperand(builder, expression);
+  if (!isPlaceExpression(builder, expression)) {
+    lowerOperand(builder, expression);
+    return;
+  }
+  // Naming a place on its own still takes its value.
+  const place = lowerPlace(builder, expression);
+  checkIndexes(builder, place, expression.tokenId);
+  save(builder, read(place, expression.type), expression);
 }
 
 /** A `let` with no value declares its binding, to be assigned later. */

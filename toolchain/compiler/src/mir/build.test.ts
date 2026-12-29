@@ -2241,4 +2241,11 @@ describe("lowering programs raised in review comments", (): void => {
       bodyOfF("enum E { A(i32), B(i32) } fn f(E::A(n) | E::B(n): E) {}"),
     ).toContain("if _1 is A ->");
   });
+  it("moves a place named on its own", (): void => {
+    const lowered = bodyOfF(`struct P { x: i32 } fn f(p: P) { p; }`);
+    expect(lowered).toContain(`_2 = move _1`);
+    expect(bodyOfF("struct P { x: i32 } fn f(p: P) { p.x; }")).toContain(
+      "_2 = copy _1.x",
+    );
+  });
 });
