@@ -90,6 +90,17 @@ function expandBinding(
   return bindingAlternative(matched, binding, pattern.byRef);
 }
 
+/** A value whose type failed has no declared fields to look up. */
+function declared(
+  owner: Semantics.OwnerField | undefined,
+  name: string,
+  matched: Matched,
+): Semantics.OwnerField {
+  if (owner !== undefined) return owner;
+  assert(matched.type.kind === "ErrorType", "Expected a declared field");
+  return { name, type: matched.type };
+}
+
 /** A field named without a pattern of its own, which binds it. */
 function expandShorthand(
   field: Semantics.FieldPattern,
@@ -143,10 +154,9 @@ function expandStruct(
   const { tested, fields } = shape(pattern.path, pattern.type, matched.place);
   let alternatives = tested;
   for (const field of pattern.fields) {
-    const owner = pattern.ownerFields.find(
-      (each) => each.name === field.name.text,
-    );
-    assert(owner !== undefined, "Expected the field to be declared");
+    const { text } = field.name;
+    const found = pattern.ownerFields.find((each) => each.name === text);
+    const owner = declared(found, text, matched);
     const inner = member(matched, fields, owner);
     let expanded: Alternative[];
     if (isSome(field.pattern)) {
