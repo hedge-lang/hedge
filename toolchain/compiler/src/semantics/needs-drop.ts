@@ -21,6 +21,12 @@ interface Query {
   readonly dropImplApplies: (type: Semantics.StructType) => boolean;
   /** The declared types being looked into, outermost first. */
   readonly inside: { readonly name: string; readonly type: string }[];
+  /** Answers that hold whatever is being looked into. */
+  readonly settled: Map<string, boolean>;
+  /** The outermost type that an answer took to need nothing so far. */
+  assumed: number;
+  /** Set once the nesting limit has been met. */
+  limited: boolean;
 }
 
 function declaredFields(decl: TypeDecl): Semantics.Type[] {
@@ -54,18 +60,35 @@ function anyFieldNeedsDrop(
   type: Semantics.StructType | Semantics.EnumType,
 ): boolean {
   const key = monomorphizedTypeIdentity(type);
+  const known = query.settled.get(key);
+  if (known !== undefined) return known;
   // A type met again inside itself adds nothing that is not already asked.
-  if (query.inside.some((each) => each.type === key)) return false;
+  const met = query.inside.findIndex((each) => each.type === key);
+  if (met >= 0) {
+    query.assumed = Math.min(query.assumed, met);
+    return false;
+  }
   const nested = query.inside.filter((each) => each.name === type.name);
-  if (nested.length >= NESTING_LIMIT) return true;
+  if (nested.length >= NESTING_LIMIT) {
+    query.limited = true;
+    return true;
+  }
   const decl = query.decls.get(type.name);
   if (decl === undefined) return true;
   const bindings = genericBindings(decl, type);
+  const depth = query.inside.length;
+  const outer = query.assumed;
+  query.assumed = Number.POSITIVE_INFINITY;
   query.inside.push({ name: type.name, type: key });
   const needed = declaredFields(decl).some((field) =>
     ask(query, substituteGenericType(field, bindings)),
   );
   query.inside.pop();
+  // A "no" that leaned on a type still being looked into may yet change.
+  const complete = needed || query.assumed >= depth;
+  if (complete && !query.limited) query.settled.set(key, needed);
+  if (query.assumed >= depth) query.assumed = outer;
+  else query.assumed = Math.min(query.assumed, outer);
   return needed;
 }
 
@@ -119,5 +142,16 @@ export function needsDropIn(
       byName.set(decl.type.name, decl);
     }
   }
-  return (type) => ask({ decls: byName, dropImplApplies, inside: [] }, type);
+  const settled = new Map<string, boolean>();
+  return (type) => {
+    const query: Query = {
+      decls: byName,
+      dropImplApplies,
+      inside: [],
+      settled,
+      assumed: Number.POSITIVE_INFINITY,
+      limited: false,
+    };
+    return ask(query, type);
+  };
 }
