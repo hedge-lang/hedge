@@ -2370,4 +2370,10 @@ describe("lowering programs raised in a second review", (): void => {
     );
     expect(lowered).toEqual({ errors: 1, lowered: ["f"] });
   });
+  it("leaves out a second function of the same name", (): void => {
+    expect(loweredFrom("fn g() {} fn g() {} fn f() {}")).toEqual({
+      errors: 1,
+      lowered: ["g", "f"],
+    });
+  });
 });
