@@ -948,12 +948,20 @@ function destructure(
   place: Place,
   type: Semantics.Type,
 ): void {
-  const [alternative, ...others] = expandPattern(pattern, place, type);
-  assert(
-    alternative !== undefined && others.length === 0,
-    "Cannot lower alternatives outside a match yet",
-  );
-  bindNames(builder, alternative.bindings, namesOf([alternative]));
+  const alternatives = expandPattern(pattern, place, type);
+  const names = namesOf(alternatives);
+  const { tokenId } = pattern;
+  const join = newLabel(builder);
+  alternatives.forEach((alternative, index) => {
+    const last = index === alternatives.length - 1;
+    const next = newLabel(builder);
+    // Nothing else is left to match by the last one.
+    if (!last) lowerTests(builder, alternative.tests, next, tokenId);
+    bindNames(builder, alternative.bindings, names);
+    if (alternatives.length > 1) goto(builder, tokenId, join);
+    if (!last) startBlock(builder, next);
+  });
+  if (alternatives.length > 1) startBlock(builder, join);
 }
 
 interface Arm {

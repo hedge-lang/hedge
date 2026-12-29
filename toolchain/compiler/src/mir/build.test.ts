@@ -2232,4 +2232,13 @@ describe("lowering programs raised in review comments", (): void => {
       /(_\d) = copy _3\n[\s\S]*_3 = &mut _2\n[\s\S]*\(\*\1\)\[_\d\] = const 5/,
     );
   });
+  it("tests which alternative of an irrefutable pattern to bind", (): void => {
+    const lowered = bodyOfF(
+      `enum E { A(i32), B(i32) } fn f(e: E) { let E::A(n) | E::B(n) = e; }`,
+    );
+    expect(lowered).toContain(`if _1 is A ->`);
+    expect(
+      bodyOfF("enum E { A(i32), B(i32) } fn f(E::A(n) | E::B(n): E) {}"),
+    ).toContain("if _1 is A ->");
+  });
 });
