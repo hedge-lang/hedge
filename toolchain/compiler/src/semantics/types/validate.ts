@@ -1073,6 +1073,13 @@ export function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
  * outer-item/method generic scope. `resolveType` defaults to the emitting
  * `validateSlice1Type`; the trait-registry prepass passes the quiet
  * `resolveSlice1Type` so it doesn't double-report with `analyzeTraitDecl`. */
+/** The implementing type of the `impl` being resolved, if one is. */
+function selfTypeInScope(ctx: AnalysisContext): Option<Semantics.Type> {
+  const self = currentSelfContext(ctx);
+  if (self?.kind !== "Impl") return none();
+  return some(self.targetType);
+}
+
 export function resolveMethodSignatureTypes(
   ctx: AnalysisContext,
   outerGenerics: readonly Parser.GenericParam[],
@@ -1096,21 +1103,29 @@ export function resolveMethodSignatureTypes(
     signature.whereClause,
   );
   pushGenericParams(ctx, merged.generics, merged.whereClause);
+  // Call sites read these, so they carry the lifetimes the declaration does.
+  const filled = fillSignatureLifetimes(
+    signature.receiver,
+    {
+      params: signature.params.map((p) =>
+        resolveType(ctx, p.type, p.type.tokenId),
+      ),
+      returnType: mapSome(signature.returnType, (returnType) =>
+        resolveType(ctx, returnType, returnType.tokenId),
+      ),
+    },
+    selfTypeInScope(ctx),
+  );
   const result: {
     params: readonly Semantics.Type[];
     returnType: Semantics.Type;
     genericParamBounds: ReadonlyMap<string, readonly Semantics.BoundTraitRef[]>;
   } = {
-    params: signature.params.map((p) =>
-      resolveType(ctx, p.type, p.type.tokenId),
-    ),
-    returnType: isSome(signature.returnType)
-      ? resolveType(
-          ctx,
-          signature.returnType.value,
-          signature.returnType.value.tokenId,
-        )
-      : { kind: "UnitType", tokenId: signature.tokenId },
+    params: filled.params,
+    returnType: unwrapSomeOr(filled.returnType, {
+      kind: "UnitType",
+      tokenId: signature.tokenId,
+    }),
     // Resolved here, while `merged`'s own scope is still pushed - a bound
     // naming a sibling generic parameter (`V: Convert<U>`) only resolves
     // correctly with that scope active, and every caller of this function

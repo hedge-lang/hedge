@@ -330,7 +330,7 @@ describe("lifetimes in semantic types", (): void => {
     {
       source:
         "struct C<'a> { s: &'a i32 } impl C { fn id(self) -> Self { self } } fn main() { let v = 1; let c = C { s: &v }; let d = c.id(); }",
-      expected: "S<_>",
+      expected: "S<1>",
     },
   ])("keeps the lifetime arguments of a Self result in $source", (row) => {
     const { program } = analyzeSource(row.source);
@@ -344,5 +344,32 @@ describe("lifetimes in semantic types", (): void => {
     assert(isSome(statement.initializer), "Expected an initializer");
 
     expect(renderType(statement.initializer.value.type, [])).toBe(row.expected);
+  });
+});
+
+describe("lifetimes of a method call's result", (): void => {
+  const decls = "struct C<'a> { s: &'a i32 } struct F {}";
+
+  it.each([
+    {
+      source: `${decls} impl F { fn make(x: &i32) -> C { C { s: x } } } fn main() { let v = 1; let d = F::make(&v); }`,
+    },
+    {
+      source: `${decls} impl F { fn wrap(&self, x: &i32) -> C { C { s: x } } } fn main() { let v = 1; let f = F {}; let d = f.wrap(&v); }`,
+    },
+    {
+      source: `${decls} trait T { fn wrap(&self, x: &i32) -> C; } fn run(t: &dyn T) { let v = 1; let d = t.wrap(&v); }`,
+    },
+  ])("fills the lifetime arguments of the result in $source", (row) => {
+    const { program } = analyzeSource(row.source);
+    const caller = program.items
+      .filter((item) => item.kind === "Function")
+      .at(-1);
+    assert(caller?.kind === "Function", "Expected a caller");
+    const statement = caller.body.statements.at(-1);
+    assert(statement?.kind === "LetStatement", "Expected the result's let");
+    assert(isSome(statement.initializer), "Expected an initializer");
+
+    expect(renderType(statement.initializer.value.type, [])).toBe("S<1>");
   });
 });
