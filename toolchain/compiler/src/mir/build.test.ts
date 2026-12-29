@@ -2302,4 +2302,11 @@ describe("lowering programs raised in review comments", (): void => {
     assert(g !== undefined, "Expected a function named g");
     expect(verified(g)).toContain("drop _1");
   });
+  it("checks an outer index before evaluating the next one", (): void => {
+    expect(
+      bodyOfF(
+        `fn g() -> usize { 0 } fn f(a: [[i32; 2]; 2], i: usize) -> i32 { a[i][g()] }`,
+      ),
+    ).toMatch(/check _1\[_2\] ->[\s\S]*call g\(\)/);
+  });
 });

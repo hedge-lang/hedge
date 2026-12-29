@@ -87,6 +87,7 @@ function lowerIndexPlace(
   const index = expression.index;
   let object = place;
   if (runsCode(builder, index)) {
+    checkIndexes(builder, place, expression.tokenId);
     let followed = lastReference(expression.object);
     const automatic = innermostReference(expression.object.type);
     if (isSome(automatic)) followed = automatic;
