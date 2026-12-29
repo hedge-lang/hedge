@@ -2248,4 +2248,9 @@ describe("lowering programs raised in review comments", (): void => {
       "_2 = copy _1.x",
     );
   });
+  it("declares each name of a pattern that has no value", (): void => {
+    const lowered = bodyOfF(`struct S { x: i32 } fn f() { let S { x }: S; }`);
+    expect(lowered).toContain(`let _1 x: i32`);
+    expect(lowered).toContain(`end _1`);
+  });
 });

@@ -1207,8 +1207,17 @@ function lowerDiscarded(
 
 /** A `let` with no value declares its binding, to be assigned later. */
 function declareUnassigned(builder: Builder, pattern: Semantics.Pattern): void {
-  if (pattern.kind === "WildcardPattern") return;
-  bind(builder, pattern, allocateBinding(builder, pattern));
+  // Nothing is matched, so the place only serves to name the bindings.
+  const nowhere = localPlace(RETURN_LOCAL);
+  const alternatives = expandPattern(pattern, nowhere, pattern.type);
+  const names = namesOf(alternatives);
+  for (const binding of alternatives[0]?.bindings ?? []) {
+    const name = nameOf(names, binding);
+    const local = localOf(builder, name, binding);
+    for (const tokenId of name.tokenIds) {
+      builder.localsByBinding.set(tokenId, local);
+    }
+  }
 }
 
 function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
