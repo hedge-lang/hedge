@@ -19,6 +19,7 @@ import {
 } from "./patterns.js";
 import { assert } from "../assert.js";
 import { isSome, none, some, unwrapSomeOr, type Option } from "../option.js";
+import { hasCapability } from "../semantics/type-capabilities.js";
 import { collectOwnedFunctions, collectTypeDecls } from "../semantics/walk.js";
 import {
   RETURN_LOCAL,
@@ -1123,6 +1124,44 @@ function lowerArm(
   }
 }
 
+/** Arms after a guard test what was matched, even if the guard replaces it. */
+function holdScrutinee(
+  builder: Builder,
+  scrutinee: Semantics.Expression,
+  place: Place,
+  arms: readonly Arm[],
+): Place {
+  const guarded = arms.some(
+    (arm) => isSome(arm.guard) && runsCode(builder, arm.guard.value),
+  );
+  if (!guarded) return place;
+  const { type, tokenId } = scrutinee;
+  const held = pin(builder, place, lastReference(scrutinee), tokenId);
+  const replaceable =
+    builder.reassignable.has(held.local) ||
+    held.projections.some((projection) => projection.kind === "Deref");
+  if (!replaceable || !hasCapability(type, "copy")) return held;
+  // A binding that borrows has to borrow the place itself, not a copy of it.
+  if (type.kind !== "ReferenceType" && arms.some(borrowsByName)) return held;
+  const saved = save(builder, read(held, type), { type, tokenId });
+  assert(saved.kind !== "Const", "Expected the held value in a local");
+  return saved.place;
+}
+
+function borrowsByName(arm: Arm): boolean {
+  if (!isSome(arm.pattern)) return false;
+  const { pattern } = arm;
+  const nowhere = localPlace(RETURN_LOCAL);
+  const alternatives = expandPattern(
+    pattern.value,
+    nowhere,
+    pattern.value.type,
+  );
+  return alternatives.some((each) =>
+    each.bindings.some((binding) => binding.byReference),
+  );
+}
+
 function lowerArms(
   builder: Builder,
   place: Option<Place>,
@@ -1132,14 +1171,16 @@ function lowerArms(
 ): void {
   let destination = place;
   if (expression.type.kind === "UnitType") destination = none();
-  const match: Match = {
+  const matched: Match = {
     scrutinee: lowerPlace(builder, scrutinee),
     type: scrutinee.type,
     destination,
     tokenId: expression.tokenId,
     join: newLabel(builder),
   };
-  checkIndexes(builder, match.scrutinee, match.tokenId);
+  checkIndexes(builder, matched.scrutinee, matched.tokenId);
+  const held = holdScrutinee(builder, scrutinee, matched.scrutinee, arms);
+  const match: Match = { ...matched, scrutinee: held };
   // Arms after the last unguarded one can never be reached.
   let end = arms.length - 1;
   while (end > 0 && isSome(arms[end]?.guard ?? none())) end -= 1;

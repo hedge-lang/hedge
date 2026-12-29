@@ -2341,4 +2341,15 @@ describe("lowering programs raised in a second review", (): void => {
       /if copy _\d -> bb\d+, else (bb\d+)[\s\S]*if copy _\d -> bb\d+, else (bb\d+)[\s\S]*\1:\n    end _\d\n    goto -> (bb\d+)[\s\S]*\2:\n    end _\d\n    goto -> \3\n/,
     );
   });
+  it("tests what was matched even if a guard replaces it", (): void => {
+    const byValue = bodyOfF(
+      "fn f(mut n: i32) -> i32 { match n { 1 if { n = 2; false } => 10, 1 => 20, _ => 30 } }",
+    );
+    expect(byValue).toMatch(/(_\d+) = copy _1\n/);
+    expect(byValue).not.toMatch(/if _1 /);
+    const throughReference = bodyOfF(
+      "fn f() { let a = 1; let b = 2; let mut r = &a; match *r { 1 if { r = &b; false } => {} 1 => {} _ => {} } }",
+    );
+    expect(throughReference).not.toMatch(/if \(\*_3\) /);
+  });
 });
