@@ -268,6 +268,13 @@ describe("lifetimes in semantic types", (): void => {
     expect(diagnostics.map((d) => messageOf(d))).toEqual([row.message]);
   });
 
+  it("reports only that Self is misplaced when it takes lifetime arguments outside a trait or impl", (): void => {
+    const { diagnostics } = diagnose("fn f<'a>(x: Self<'a>) {}");
+    expect(diagnostics.map((d) => messageOf(d))).toEqual([
+      "`Self` can only be used inside a trait or impl block",
+    ]);
+  });
+
   it("gives a parameter's binding and its uses the lifetimes its type records", (): void => {
     const { program } = analyzeSource(
       "struct C<'a> { s: &'a i32 } fn f(c: C) -> C { c }",

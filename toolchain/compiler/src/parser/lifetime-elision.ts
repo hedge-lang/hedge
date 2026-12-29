@@ -353,8 +353,8 @@ function elidedReturnLifetime(
  * Elides rules 1/2/3 across a signature's params/return type, shared by both a
  * bodiless `FunctionSignature` and a bodied `FunctionDef`'s own signature. The
  * returned `names` set (enclosing and own declared generics plus every lifetime
- * name already used in the signature) is what a bodied function's body elision must also
- * avoid colliding with.
+ * name already used in the signature) is what a bodied function's body elision
+ * must also avoid colliding with.
  */
 function elideFunctionSignature(
   decl: FunctionSignature,

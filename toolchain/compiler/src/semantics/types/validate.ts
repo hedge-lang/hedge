@@ -1069,10 +1069,6 @@ export function buildImplDecl(item: Parser.ImplDecl): Semantics.ImplDecl {
   };
 }
 
-/** A method signature's `params`/`returnType`, resolved against the merged
- * outer-item/method generic scope. `resolveType` defaults to the emitting
- * `validateSlice1Type`; the trait-registry prepass passes the quiet
- * `resolveSlice1Type` so it doesn't double-report with `analyzeTraitDecl`. */
 /** The implementing type of the `impl` being resolved, if one is. */
 function selfTypeInScope(ctx: AnalysisContext): Option<Semantics.Type> {
   const self = currentSelfContext(ctx);
@@ -1080,6 +1076,10 @@ function selfTypeInScope(ctx: AnalysisContext): Option<Semantics.Type> {
   return some(self.targetType);
 }
 
+/** A method signature's `params`/`returnType`, resolved against the merged
+ * outer-item/method generic scope. `resolveType` defaults to the emitting
+ * `validateSlice1Type`; the trait-registry prepass passes the quiet
+ * `resolveSlice1Type` so it doesn't double-report with `analyzeTraitDecl`. */
 export function resolveMethodSignatureTypes(
   ctx: AnalysisContext,
   outerGenerics: readonly Parser.GenericParam[],
