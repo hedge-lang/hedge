@@ -1184,10 +1184,17 @@ function lowerArms(
   // Arms after the last unguarded one can never be reached.
   let end = arms.length - 1;
   while (end > 0 && isSome(arms[end]?.guard ?? none())) end -= 1;
+  // With no unguarded arm, which follows an earlier error, all can be reached.
+  const open = isSome(arms[end]?.guard ?? none());
+  if (open) end = arms.length - 1;
   arms.slice(0, end + 1).forEach((arm, index) => {
     const next = newLabel(builder);
     lowerArm(builder, match, arm, next, index === end);
     if (index !== end) startBlock(builder, next);
+    else if (open) {
+      startBlock(builder, next);
+      goto(builder, match.tokenId, match.join);
+    }
   });
   startBlock(builder, match.join);
 }

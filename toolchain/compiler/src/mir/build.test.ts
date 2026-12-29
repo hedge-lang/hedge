@@ -2352,4 +2352,16 @@ describe("lowering programs raised in a second review", (): void => {
     );
     expect(throughReference).not.toMatch(/if \(\*_3\) /);
   });
+  it("lowers a match whose only arm is guarded after an earlier error", (): void => {
+    expect(
+      loweredFrom(
+        "struct S { v: Nope } fn f(s: S) { match s.v { _ if true => {} } }",
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+    expect(
+      loweredFrom(
+        "struct S { v: Nope } fn f(s: S) { match s.v { _ if true => {}, _ if false => {} } }",
+      ),
+    ).toEqual({ errors: 1, lowered: ["f"] });
+  });
 });
