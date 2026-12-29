@@ -2494,3 +2494,12 @@ describe("lowering programs raised in a second review", (): void => {
     expect(lowered).toContain("  bb6:\n    end _2\n    goto -> bb4");
   });
 });
+
+describe("lowering programs raised in a third review", (): void => {
+  it("reads the declaration of a struct spread that is coerced to a trait object", (): void => {
+    const lowered = bodyOfF(
+      `trait Tr { fn m(&self); } struct S { x: i32, y: i32 } impl Tr for S { fn m(&self) {} } fn f(s: S) { let d: dyn Tr = S { x: 1, ..s }; }`,
+    );
+    expect(lowered).toContain(`y: copy _1.y`);
+  });
+});

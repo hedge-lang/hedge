@@ -261,7 +261,9 @@ function spreadFields(
   expression: Semantics.StructExpression,
   base: Semantics.Expression,
 ): NamedOperand[] {
-  const { type } = expression;
+  let { type } = expression;
+  const coercion = builder.facts.unsizeCoercions.get(expression.tokenId);
+  if (coercion !== undefined) type = coercion.sourceType;
   assert(type.kind === "StructType", "Expected a spread to build a struct");
   const decl = builder.structs.get(type.name);
   assert(decl !== undefined, "Expected the declaration of a spread struct");
