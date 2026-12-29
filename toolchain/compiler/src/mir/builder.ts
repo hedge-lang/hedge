@@ -500,8 +500,8 @@ export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
     terminator: { kind: "Return", tokenId },
   });
   if (builder.blocks.some((finished) => finished.exit.kind === "MayThrow")) {
-    blocks.push({ statements: [], terminator: { kind: "Resume", tokenId } });
-    blocks.push(...unwinding.blocks);
+    const resume: Terminator = { kind: "Resume", tokenId };
+    blocks.push({ statements: [], terminator: resume }, ...unwinding.blocks);
   }
   return blocks;
 }
