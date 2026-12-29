@@ -73,6 +73,7 @@ import {
   isDeclaration,
   named,
   structsByName,
+  innermostReference,
 } from "./shapes.js";
 
 function lowerIndexPlace(
@@ -84,9 +85,16 @@ function lowerIndexPlace(
     expression.object.type,
   );
   const index = expression.index;
+  let object = place;
+  if (runsCode(builder, index)) {
+    let followed = lastReference(expression.object);
+    const automatic = innermostReference(expression.object.type);
+    if (isSome(automatic)) followed = automatic;
+    object = pin(builder, object, followed, expression.tokenId);
+  }
   if (index.kind === "IntLiteral" && type.kind === "ArrayType") {
     const position = Number(intLiteralValue(index));
-    return project(place, { kind: "Element", position });
+    return project(object, { kind: "Element", position });
   }
   let operand = lowerOperand(builder, index);
   assert(operand.kind !== "Const", "Cannot lower a constant slice index yet");
@@ -97,7 +105,7 @@ function lowerIndexPlace(
     operand = save(builder, operand, index);
     assert(operand.kind !== "Const", "Expected the saved index in a local");
   }
-  return project(place, { kind: "Index", index: operand.place.local });
+  return project(object, { kind: "Index", index: operand.place.local });
 }
 
 function isStaticRead(
@@ -313,18 +321,25 @@ function lowerReceiver(
     const args = lowerOperands(builder, expression.arguments);
     return { operands: [moved, ...args], owner };
   }
+  let place = base.place;
+  if (expression.arguments.some((each) => runsCode(builder, each))) {
+    const reference = innermostReference(expression.receiver.type);
+    let followed = lastReference(expression.receiver);
+    if (isSome(reference)) followed = reference;
+    place = pin(builder, place, followed, expression.tokenId);
+  }
   let args = lowerOperands(builder, expression.arguments);
   const { mutable } = receiverKind;
   if (mutable) {
     args = expression.arguments.map((argument, index) => {
       const operand = args[index];
       assert(operand !== undefined, "Expected an operand per argument");
-      return readApart(builder, operand, base.place, argument);
+      return readApart(builder, operand, place, argument);
     });
   }
   const reference = borrow(
     builder,
-    base.place,
+    place,
     base.type,
     mutable,
     expression.tokenId,
@@ -683,6 +698,54 @@ function lowerIf(
   startBlock(builder, join);
 }
 
+/** The reference that the last dereference in reaching `expression` follows. */
+function lastReference(
+  expression: Semantics.Expression,
+): Option<Semantics.ReferenceType> {
+  if (expression.kind === "DereferenceExpression") {
+    return innermostReference(expression.operand.type);
+  }
+  if (
+    expression.kind !== "FieldAccessExpression" &&
+    expression.kind !== "IndexExpression"
+  ) {
+    return none();
+  }
+  const automatic = innermostReference(expression.object.type);
+  if (isSome(automatic)) return automatic;
+  return lastReference(expression.object);
+}
+
+/** A place behind a reference names whatever the reference holds when it is
+ * used, so the reference is copied out if code that runs first can replace
+ * it. */
+function pin(
+  builder: Builder,
+  place: Place,
+  reference: Option<Semantics.ReferenceType>,
+  tokenId: number,
+): Place {
+  if (!isSome(reference)) return place;
+  let at = -1;
+  place.projections.forEach((projection, index) => {
+    if (projection.kind === "Deref") at = index;
+  });
+  if (at < 0) return place;
+  const before = place.projections.slice(0, at);
+  const replaceable =
+    builder.reassignable.has(place.local) ||
+    before.some((projection) => projection.kind === "Deref");
+  if (!replaceable) return place;
+  const type = reference.value;
+  const held = { local: place.local, projections: before };
+  const saved = save(builder, read(held, type), { type, tokenId });
+  assert(saved.kind !== "Const", "Expected the saved reference in a local");
+  return {
+    local: saved.place.local,
+    projections: place.projections.slice(at),
+  };
+}
+
 /** Ends the block with the bounds checks `place` needs, ahead of reads that
  * cannot throw. */
 function checkIndexes(builder: Builder, place: Place, tokenId: number): void {
@@ -696,10 +759,12 @@ function lowerTarget(
   builder: Builder,
   target: Semantics.Expression,
   tokenId: number,
+  later: Semantics.Expression,
 ): Place {
   const place = lowerPlace(builder, target);
   checkIndexes(builder, place, tokenId);
-  return place;
+  if (!runsCode(builder, later)) return place;
+  return pin(builder, place, lastReference(target), tokenId);
 }
 
 function lowerAssign(
@@ -707,7 +772,7 @@ function lowerAssign(
   expression: Semantics.AssignExpression,
 ): void {
   const { tokenId } = expression;
-  const place = lowerTarget(builder, expression.lhs, tokenId);
+  const place = lowerTarget(builder, expression.lhs, tokenId, expression.rhs);
   if (builder.needsDrop(expression.lhs.type)) {
     const value = lowerOperand(builder, expression.rhs);
     throwingBlock(builder, { kind: "Replace", tokenId, place, value });
@@ -757,7 +822,7 @@ function lowerAssignCall(
   expression: Semantics.CompoundAssignExpression,
 ): void {
   const { lhs, rhs, tokenId } = expression;
-  const place = lowerTarget(builder, lhs, tokenId);
+  const place = lowerTarget(builder, lhs, tokenId, rhs);
   const unit: Semantics.Type = { kind: "UnitType", tokenId };
   const destination = localPlace(declareTemporary(builder, unit));
   const right = readApart(builder, lowerOperand(builder, rhs), place, rhs);
@@ -780,7 +845,12 @@ function lowerCompoundAssign(
   }
   const operator = COMPOUND_OPERATORS.get(expression.operator);
   assert(operator !== undefined, "Expected a binary form of the operator");
-  const place = lowerTarget(builder, expression.lhs, expression.tokenId);
+  const place = lowerTarget(
+    builder,
+    expression.lhs,
+    expression.tokenId,
+    expression.rhs,
+  );
   const old = read(place, expression.lhs.type);
   const source = {
     type: expression.lhs.type,

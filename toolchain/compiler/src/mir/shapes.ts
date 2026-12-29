@@ -1,6 +1,6 @@
 /** What an expression or type is, decided without lowering anything. */
 
-import { none, some, type Option } from "../option.js";
+import { isSome, none, some, type Option } from "../option.js";
 import {
   type BinaryOperator,
   type Fields,
@@ -168,6 +168,16 @@ export function isDeclaration(statement: Semantics.Statement): boolean {
     statement.kind !== "LetStatement" &&
     statement.kind !== "ExpressionStatement"
   );
+}
+
+/** The last reference followed in looking through `type`, if it is one. */
+export function innermostReference(
+  type: Semantics.Type,
+): Option<Semantics.ReferenceType> {
+  if (type.kind !== "ReferenceType") return none();
+  const inner = innermostReference(type.referent);
+  if (isSome(inner)) return inner;
+  return some(type);
 }
 
 export function named(name: string): Operand {

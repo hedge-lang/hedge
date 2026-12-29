@@ -2213,4 +2213,23 @@ describe("lowering programs raised in review comments", (): void => {
     expect(lowered).toContain(`_1 = const ()`);
     expect(lowered).toContain(`_2 = const ()`);
   });
+  it("holds on to a reference that later code replaces", (): void => {
+    expect(
+      bodyOfF(
+        `fn f() { let mut a = 1; let mut b = 2; let mut r = &mut a; *r += { r = &mut b; 7 }; }`,
+      ),
+    ).toMatch(/(_\d) = copy _3\n[\s\S]*_3 = &mut _2\n[\s\S]*\(\*\1\) = Add\(/);
+    expect(
+      bodyOfF(
+        `struct C {} impl C { fn m(&self, x: i32) {} } fn f() { let a = C {}; let b = C {}; let mut r = &a; r.m({ r = &b; 0 }); }`,
+      ),
+    ).toMatch(/(_\d) = copy _3\n[\s\S]*_3 = &_2\n[\s\S]*= &\(\*\1\)/);
+    expect(
+      bodyOfF(
+        `fn f() { let mut a = [1, 2]; let mut b = [3, 4]; let mut r = &mut a; r[{ r = &mut b; let k: usize = 0; k }] = 5; }`,
+      ),
+    ).toMatch(
+      /(_\d) = copy _3\n[\s\S]*_3 = &mut _2\n[\s\S]*\(\*\1\)\[_\d\] = const 5/,
+    );
+  });
 });
