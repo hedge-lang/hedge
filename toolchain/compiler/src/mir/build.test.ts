@@ -1918,7 +1918,7 @@ describe("lowering match and patterns", (): void => {
         "  bb0:",
         "    read _1",
         "    _2 = copy _1[0]",
-        "    _3 = move _1[1..4]",
+        "    _3 = copy _1[1..4]",
         "    end _3",
         "    end _2",
         "    end _1",

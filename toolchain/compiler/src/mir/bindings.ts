@@ -2,6 +2,7 @@
 
 import { assert } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
+import type * as Semantics from "../semantics/ast.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type { LocalId, PatternTest, Place, Rvalue } from "./ast.js";
 import {
@@ -77,9 +78,21 @@ export function localOf(
   return local;
 }
 
+function isCopiedRest(place: Place, type: Semantics.Type): boolean {
+  if (place.projections.at(-1)?.kind !== "Range") return false;
+  return type.kind === "ArrayType" && hasCapability(type.elementType, "copy");
+}
+
 function boundValue(binding: PatternBinding): Evaluated {
   const { place, type, byReference } = binding;
-  if (!byReference) return use(read(place, type, binding.tokenId), false);
+  if (!byReference) {
+    const { tokenId } = binding;
+    // A rest of `Copy` elements takes nothing from the array.
+    if (isCopiedRest(place, type)) {
+      return use({ kind: "Copy", tokenId, place }, false);
+    }
+    return use(read(place, type, tokenId), false);
+  }
   const mutable = type.kind === "ReferenceType" && type.mutable;
   const { tokenId } = binding;
   const value: Rvalue = { kind: "Ref", tokenId, mutable, place };

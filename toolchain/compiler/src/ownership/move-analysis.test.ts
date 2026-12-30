@@ -9,7 +9,7 @@ import { analyzeSource } from "../testing/analyze-source.js";
 import { checkMoves } from "./move-analysis.js";
 
 const PRELUDE =
-  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } trait Drop { fn drop(&mut self); } struct G { a: S, b: S } impl Drop for G { fn drop(&mut self) {} } struct W { g: G } struct Q { p: P } fn hold(g: G) {} enum Pick { L(S), R(S) } fn eaten(p: P) -> bool { true } ";
+  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } trait Drop { fn drop(&mut self); } struct G { a: S, b: S } impl Drop for G { fn drop(&mut self) {} } struct W { g: G } struct Q { p: P } fn hold(g: G) {} enum Ch { L, M, R } fn eaten_field(s: S) -> bool { true } enum Pick { L(S), R(S) } fn eaten(p: P) -> bool { true } ";
 
 interface Report {
   readonly message: string;
@@ -814,6 +814,65 @@ describe("checking moves on the MIR", (): void => {
 
     expect(reports(source).map((report) => report.message)).toEqual([
       "cannot move `x` in its match guard: the arm is not chosen yet",
+    ]);
+  });
+
+  it.each([
+    {
+      shape: "a field moved in one branch",
+      source: "fn f(c: bool, p: P) { if c { take(p.a); } }",
+    },
+    {
+      shape: "a field moved in one match arm",
+      source: "fn f(n: Ch, p: P) { match n { Ch::L => take(p.a), _ => {} } }",
+    },
+    {
+      shape: "a field of a field matched in one branch",
+      source:
+        "fn f(c: bool, q: Q) { if c { match q.p { P { a, .. } => take(a) } } }",
+    },
+    {
+      shape: "a value initialized in one branch",
+      source: "fn f(c: bool) { let mut s: S; if c { s = S { v: 1 }; } }",
+    },
+  ])("leaves $shape to drop placement", ({ source }) => {
+    expect(reports(source)).toEqual([]);
+  });
+
+  it.each([
+    {
+      shape: "a rest of Copy elements taken from a mut array",
+      source:
+        "fn f() { let mut a = [1, 2, 3]; a = [4, 5, 6]; let [x, ..rest] = a; }",
+    },
+    {
+      shape: "a rest of Copy elements taken in one branch",
+      source: "fn f(c: bool, a: [i32; 4]) { if c { let [h, ..rest] = a; } }",
+    },
+    {
+      shape: "a rest of Copy elements taken twice",
+      source: "fn f(a: [i32; 4]) { let [h, ..rest] = a; let [x, ..more] = a; }",
+    },
+    {
+      shape: "a struct update that takes only Copy fields",
+      source:
+        "fn f(o: O, p: P) { let x = O { p, ..o }; let y = o.n; let z = o.p.a; }",
+    },
+  ])("accepts $shape", ({ source }) => {
+    expect(reports(source)).toEqual([]);
+  });
+
+  it("rejects a computed index that may be unset when its own assignment sets it", (): void => {
+    const source =
+      "fn f(c: bool, mut a: [i32; 3]) { let mut i: usize; if c { i = 0; } a[i] = { i = 1; 5 }; }";
+
+    expect(reports(source)).toEqual([
+      {
+        message:
+          "use of possibly-uninitialized binding `i`: initialized on some paths but not others",
+        at: 69,
+        movedAt: [],
+      },
     ]);
   });
 });
