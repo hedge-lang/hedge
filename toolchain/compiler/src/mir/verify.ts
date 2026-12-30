@@ -16,6 +16,8 @@ import {
   type Rvalue,
   type Statement,
   type Terminator,
+  blockId,
+  type BlockId,
 } from "./ast.js";
 
 /** The places a step reads, and the one it then writes. */
@@ -25,13 +27,13 @@ interface Effect {
 }
 
 interface Edge {
-  readonly target: number;
+  readonly target: BlockId;
   /** Written only if control takes this edge. */
   readonly written: Option<Place>;
 }
 
-/** The locals whose scope has ended on some path to a point. */
-type Ended = ReadonlySet<LocalId>;
+/** The positions of the locals whose scope has ended on some path to a point. */
+type Ended = ReadonlySet<number>;
 
 function reading(places: readonly Place[]): Effect {
   return { reads: places, written: none() };
@@ -118,7 +120,7 @@ function terminatorReads(terminator: Terminator): readonly Place[] {
 }
 
 function edges(terminator: Terminator): readonly Edge[] {
-  const plain = (target: number): Edge => ({ target, written: none() });
+  const plain = (target: BlockId): Edge => ({ target, written: none() });
   switch (terminator.kind) {
     case "Goto":
       return [plain(terminator.target)];
@@ -148,9 +150,9 @@ function needed(place: Place, written: boolean): LocalId[] {
   return locals;
 }
 
-function revive(ended: Set<LocalId>, written: Option<Place>): void {
+function revive(ended: Set<number>, written: Option<Place>): void {
   if (isSome(written) && written.value.projections.length === 0) {
-    ended.delete(written.value.local);
+    ended.delete(written.value.local.index);
   }
 }
 
@@ -166,7 +168,7 @@ function statementEffect(statement: Statement): Effect {
 function run(
   block: BasicBlock,
   entry: Ended,
-): { readonly ended: Set<LocalId>; readonly used: LocalId[] } {
+): { readonly ended: Set<number>; readonly used: LocalId[] } {
   const ended = new Set(entry);
   const used: LocalId[] = [];
   const step = (effect: Effect): void => {
@@ -174,19 +176,19 @@ function run(
     if (isSome(effect.written)) {
       locals.push(...needed(effect.written.value, true));
     }
-    used.push(...locals.filter((local) => ended.has(local)));
+    used.push(...locals.filter((local) => ended.has(local.index)));
   };
   for (const statement of block.statements) {
     const effect = statementEffect(statement);
     step(effect);
     revive(ended, effect.written);
-    if (statement.kind === "ScopeEnd") ended.add(statement.local);
+    if (statement.kind === "ScopeEnd") ended.add(statement.local.index);
   }
   step(reading(terminatorReads(block.terminator)));
   for (const edge of edges(block.terminator)) {
     if (isSome(edge.written)) {
       const written = needed(edge.written.value, true);
-      used.push(...written.filter((local) => ended.has(local)));
+      used.push(...written.filter((local) => ended.has(local.index)));
     }
   }
   return { ended, used };
@@ -194,7 +196,7 @@ function run(
 
 /** Adds `from` to what is known to reach `target`, saying whether that grew. */
 function join(
-  entries: Map<number, Set<LocalId>>,
+  entries: Map<number, Set<number>>,
   target: number,
   from: Ended,
 ): boolean {
@@ -210,17 +212,17 @@ function join(
 
 /** The ended locals on entry to each reachable block. */
 function endedOnEntry(body: Body): ReadonlyMap<number, Ended> {
-  const entries = new Map<number, Set<LocalId>>([[0, new Set()]]);
-  const pending = [0];
+  const entries = new Map<number, Set<number>>([[0, new Set()]]);
+  const pending: BlockId[] = [blockId(0)];
   for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
-    const block = body.blocks[at];
-    const entry = entries.get(at);
+    const block = body.blocks[at.index];
+    const entry = entries.get(at.index);
     if (block === undefined || entry === undefined) continue;
     const { ended } = run(block, entry);
     for (const edge of edges(block.terminator)) {
       const reaching = new Set(ended);
       revive(reaching, edge.written);
-      if (join(entries, edge.target, reaching)) pending.push(edge.target);
+      if (join(entries, edge.target.index, reaching)) pending.push(edge.target);
     }
   }
   return entries;
@@ -251,19 +253,19 @@ export function verifyBody(body: Body): readonly string[] {
   return body.blocks.flatMap((block, index) => {
     const problems = new Set<string>();
     for (const { target } of edges(block.terminator)) {
-      if (body.blocks[target] === undefined) {
-        problems.add(`there is no bb${target}`);
+      if (body.blocks[target.index] === undefined) {
+        problems.add(`there is no bb${target.index}`);
       }
     }
     for (const local of namedLocals(block)) {
-      if (body.locals[local] === undefined) {
-        problems.add(`there is no _${local}`);
+      if (body.locals[local.index] === undefined) {
+        problems.add(`there is no _${local.index}`);
       }
     }
     const entry = entries.get(index);
     if (entry !== undefined) {
       for (const local of run(block, entry).used) {
-        problems.add(`_${local} is used after its scope ended`);
+        problems.add(`_${local.index} is used after its scope ended`);
       }
     }
     return [...problems].map((problem) => `bb${index}: ${problem}`);
