@@ -30,9 +30,11 @@ import {
   type Place,
   type Rvalue,
   type NamedOperand,
+  isSameLocal,
 } from "./ast.js";
 import {
   localPlace,
+  addLocal,
   allocateBinding,
   bind,
   declareTemporary,
@@ -83,7 +85,7 @@ import {
 function isFixedLocal(builder: Builder, operand: Operand): boolean {
   if (operand.kind === "Const") return false;
   const { local, projections } = operand.place;
-  return projections.length === 0 && !builder.reassignable.has(local);
+  return projections.length === 0 && !builder.reassignable.has(local.index);
 }
 
 function lowerIndexPlace(
@@ -235,7 +237,7 @@ function readApart(
   source: Semantics.Expression,
 ): Operand {
   if (operand.kind === "Const") return operand;
-  if (operand.place.local !== borrowed.local) return operand;
+  if (!isSameLocal(operand.place.local, borrowed.local)) return operand;
   return save(builder, operand, source);
 }
 
@@ -602,7 +604,7 @@ function lowerInto(
   if (yieldsOnlyUnit(expression)) {
     lowerDiscarded(builder, expression);
     // A function's unit result is never read back.
-    if (place.local === RETURN_LOCAL) return;
+    if (isSameLocal(place.local, RETURN_LOCAL)) return;
     const unit: Operand = { kind: "Const", value: "()" };
     store(builder, place, expression.tokenId, use(unit, false));
     return;
@@ -745,7 +747,7 @@ function pin(
   if (at < 0) return place;
   const before = place.projections.slice(0, at);
   const replaceable =
-    builder.reassignable.has(place.local) ||
+    builder.reassignable.has(place.local.index) ||
     before.some((projection) => projection.kind === "Deref");
   if (!replaceable) return place;
   const type = reference.value;
@@ -924,11 +926,13 @@ function localOf(
   binding: PatternBinding,
 ): LocalId {
   if (isSome(name.local)) return name.local.value;
-  const local = builder.locals.length;
-  builder.locals.push({ name: some(binding.name), type: binding.type });
+  const local = addLocal(builder, {
+    name: some(binding.name),
+    type: binding.type,
+  });
   builder.scope.push(local);
   rank(builder, local);
-  if (binding.mutable) builder.reassignable.add(local);
+  if (binding.mutable) builder.reassignable.add(local.index);
   name.local = some(local);
   return local;
 }
@@ -1143,7 +1147,7 @@ function holdScrutinee(
   const { type, tokenId } = scrutinee;
   const held = pin(builder, place, lastReference(scrutinee), tokenId);
   const replaceable =
-    builder.reassignable.has(held.local) ||
+    builder.reassignable.has(held.local.index) ||
     held.projections.some((projection) => projection.kind === "Deref");
   if (!replaceable || !hasCapability(type, "copy")) return held;
   // A binding that borrows has to borrow the place itself, not a copy of it.
@@ -1300,26 +1304,26 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     checkIndexes(builder, place, statement.tokenId);
     destructure(builder, statement.pattern, place, initializer.type);
     for (const local of builder.scope.slice(mark)) {
-      builder.ranks.set(local, started);
+      builder.ranks.set(local.index, started);
     }
     return;
   }
   // The name is bound after the initializer, which may read what it shadows.
   if (branches(initializer)) {
     const local = allocateBinding(builder, statement.pattern);
-    builder.ranks.set(local, started);
+    builder.ranks.set(local.index, started);
     const held = builder.held.length;
     hold(builder, local);
     lowerInto(builder, localPlace(local), initializer);
     builder.held.splice(held);
     bind(builder, statement.pattern, local);
-    builder.ranks.set(local, started);
+    builder.ranks.set(local.index, started);
     return;
   }
   const value = evaluate(builder, initializer);
   const local = allocateBinding(builder, statement.pattern);
   bind(builder, statement.pattern, local);
-  builder.ranks.set(local, started);
+  builder.ranks.set(local.index, started);
   store(builder, localPlace(local), statement.tokenId, value);
 }
 
@@ -1354,7 +1358,7 @@ function lowerBlock(
     lowerStatement(builder, statement);
   }
   const held = builder.held.length;
-  if (place.kind === "Some" && place.value.local === RETURN_LOCAL) {
+  if (place.kind === "Some" && isSameLocal(place.value.local, RETURN_LOCAL)) {
     hold(builder, RETURN_LOCAL);
   }
   if (isSome(block.trailingExpression)) {
@@ -1382,8 +1386,7 @@ function lowerParameters(
       bind(builder, pattern, allocateBinding(builder, pattern));
       continue;
     }
-    const local = builder.locals.length;
-    builder.locals.push({ name: none(), type });
+    const local = addLocal(builder, { name: none(), type });
     builder.scope.push(local);
     rank(builder, local);
     patterned.push([param, local]);

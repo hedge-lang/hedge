@@ -2,10 +2,21 @@ import type { Option } from "../option.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** A local's position in its body's `locals`. */
-export type LocalId = number;
+export interface LocalId {
+  readonly kind: "LocalId";
+  readonly index: number;
+}
+
+export function localId(index: number): LocalId {
+  return { kind: "LocalId", index };
+}
+
+export function isSameLocal(left: LocalId, right: LocalId): boolean {
+  return left.index === right.index;
+}
 
 /** The local holding a body's result. Parameters follow it. */
-export const RETURN_LOCAL: LocalId = 0;
+export const RETURN_LOCAL: LocalId = localId(0);
 
 export interface Local {
   /** `none()` for the result and for temporaries. */
@@ -111,7 +122,14 @@ export type Statement =
     };
 
 /** A position in a body's `blocks`. */
-type BlockId = number;
+export interface BlockId {
+  readonly kind: "BlockId";
+  readonly index: number;
+}
+
+export function blockId(index: number): BlockId {
+  return { kind: "BlockId", index };
+}
 
 /** Work that can throw, so it has to end its block. */
 export type Operation =

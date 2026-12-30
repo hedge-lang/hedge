@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import { none } from "../option.js";
 import type * as Semantics from "../semantics/ast.js";
-import type {
-  BasicBlock,
-  Body,
-  Operand,
-  Place,
-  Statement,
-  Terminator,
+import {
+  type BasicBlock,
+  type Body,
+  type Operand,
+  type Place,
+  type Statement,
+  type Terminator,
+  blockId,
+  localId,
 } from "./ast.js";
 import { verifyBody } from "./verify.js";
 
@@ -17,7 +19,7 @@ const RESUME: Terminator = { kind: "Resume", tokenId: 0 };
 const ONE: Operand = { kind: "Const", value: "1" };
 
 function local(id: number): Place {
-  return { local: id, projections: [] };
+  return { local: localId(id), projections: [] };
 }
 
 function copy(place: Place): Operand {
@@ -34,15 +36,21 @@ function assign(place: Place, operand: Operand): Statement {
 }
 
 function end(id: number): Statement {
-  return { kind: "ScopeEnd", tokenId: 0, local: id };
+  return { kind: "ScopeEnd", tokenId: 0, local: localId(id) };
 }
 
 function goto(target: number): Terminator {
-  return { kind: "Goto", tokenId: 0, target };
+  return { kind: "Goto", tokenId: 0, target: blockId(target) };
 }
 
 function branch(whenTrue: number, whenFalse: number): Terminator {
-  return { kind: "Branch", tokenId: 0, condition: ONE, whenTrue, whenFalse };
+  return {
+    kind: "Branch",
+    tokenId: 0,
+    condition: ONE,
+    whenTrue: blockId(whenTrue),
+    whenFalse: blockId(whenFalse),
+  };
 }
 
 function block(
@@ -86,8 +94,8 @@ describe("verifying a MIR body", (): void => {
       tokenId: 0,
       place: local(1),
       test: { kind: "Variant", name: "A" },
-      whenTrue: 7,
-      whenFalse: 8,
+      whenTrue: blockId(7),
+      whenFalse: blockId(8),
     };
     expect(
       verifyBody(body([block([], branch(1, 5)), block([], test)])),
@@ -102,8 +110,8 @@ describe("verifying a MIR body", (): void => {
     const drop: Terminator = {
       kind: "MayThrow",
       operation: { kind: "Drop", tokenId: 0, place: local(1) },
-      target: 1,
-      unwind: 9,
+      target: blockId(1),
+      unwind: blockId(9),
     };
     expect(verifyBody(body([block([], drop), block([], RETURN)]))).toEqual([
       "bb0: there is no bb9",
@@ -118,8 +126,8 @@ describe("verifying a MIR body", (): void => {
 
   it("rejects a computed index held in a local that does not exist", (): void => {
     const indexed: Place = {
-      local: 1,
-      projections: [{ kind: "Index", index: 6 }],
+      local: localId(1),
+      projections: [{ kind: "Index", index: localId(6) }],
     };
     expect(
       verifyBody(body([block([assign(local(0), copy(indexed))], RETURN)])),
@@ -173,8 +181,8 @@ describe("verifying a MIR body", (): void => {
         callee: { kind: "Const", value: "g" },
         arguments: [],
       },
-      target: 1,
-      unwind: 2,
+      target: blockId(1),
+      unwind: blockId(2),
     };
     expect(
       verifyBody(
@@ -197,8 +205,8 @@ describe("verifying a MIR body", (): void => {
         callee: copy(local(5)),
         arguments: [],
       },
-      target: 1,
-      unwind: 1,
+      target: blockId(1),
+      unwind: blockId(1),
     };
     expect(verifyBody(body([block([], call), block([], RETURN)]))).toEqual([
       "bb0: there is no _5",

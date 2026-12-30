@@ -9,6 +9,8 @@ import { hasCapability } from "../semantics/type-capabilities.js";
 import { isIntegerType } from "../semantics/type-equality.js";
 import {
   type BasicBlock,
+  type BlockId,
+  blockId,
   type BinaryOperator,
   type Local,
   type LocalId,
@@ -19,11 +21,16 @@ import {
   type Rvalue,
   type Statement,
   type Terminator,
+  isSameLocal,
+  localId,
 } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** A block to be named before it is started. */
-export type Label = number;
+export interface Label {
+  readonly kind: "Label";
+  readonly index: number;
+}
 
 /** How a finished block ends, naming its successors by label. */
 type Exit =
@@ -76,15 +83,15 @@ export interface Builder {
   /** The prelude's `Ordering`, absent from a program analyzed without it. */
   readonly ordering: Option<Semantics.Type>;
   readonly locals: Local[];
-  /** The locals of `mut` bindings. */
-  readonly reassignable: Set<LocalId>;
+  /** The positions of the locals of `mut` bindings. */
+  readonly reassignable: Set<number>;
   /** Keyed by the `tokenId` of the identifier that declared the binding. */
   readonly localsByBinding: Map<number, LocalId>;
   /** Names a guard reads where they were matched, before they are bound. */
   readonly aliases: Map<number, Place>;
   readonly blocks: FinishedBlock[];
   /** Each label's position in `blocks`. */
-  readonly labels: Map<Label, number>;
+  readonly labels: Map<number, BlockId>;
   labelCount: number;
   /** Statements of the block still open. */
   readonly statements: Statement[];
@@ -95,7 +102,7 @@ export interface Builder {
   /** Destinations being initialized that own what has been written. */
   readonly held: LocalId[];
   /** When each local takes its place in cleanup: a higher one goes first. */
-  readonly ranks: Map<LocalId, number>;
+  readonly ranks: Map<number, number>;
   ranked: number;
 }
 
@@ -116,6 +123,10 @@ export function localPlace(local: LocalId): Place {
   return { local, projections: [] };
 }
 
+export function addLocal(builder: Builder, local: Local): LocalId {
+  return localId(builder.locals.push(local) - 1);
+}
+
 export function allocateBinding(
   builder: Builder,
   pattern: Semantics.Pattern,
@@ -124,9 +135,8 @@ export function allocateBinding(
     pattern.kind === "BindingPattern" && !isSome(pattern.subpattern),
     `Cannot lower a ${pattern.kind} yet`,
   );
-  const local = builder.locals.length;
-  builder.locals.push({ name: some(pattern.name.text), type: pattern.type });
-  return local;
+  const name = some(pattern.name.text);
+  return addLocal(builder, { name, type: pattern.type });
 }
 
 /** Makes an allocated binding visible to the uses that name it. */
@@ -137,21 +147,20 @@ export function bind(
 ): void {
   assert(pattern.kind === "BindingPattern", "Expected a binding pattern");
   builder.localsByBinding.set(pattern.name.tokenId, local);
-  if (pattern.mutable) builder.reassignable.add(local);
+  if (pattern.mutable) builder.reassignable.add(local.index);
   builder.scope.push(local);
   rank(builder, local);
 }
 
 export function rank(builder: Builder, local: LocalId): void {
-  builder.ranks.set(local, builder.ranked++);
+  builder.ranks.set(local.index, builder.ranked++);
 }
 
 export function declareTemporary(
   builder: Builder,
   type: Semantics.Type,
 ): LocalId {
-  const local = builder.locals.length;
-  builder.locals.push({ name: none(), type });
+  const local = addLocal(builder, { name: none(), type });
   builder.temporaries.push(local);
   rank(builder, local);
   return local;
@@ -255,11 +264,11 @@ export function divides(
 }
 
 export function newLabel(builder: Builder): Label {
-  return builder.labelCount++;
+  return { kind: "Label", index: builder.labelCount++ };
 }
 
 export function startBlock(builder: Builder, label: Label): void {
-  builder.labels.set(label, builder.blocks.length);
+  builder.labels.set(label.index, blockId(builder.blocks.length));
 }
 
 export function endBlock(builder: Builder, exit: Exit): void {
@@ -271,7 +280,7 @@ export function goto(builder: Builder, tokenId: number, target: Label): void {
 }
 
 function needsDropping(builder: Builder, local: LocalId): boolean {
-  const declared = builder.locals[local];
+  const declared = builder.locals[local.index];
   assert(declared !== undefined, "Expected a declared local");
   return builder.needsDrop(declared.type);
 }
@@ -282,8 +291,16 @@ export function hold(builder: Builder, local: LocalId): void {
 }
 
 /** Every local a throw has to deal with. */
-function liveLocals(builder: Builder): Set<LocalId> {
-  return new Set([...builder.scope, ...builder.temporaries, ...builder.held]);
+function liveLocals(builder: Builder): Map<number, LocalId> {
+  return byIndex([...builder.scope, ...builder.temporaries, ...builder.held]);
+}
+
+function byIndex(locals: readonly LocalId[]): Map<number, LocalId> {
+  return new Map(locals.map((local) => [local.index, local]));
+}
+
+function includesLocal(locals: readonly LocalId[], local: LocalId): boolean {
+  return locals.some((each) => isSameLocal(each, local));
 }
 
 /** `locals` as cleanup meets them. The names of one pattern share a rank, and
@@ -294,8 +311,9 @@ function outstanding(
 ): Outstanding[] {
   return [...locals]
     .sort((left, right) => {
-      const ranked = (local: LocalId): number => builder.ranks.get(local) ?? -1;
-      return ranked(right) - ranked(left) || right - left;
+      const ranked = (local: LocalId): number =>
+        builder.ranks.get(local.index) ?? -1;
+      return ranked(right) - ranked(left) || right.index - left.index;
     })
     .map((local) => ({ local, drops: needsDropping(builder, local) }));
 }
@@ -314,7 +332,10 @@ function unwritten(
   else written = operation.place;
   if (written.projections.length > 0) return undefined;
   const { local } = written;
-  if (!builder.temporaries.includes(local) && !builder.held.includes(local)) {
+  if (
+    !includesLocal(builder.temporaries, local) &&
+    !includesLocal(builder.held, local)
+  ) {
     return undefined;
   }
   return written.local;
@@ -330,8 +351,8 @@ export function throwingBlock(
   if (entries === undefined) {
     const live = liveLocals(builder);
     const pending = unwritten(builder, operation);
-    if (pending !== undefined) live.delete(pending);
-    entries = outstanding(builder, live);
+    if (pending !== undefined) live.delete(pending.index);
+    entries = outstanding(builder, live.values());
   }
   endBlock(builder, {
     kind: "MayThrow",
@@ -385,13 +406,16 @@ export function endLocals(
   tokenId: number,
   locals: readonly LocalId[],
 ): void {
-  const live = new Set([...liveLocals(builder), ...locals]);
+  const live = byIndex([...liveLocals(builder).values(), ...locals]);
   for (const local of locals) {
-    live.delete(local);
+    live.delete(local.index);
     if (needsDropping(builder, local)) {
       const place = localPlace(local);
       // A drop that throws still ends its local.
-      const cleanup = [{ local, drops: false }, ...outstanding(builder, live)];
+      const cleanup = [
+        { local, drops: false },
+        ...outstanding(builder, live.values()),
+      ];
       throwingBlock(builder, { kind: "Drop", tokenId, place }, cleanup);
     }
     builder.statements.push({ kind: "ScopeEnd", tokenId, local });
@@ -400,10 +424,10 @@ export function endLocals(
 
 /** The blocks that unwind, following the body's own. */
 interface Unwinding {
-  readonly resume: number;
+  readonly resume: BlockId;
   readonly blocks: BasicBlock[];
   /** The first block of each chain already built. */
-  readonly chains: Map<string, number>;
+  readonly chains: Map<string, BlockId>;
 }
 
 /** The block a throw goes to with `entries` outstanding. Chains that end the
@@ -412,17 +436,19 @@ function unwindTo(
   unwinding: Unwinding,
   entries: readonly Outstanding[],
   tokenId: number,
-): number {
+): BlockId {
   const [head, ...rest] = entries;
   // Ending a local matters only to a drop that comes after it.
   if (head === undefined || !entries.some((entry) => entry.drops)) {
     return unwinding.resume;
   }
-  const key = entries.map((entry) => `${entry.local}:${entry.drops}`).join(",");
+  const key = entries
+    .map((entry) => `${entry.local.index}:${entry.drops}`)
+    .join(",");
   const built = unwinding.chains.get(key);
   if (built !== undefined) return built;
   const next = unwindTo(unwinding, rest, tokenId);
-  const first = unwinding.resume + 1 + unwinding.blocks.length;
+  const first = unwinding.resume.index + 1 + unwinding.blocks.length;
   const { local } = head;
   if (head.drops) {
     const operation: Operation = {
@@ -430,7 +456,7 @@ function unwindTo(
       tokenId,
       place: localPlace(local),
     };
-    const after = first + 1;
+    const after = blockId(first + 1);
     unwinding.blocks.push({
       statements: [],
       terminator: {
@@ -445,14 +471,15 @@ function unwindTo(
     statements: [{ kind: "ScopeEnd", tokenId, local }],
     terminator: { kind: "Goto", tokenId, target: next },
   });
-  unwinding.chains.set(key, first);
-  return first;
+  const chain = blockId(first);
+  unwinding.chains.set(key, chain);
+  return chain;
 }
 
-function blockAt(builder: Builder, label: Label): number {
-  const index = builder.labels.get(label);
-  assert(index !== undefined, "Expected every label to start a block");
-  return index;
+function blockAt(builder: Builder, label: Label): BlockId {
+  const block = builder.labels.get(label.index);
+  assert(block !== undefined, "Expected every label to start a block");
+  return block;
 }
 
 function terminatorOf(
@@ -487,7 +514,7 @@ function terminatorOf(
 /** The body's blocks in order, with the block that resumes a throw last. */
 export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
   const unwinding: Unwinding = {
-    resume: builder.blocks.length + 1,
+    resume: blockId(builder.blocks.length + 1),
     blocks: [],
     chains: new Map(),
   };

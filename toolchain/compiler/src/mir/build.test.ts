@@ -1882,6 +1882,60 @@ describe("lowering drops", (): void => {
     );
   });
 
+  it("drops the names of one pattern in reverse when a call throws", (): void => {
+    expect(
+      bodyOfF(
+        "trait Drop { fn drop(&mut self); } struct D { v: i32 } impl Drop for D { fn drop(&mut self) {} } struct W { a: D, b: D } fn g() {} fn f(w: W) { let W { a, b } = w; g(); }",
+      ),
+    ).toBe(
+      [
+        "fn f(_1 w: W) -> ()",
+        "  let _2 a: D",
+        "  let _3 b: D",
+        "  let _4: ()",
+        "  bb0:",
+        "    _2 = move _1.a",
+        "    _3 = move _1.b",
+        "    _4 = call g() -> bb1, unwind bb10",
+        "  bb1:",
+        "    end _4",
+        "    drop _3 -> bb2, unwind bb12",
+        "  bb2:",
+        "    end _3",
+        "    drop _2 -> bb3, unwind bb13",
+        "  bb3:",
+        "    end _2",
+        "    drop _1 -> bb4, unwind bb5",
+        "  bb4:",
+        "    end _1",
+        "    return",
+        "  bb5:",
+        "    resume",
+        "  bb6:",
+        "    drop _1 -> bb7, unwind bb7",
+        "  bb7:",
+        "    end _1",
+        "    goto -> bb5",
+        "  bb8:",
+        "    drop _2 -> bb9, unwind bb9",
+        "  bb9:",
+        "    end _2",
+        "    goto -> bb6",
+        "  bb10:",
+        "    drop _3 -> bb11, unwind bb11",
+        "  bb11:",
+        "    end _3",
+        "    goto -> bb8",
+        "  bb12:",
+        "    end _3",
+        "    goto -> bb8",
+        "  bb13:",
+        "    end _2",
+        "    goto -> bb6",
+      ].join("\n"),
+    );
+  });
+
   it("does not drop plain structs, plain enums or references", (): void => {
     expect(
       bodyOfF(

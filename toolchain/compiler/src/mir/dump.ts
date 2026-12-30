@@ -33,14 +33,14 @@ function dumpProjected(base: string, projection: Projection): string {
     case "Element":
       return `${base}[${projection.position}]`;
     case "Index":
-      return `${base}[_${projection.index}]`;
+      return `${base}[_${projection.index.index}]`;
     default:
       return assertNever(projection);
   }
 }
 
 function dumpPlace(place: Place): string {
-  let text = `_${place.local}`;
+  let text = `_${place.local.index}`;
   for (const projection of place.projections) {
     text = dumpProjected(text, projection);
   }
@@ -134,7 +134,7 @@ function dumpStatement(statement: Statement): string {
     case "Assign":
       return `${dumpPlace(statement.place)} = ${dumpRvalue(statement.value)}`;
     case "ScopeEnd":
-      return `end _${statement.local}`;
+      return `end _${statement.local.index}`;
     default:
       return assertNever(statement);
   }
@@ -173,15 +173,15 @@ function dumpTerminator(terminator: Terminator): string {
     case "Resume":
       return "resume";
     case "Goto":
-      return `goto -> bb${terminator.target}`;
+      return `goto -> bb${terminator.target.index}`;
     case "Test": {
       const asked = `${dumpPlace(terminator.place)} ${dumpTest(terminator.test)}`;
-      return `if ${asked} -> bb${terminator.whenTrue}, else bb${terminator.whenFalse}`;
+      return `if ${asked} -> bb${terminator.whenTrue.index}, else bb${terminator.whenFalse.index}`;
     }
     case "Branch":
-      return `if ${dumpOperand(terminator.condition)} -> bb${terminator.whenTrue}, else bb${terminator.whenFalse}`;
+      return `if ${dumpOperand(terminator.condition)} -> bb${terminator.whenTrue.index}, else bb${terminator.whenFalse.index}`;
     case "MayThrow":
-      return `${dumpOperation(terminator.operation)} -> bb${terminator.target}, unwind bb${terminator.unwind}`;
+      return `${dumpOperation(terminator.operation)} -> bb${terminator.target.index}, unwind bb${terminator.unwind.index}`;
     default:
       return assertNever(terminator);
   }
@@ -205,9 +205,9 @@ function dumpLocal(local: Local, id: number): string {
 
 export function dumpMir(body: Body): string {
   const locals = body.locals.map((local, id) => dumpLocal(local, id));
-  const firstDeclared = RETURN_LOCAL + 1 + body.parameterCount;
-  const parameters = locals.slice(RETURN_LOCAL + 1, firstDeclared);
-  const result = body.locals[RETURN_LOCAL];
+  const firstDeclared = RETURN_LOCAL.index + 1 + body.parameterCount;
+  const parameters = locals.slice(RETURN_LOCAL.index + 1, firstDeclared);
+  const result = body.locals[RETURN_LOCAL.index];
   assert(result !== undefined, "Expected a local for the result");
   const returnType = describeType(result.type);
   return [
