@@ -133,7 +133,7 @@ function forMatched(
     if (!last) {
       let checks = alternative.tests;
       if (recorded !== undefined) checks = [passedAs(recorded, index)];
-      lowerTests(builder, checks, next, tokenId, false);
+      lowerTests(builder, checks, next, tokenId);
     }
     bind(alternative.bindings);
     if (alternatives.length > 1) goto(builder, tokenId, join);

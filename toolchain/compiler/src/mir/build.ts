@@ -1000,8 +1000,7 @@ function lowerArm(
     let fail = next;
     if (!last) fail = newLabel(builder);
     if (!(final && last)) {
-      const guarded = isSome(arm.guard);
-      lowerTests(builder, alternative.tests, fail, tokenId, guarded);
+      lowerTests(builder, alternative.tests, fail, tokenId);
     }
     if (isSome(arm.guard)) {
       const guard = arm.guard.value;
@@ -1290,7 +1289,9 @@ function lowerParameters(
     patterned.push([param, local]);
   }
   for (const [param, local] of patterned) {
+    const mark = builder.temporaries.length;
     destructure(builder, param.pattern, localPlace(local), param.type);
+    endTemporaries(builder, param.pattern.tokenId, mark);
   }
 }
 

@@ -1421,47 +1421,55 @@ describe("lowering match and patterns", (): void => {
     ).toBe(
       [
         "fn f(_1 a: [E; 2]) -> ()",
-        "  let _2 x: i32",
-        "  let _3 y: i32",
+        "  let _2: usize",
+        "  let _3: usize",
+        "  let _4 x: i32",
+        "  let _5 y: i32",
         "  bb0:",
         "    if _1[0] is A -> bb1, else bb2",
         "  bb1:",
+        "    _2 = const 0",
         "    goto -> bb4",
         "  bb2:",
         "    if _1[0] is B -> bb3, else bb15",
         "  bb3:",
+        "    _2 = const 1",
         "    goto -> bb4",
         "  bb4:",
         "    if _1[1] is A -> bb5, else bb6",
         "  bb5:",
+        "    _3 = const 0",
         "    goto -> bb8",
         "  bb6:",
         "    if _1[1] is B -> bb7, else bb15",
         "  bb7:",
+        "    _3 = const 1",
         "    goto -> bb8",
         "  bb8:",
-        "    if _1[0] is A -> bb9, else bb10",
+        "    if _2 == const 0 -> bb9, else bb10",
         "  bb9:",
-        "    _2 = copy (_1[0] as A).0",
+        "    _4 = copy (_1[0] as A).0",
         "    goto -> bb11",
         "  bb10:",
-        "    _2 = copy (_1[0] as B).0",
+        "    _4 = copy (_1[0] as B).0",
         "    goto -> bb11",
         "  bb11:",
-        "    if _1[1] is A -> bb12, else bb13",
+        "    if _3 == const 0 -> bb12, else bb13",
         "  bb12:",
-        "    _3 = copy (_1[1] as A).0",
+        "    _5 = copy (_1[1] as A).0",
         "    goto -> bb14",
         "  bb13:",
-        "    _3 = copy (_1[1] as B).0",
+        "    _5 = copy (_1[1] as B).0",
         "    goto -> bb14",
         "  bb14:",
-        "    end _3",
-        "    end _2",
+        "    end _5",
+        "    end _4",
         "    goto -> bb16",
         "  bb15:",
         "    goto -> bb16",
         "  bb16:",
+        "    end _3",
+        "    end _2",
         "    end _1",
         "    return",
       ].join("\n"),
@@ -1653,6 +1661,49 @@ describe("lowering match and patterns", (): void => {
     expect(dump).toContain(`${written} = &mut (_1.e as A).0`);
     expect(dump).toContain(`${written} = &mut (_1.e as B).0`);
   });
+
+  it.each([
+    {
+      position: "an arm",
+      body: (pattern: string): string =>
+        `match a { ${pattern} => {}, _ => {} }`,
+      spare: ", C",
+    },
+    {
+      position: "a final arm",
+      body: (pattern: string): string => `match a { ${pattern} => {} }`,
+      spare: "",
+    },
+    {
+      position: "a let",
+      body: (pattern: string): string => `let ${pattern} = a;`,
+      spare: "",
+    },
+    {
+      position: "a guarded arm",
+      body: (pattern: string): string =>
+        `match a { ${pattern} if true => {}, _ => {} }`,
+      spare: "",
+    },
+  ])(
+    "adds the same blocks for each or-pattern nested in another in $position",
+    ({ body, spare }): void => {
+      const blocks = (depth: number): number => {
+        const enums = ["enum E1 { A(i32), B(i32) }"];
+        let pattern = "E1::A(x) | E1::B(x)";
+        for (let at = 2; at <= depth; at += 1) {
+          enums.push(`enum E${at} { A(E${at - 1}), B(i32)${spare} }`);
+          pattern = `E${at}::A(${pattern}) | E${at}::B(x)`;
+        }
+        const dump = bodyOfF(
+          `${enums.join(" ")} fn f(a: E${depth}) { ${body(pattern)} }`,
+        );
+        return dump.match(/^ {2}bb\d+:/gm)?.length ?? 0;
+      };
+
+      expect(blocks(9) - blocks(7)).toBe(blocks(7) - blocks(5));
+    },
+  );
 
   it("reads a name through a reference in a guard when its place differs", (): void => {
     expect(

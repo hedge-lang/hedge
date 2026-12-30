@@ -23,11 +23,10 @@ export function lowerTests(
   checks: readonly Check[],
   whenFalse: Label,
   tokenId: number,
-  record: boolean,
 ): void {
   for (const check of checks) {
     if (check.kind === "Either") {
-      lowerEither(builder, check, whenFalse, tokenId, record);
+      lowerEither(builder, check, whenFalse, tokenId);
       continue;
     }
     const { place, test } = check;
@@ -44,18 +43,18 @@ export function lowerTests(
   }
 }
 
-/** Branches to `whenFalse` unless one of the alternatives passes. With
- * `record`, notes which one, for use after code that can change the answer. */
+/** Branches to `whenFalse` unless one of the alternatives passes. Where that
+ * decides a binding, notes which one, so that binding need not ask again:
+ * code run in between could change the answer. */
 function lowerEither(
   builder: Builder,
   either: Either,
   whenFalse: Label,
   tokenId: number,
-  record: boolean,
 ): void {
   const { alternatives, choice } = either;
   let taken: Option<Place> = none();
-  if (record && isSome(choice)) {
+  if (isSome(choice)) {
     const type: Semantics.Type = { kind: "PrimitiveUsizeType" };
     const local = declareTemporary(builder, type);
     builder.choices.set(choice.value, local);
@@ -66,7 +65,7 @@ function lowerEither(
     const last = index === alternatives.length - 1;
     let next = whenFalse;
     if (!last) next = newLabel(builder);
-    lowerTests(builder, alternative.tests, next, tokenId, record);
+    lowerTests(builder, alternative.tests, next, tokenId);
     if (isSome(taken)) {
       const value: Operand = { kind: "Const", value: String(index) };
       store(builder, taken.value, tokenId, use(value, false));
