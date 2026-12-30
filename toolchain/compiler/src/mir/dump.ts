@@ -39,7 +39,7 @@ function dumpProjected(base: string, projection: Projection): string {
   }
 }
 
-function dumpPlace(place: Place): string {
+export function dumpPlace(place: Place): string {
   let text = `_${place.local.index}`;
   for (const projection of place.projections) {
     text = dumpProjected(text, projection);

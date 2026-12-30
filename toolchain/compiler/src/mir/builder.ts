@@ -363,6 +363,10 @@ export function throwingBlock(
   startBlock(builder, target);
 }
 
+export function use(operand: Operand, mayThrow: boolean): Evaluated {
+  return { kind: "Rvalue", value: { kind: "Use", operand }, mayThrow };
+}
+
 export function store(
   builder: Builder,
   place: Place,

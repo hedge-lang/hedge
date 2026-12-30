@@ -1381,6 +1381,302 @@ describe("lowering match and patterns", (): void => {
     );
   });
 
+  it.each([
+    { shape: "literals", type: "i32", place: (): string => "1 | 2" },
+    { shape: "variants", type: "E", place: (): string => "E::A | E::B" },
+    {
+      shape: "alternatives inside one",
+      type: "E",
+      place: (): string => "E::C(1 | 2) | E::A",
+    },
+    {
+      shape: "bindings",
+      type: "E",
+      place: (at: number): string => `E::C(x${at}) | E::D(x${at})`,
+    },
+    {
+      shape: "bindings under a guard",
+      type: "E",
+      place: (at: number): string => `E::C(x${at}) | E::D(x${at})`,
+      guard: " if true",
+    },
+  ])(
+    "adds the same blocks for each independent or-pattern of $shape",
+    ({ type, place, guard = "" }): void => {
+      const blocks = (count: number): number => {
+        const places = Array.from({ length: count }, (_, at) => place(at));
+        const source = `enum E { A, B, C(i32), D(i32) } fn f(a: [${type}; ${count}]) { match a { [${places.join(", ")}]${guard} => {}, _ => {} } }`;
+        return bodyOfF(source).match(/^ {2}bb\d+:/gm)?.length ?? 0;
+      };
+
+      expect(blocks(8) - blocks(6)).toBe(blocks(6) - blocks(4));
+    },
+  );
+
+  it("assigns names bound at different places only after every check passes", (): void => {
+    expect(
+      bodyOfF(
+        "enum E { A(i32), B(i32), C } fn f(a: [E; 2]) { match a { [E::A(x) | E::B(x), E::A(y) | E::B(y)] => {}, _ => {} } }",
+      ),
+    ).toBe(
+      [
+        "fn f(_1 a: [E; 2]) -> ()",
+        "  let _2 x: i32",
+        "  let _3 y: i32",
+        "  bb0:",
+        "    if _1[0] is A -> bb1, else bb2",
+        "  bb1:",
+        "    goto -> bb4",
+        "  bb2:",
+        "    if _1[0] is B -> bb3, else bb15",
+        "  bb3:",
+        "    goto -> bb4",
+        "  bb4:",
+        "    if _1[1] is A -> bb5, else bb6",
+        "  bb5:",
+        "    goto -> bb8",
+        "  bb6:",
+        "    if _1[1] is B -> bb7, else bb15",
+        "  bb7:",
+        "    goto -> bb8",
+        "  bb8:",
+        "    if _1[0] is A -> bb9, else bb10",
+        "  bb9:",
+        "    _2 = copy (_1[0] as A).0",
+        "    goto -> bb11",
+        "  bb10:",
+        "    _2 = copy (_1[0] as B).0",
+        "    goto -> bb11",
+        "  bb11:",
+        "    if _1[1] is A -> bb12, else bb13",
+        "  bb12:",
+        "    _3 = copy (_1[1] as A).0",
+        "    goto -> bb14",
+        "  bb13:",
+        "    _3 = copy (_1[1] as B).0",
+        "    goto -> bb14",
+        "  bb14:",
+        "    end _3",
+        "    end _2",
+        "    goto -> bb16",
+        "  bb15:",
+        "    goto -> bb16",
+        "  bb16:",
+        "    end _1",
+        "    return",
+      ].join("\n"),
+    );
+  });
+
+  it.each([
+    {
+      position: "a let",
+      source: (type: string, pattern: string): string =>
+        `fn f(a: ${type}) { let ${pattern} = a; }`,
+    },
+    {
+      position: "a parameter",
+      source: (type: string, pattern: string): string =>
+        `fn f(${pattern}: ${type}) {}`,
+    },
+  ])(
+    "adds the same blocks for each or-pattern of $position",
+    ({ source }): void => {
+      const blocks = (count: number): number => {
+        const places = Array.from(
+          { length: count },
+          (_, at) => `E::L(x${at}) | E::R(x${at})`,
+        );
+        const whole = source(`[E; ${count}]`, `[${places.join(", ")}]`);
+        const dump = bodyOfF(`enum E { L(i32), R(i32) } ${whole}`);
+        return dump.match(/^ {2}bb\d+:/gm)?.length ?? 0;
+      };
+
+      expect(blocks(8) - blocks(6)).toBe(blocks(6) - blocks(4));
+    },
+  );
+
+  it.each([
+    {
+      position: "an arm",
+      body: "match w { W { e: E::A(s, t) | E::B(s, t) } => {} }",
+    },
+    {
+      position: "a guarded arm",
+      body: "match w { W { e: E::A(s, t) | E::B(s, t) } if g() => {}, _ => {} }",
+    },
+    {
+      position: "a guarded arm that also borrows",
+      body: "match w { W { e: E::A(&s, t) | E::B(&s, t) } if g() => {}, _ => {} }",
+    },
+    { position: "a let", body: "let W { e: E::A(s, t) | E::B(s, t) } = w;" },
+  ])(
+    "tells the alternatives apart before any name of $position moves",
+    ({ body }): void => {
+      const dump = bodyOfF(
+        `struct S { v: i32 } enum E { A(S, S), B(S, S) } struct W { e: E } fn g() -> bool { true } fn f(w: W) { ${body} }`,
+      );
+      const moved = dump.indexOf("move (_1.e");
+
+      expect(moved).toBeGreaterThan(-1);
+      expect(dump.lastIndexOf("if _1.e is")).toBeLessThan(moved);
+    },
+  );
+
+  it.each([
+    { position: "an arm", rest: "" },
+    { position: "a guarded arm", rest: " if g() => {}, _" },
+  ])(
+    "tells nested choices apart before their names move in $position",
+    ({ rest }): void => {
+      const dump = bodyOfF(
+        `struct S { v: i32 } enum F { X(S), Y(S) } enum E { A(S, F), B(S, F) } struct W { e: E } fn g() -> bool { true } fn f(w: W) { match w { W { e: E::A(u, F::X(s) | F::Y(s)) | E::B(u, F::X(s) | F::Y(s)) }${rest} => {} } }`,
+      );
+      // Whether a later line tests the value that `line` moved part of.
+      const testedAgain = dump.split("\n").some((line, at, lines) => {
+        const moved = /move \((_1\.e as \w\)\.1)/.exec(line)?.[1];
+        if (moved === undefined) return false;
+        const block = lines.slice(at + 1);
+        const end = block.findIndex((each) => each.includes("goto"));
+        return block.slice(0, end).some((each) => each.includes(`if ${moved}`));
+      });
+
+      expect(dump).toContain("move (");
+      expect(testedAgain).toBe(false);
+      expect(dump.match(/_\d+ = move \(/g)).toHaveLength(6);
+    },
+  );
+
+  it("reads a name through a reference in a guard when its place differs", (): void => {
+    expect(
+      bodyOfF(
+        "struct P { p: [i32; 2], q: E } enum E { A(i32), B(i32), C } fn g(x: i32, y: i32) -> bool { true } fn f(s: P) { match s { P { p: [x, 1] | [x, 2], q: E::A(y) | E::B(y) } if g(x, y) => {}, _ => {} } }",
+      ),
+    ).toBe(
+      [
+        "fn f(_1 s: P) -> ()",
+        "  let _2: &i32",
+        "  let _3: bool",
+        "  let _4 x: i32",
+        "  let _5 y: i32",
+        "  bb0:",
+        "    if _1.p[1] == const 1 -> bb1, else bb2",
+        "  bb1:",
+        "    goto -> bb4",
+        "  bb2:",
+        "    if _1.p[1] == const 2 -> bb3, else bb18",
+        "  bb3:",
+        "    goto -> bb4",
+        "  bb4:",
+        "    if _1.q is A -> bb5, else bb6",
+        "  bb5:",
+        "    goto -> bb8",
+        "  bb6:",
+        "    if _1.q is B -> bb7, else bb18",
+        "  bb7:",
+        "    goto -> bb8",
+        "  bb8:",
+        "    if _1.q is A -> bb9, else bb10",
+        "  bb9:",
+        "    _2 = &(_1.q as A).0",
+        "    goto -> bb11",
+        "  bb10:",
+        "    _2 = &(_1.q as B).0",
+        "    goto -> bb11",
+        "  bb11:",
+        "    _3 = call g(copy _1.p[0], copy (*_2)) -> bb12, unwind bb20",
+        "  bb12:",
+        "    if copy _3 -> bb13, else bb17",
+        "  bb13:",
+        "    end _3",
+        "    end _2",
+        "    _4 = copy _1.p[0]",
+        "    if _1.q is A -> bb14, else bb15",
+        "  bb14:",
+        "    _5 = copy (_1.q as A).0",
+        "    goto -> bb16",
+        "  bb15:",
+        "    _5 = copy (_1.q as B).0",
+        "    goto -> bb16",
+        "  bb16:",
+        "    end _5",
+        "    end _4",
+        "    goto -> bb19",
+        "  bb17:",
+        "    end _3",
+        "    end _2",
+        "    goto -> bb18",
+        "  bb18:",
+        "    goto -> bb19",
+        "  bb19:",
+        "    end _1",
+        "    return",
+        "  bb20:",
+        "    resume",
+      ].join("\n"),
+    );
+  });
+
+  it("binds a reference before a guard from whichever alternative matched", (): void => {
+    expect(
+      bodyOfF(
+        "struct P { p: [i32; 2], q: E } enum E { A(i32), B(i32), C } fn g(x: i32, y: &i32) -> bool { true } fn f(s: P) { match s { P { p: [x, 1] | [x, 2], q: E::A(&y) | E::B(&y) } if g(x, y) => {}, _ => {} } }",
+      ),
+    ).toBe(
+      [
+        "fn f(_1 s: P) -> ()",
+        "  let _2 y: &i32",
+        "  let _3: bool",
+        "  let _4 x: i32",
+        "  bb0:",
+        "    if _1.p[1] == const 1 -> bb1, else bb2",
+        "  bb1:",
+        "    goto -> bb4",
+        "  bb2:",
+        "    if _1.p[1] == const 2 -> bb3, else bb15",
+        "  bb3:",
+        "    goto -> bb4",
+        "  bb4:",
+        "    if _1.q is A -> bb5, else bb6",
+        "  bb5:",
+        "    goto -> bb8",
+        "  bb6:",
+        "    if _1.q is B -> bb7, else bb15",
+        "  bb7:",
+        "    goto -> bb8",
+        "  bb8:",
+        "    if _1.q is A -> bb9, else bb10",
+        "  bb9:",
+        "    _2 = &(_1.q as A).0",
+        "    goto -> bb11",
+        "  bb10:",
+        "    _2 = &(_1.q as B).0",
+        "    goto -> bb11",
+        "  bb11:",
+        "    _3 = call g(copy _1.p[0], copy _2) -> bb12, unwind bb17",
+        "  bb12:",
+        "    if copy _3 -> bb13, else bb14",
+        "  bb13:",
+        "    end _3",
+        "    _4 = copy _1.p[0]",
+        "    end _4",
+        "    end _2",
+        "    goto -> bb16",
+        "  bb14:",
+        "    end _3",
+        "    end _2",
+        "    goto -> bb15",
+        "  bb15:",
+        "    goto -> bb16",
+        "  bb16:",
+        "    end _1",
+        "    return",
+        "  bb17:",
+        "    resume",
+      ].join("\n"),
+    );
+  });
+
   it("binds the same local from whichever alternative matched", (): void => {
     expect(
       bodyOfF(
