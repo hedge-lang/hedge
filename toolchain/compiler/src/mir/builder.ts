@@ -89,6 +89,8 @@ export interface Builder {
   readonly localsByBinding: Map<number, LocalId>;
   /** Names a guard reads where they were matched, before they are bound. */
   readonly aliases: Map<number, Place>;
+  /** The local noting which alternative of a nested `|` passed. */
+  readonly choices: Map<string, LocalId>;
   readonly blocks: FinishedBlock[];
   /** Each label's position in `blocks`. */
   readonly labels: Map<number, BlockId>;
@@ -361,6 +363,10 @@ export function throwingBlock(
     cleanup: entries,
   });
   startBlock(builder, target);
+}
+
+export function use(operand: Operand, mayThrow: boolean): Evaluated {
+  return { kind: "Rvalue", value: { kind: "Use", operand }, mayThrow };
 }
 
 export function store(

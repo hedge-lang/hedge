@@ -11,12 +11,7 @@ import {
   type NeedsDrop,
 } from "../semantics/needs-drop.js";
 import { substituteGenericType } from "../semantics/substitute.js";
-import {
-  expandPattern,
-  type Alternative,
-  type PatternBinding,
-  type PlaceTest,
-} from "./patterns.js";
+import { expandPattern, namedBindings, type Alternative } from "./patterns.js";
 import { assert } from "../assert.js";
 import { isSome, none, some, unwrapSomeOr, type Option } from "../option.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
@@ -48,6 +43,7 @@ import {
   endBlock,
   goto,
   store,
+  use,
   endTemporaries,
   endLocals,
   rank,
@@ -58,6 +54,17 @@ import {
   type Evaluated,
   throwingBlock,
 } from "./builder.js";
+import { lowerTests } from "./checks.js";
+import {
+  bindMatched,
+  bindNames,
+  nameOf,
+  namesOf,
+  localOf,
+  readBeforeGuard,
+  splitForGuard,
+  type Names,
+} from "./bindings.js";
 import type * as Semantics from "../semantics/ast.js";
 import {
   project,
@@ -190,10 +197,6 @@ function isPlaceExpression(
     expression.kind === "DereferenceExpression" ||
     expression.kind === "IndexExpression"
   );
-}
-
-function use(operand: Operand, mayThrow: boolean): Evaluated {
-  return { kind: "Rvalue", value: { kind: "Use", operand }, mayThrow };
 }
 
 function lowerOperand(
@@ -892,77 +895,6 @@ function isPlainBinding(pattern: Semantics.Pattern): boolean {
   );
 }
 
-/** One name of a pattern, which each of its alternatives may declare. A use
- * resolves to any one of those declarations. */
-interface Name {
-  local: Option<LocalId>;
-  readonly tokenIds: number[];
-}
-
-type Names = ReadonlyMap<string, Name>;
-
-function namesOf(alternatives: readonly Alternative[]): Names {
-  const names = new Map<string, Name>();
-  for (const { bindings } of alternatives) {
-    for (const binding of bindings) {
-      const name = names.get(binding.name) ?? { local: none(), tokenIds: [] };
-      name.tokenIds.push(binding.tokenId);
-      names.set(binding.name, name);
-    }
-  }
-  return names;
-}
-
-function nameOf(names: Names, binding: PatternBinding): Name {
-  const name = names.get(binding.name);
-  assert(name !== undefined, "Expected the pattern to declare the name");
-  return name;
-}
-
-/** The local of `name`, declared the first time it is bound. */
-function localOf(
-  builder: Builder,
-  name: Name,
-  binding: PatternBinding,
-): LocalId {
-  if (isSome(name.local)) return name.local.value;
-  const local = addLocal(builder, {
-    name: some(binding.name),
-    type: binding.type,
-  });
-  builder.scope.push(local);
-  rank(builder, local);
-  if (binding.mutable) builder.reassignable.add(local.index);
-  name.local = some(local);
-  return local;
-}
-
-/** Gives the names that `bindings` bind their values. */
-function bindNames(
-  builder: Builder,
-  bindings: readonly PatternBinding[],
-  names: Names,
-): LocalId[] {
-  return bindings.map((binding) => {
-    const name = nameOf(names, binding);
-    const local = localOf(builder, name, binding);
-    for (const tokenId of name.tokenIds) {
-      builder.localsByBinding.set(tokenId, local);
-    }
-    const value = boundValue(binding);
-    store(builder, localPlace(local), binding.tokenId, value);
-    return local;
-  });
-}
-
-function boundValue(binding: PatternBinding): Evaluated {
-  const { place, type, byReference } = binding;
-  if (!byReference) return use(read(place, type), false);
-  const mutable = type.kind === "ReferenceType" && type.mutable;
-  const value: Rvalue = { kind: "Ref", mutable, place };
-  return { kind: "Rvalue", value, mayThrow: isChecked(place) };
-}
-
 /** Binds a pattern that cannot fail. */
 function destructure(
   builder: Builder,
@@ -972,18 +904,7 @@ function destructure(
 ): void {
   const alternatives = expandPattern(pattern, place, type);
   const names = namesOf(alternatives);
-  const { tokenId } = pattern;
-  const join = newLabel(builder);
-  alternatives.forEach((alternative, index) => {
-    const last = index === alternatives.length - 1;
-    const next = newLabel(builder);
-    // Nothing else is left to match by the last one.
-    if (!last) lowerTests(builder, alternative.tests, next, tokenId);
-    bindNames(builder, alternative.bindings, names);
-    if (alternatives.length > 1) goto(builder, tokenId, join);
-    if (!last) startBlock(builder, next);
-  });
-  if (alternatives.length > 1) startBlock(builder, join);
+  bindMatched(builder, alternatives, names, pattern.tokenId);
 }
 
 interface Arm {
@@ -1002,27 +923,6 @@ interface Match {
   readonly join: Label;
 }
 
-/** Branches to `whenFalse` unless every test holds. */
-function lowerTests(
-  builder: Builder,
-  tests: readonly PlaceTest[],
-  whenFalse: Label,
-  tokenId: number,
-): void {
-  for (const { place, test } of tests) {
-    const whenTrue = newLabel(builder);
-    endBlock(builder, {
-      kind: "Test",
-      tokenId,
-      place,
-      test,
-      whenTrue,
-      whenFalse,
-    });
-    startBlock(builder, whenTrue);
-  }
-}
-
 /** Where a guard goes when it fails. Written after the arm, so that the path
  * that passes it follows it directly. */
 interface GuardFailure {
@@ -1032,8 +932,6 @@ interface GuardFailure {
   readonly target: Label;
 }
 
-/** A guard reads what it names where it was matched, so that one that fails
- * has moved nothing. A reference takes nothing, so it is bound first. */
 function lowerGuard(
   builder: Builder,
   guard: Semantics.Expression,
@@ -1041,23 +939,19 @@ function lowerGuard(
   names: Names,
   whenFalse: Label,
 ): GuardFailure {
-  const references = alternative.bindings.filter((each) => each.byReference);
-  const bound = bindNames(builder, references, names).reverse();
-  const aliased: number[] = [];
-  for (const binding of alternative.bindings) {
-    if (binding.byReference) continue;
-    for (const tokenId of nameOf(names, binding).tokenIds) {
-      builder.aliases.set(tokenId, binding.place);
-      aliased.push(tokenId);
-    }
-  }
+  const { tokenId } = guard;
   const mark = builder.temporaries.length;
+  const { bound, aliased } = readBeforeGuard(
+    builder,
+    alternative.bindings,
+    names,
+    tokenId,
+  );
   const condition = lowerOperand(builder, guard);
   for (const tokenId of aliased) builder.aliases.delete(tokenId);
   const temporaries = builder.temporaries.splice(mark).reverse();
   const passed = newLabel(builder);
   const failed = newLabel(builder);
-  const { tokenId } = guard;
   endBlock(builder, {
     kind: "Branch",
     tokenId,
@@ -1112,11 +1006,12 @@ function lowerArm(
       const guard = arm.guard.value;
       failures.push(lowerGuard(builder, guard, alternative, names, next));
     }
-    // A guard has already bound the references.
-    const bindings = alternative.bindings.filter(
-      (each) => !(isSome(arm.guard) && each.byReference),
-    );
-    bindNames(builder, bindings, names);
+    // A guard has already bound what it could without moving.
+    let { bindings } = alternative;
+    if (isSome(arm.guard)) {
+      bindings = splitForGuard(bindings).late;
+    }
+    bindNames(builder, bindings, names, tokenId);
     if (alternatives.length > 1) goto(builder, tokenId, body);
     if (!last) startBlock(builder, fail);
   });
@@ -1167,7 +1062,7 @@ function borrowsByName(arm: Arm): boolean {
     pattern.value.type,
   );
   return alternatives.some((each) =>
-    each.bindings.some((binding) => binding.byReference),
+    namedBindings(each).some((binding) => binding.byReference),
   );
 }
 
@@ -1281,7 +1176,9 @@ function declareUnassigned(builder: Builder, pattern: Semantics.Pattern): void {
   const nowhere = localPlace(RETURN_LOCAL);
   const alternatives = expandPattern(pattern, nowhere, pattern.type);
   const names = namesOf(alternatives);
-  for (const binding of alternatives[0]?.bindings ?? []) {
+  const [first] = alternatives;
+  assert(first !== undefined, "Expected a way through the pattern");
+  for (const binding of namedBindings(first)) {
     const name = nameOf(names, binding);
     const local = localOf(builder, name, binding);
     for (const tokenId of name.tokenIds) {
@@ -1392,7 +1289,9 @@ function lowerParameters(
     patterned.push([param, local]);
   }
   for (const [param, local] of patterned) {
+    const mark = builder.temporaries.length;
     destructure(builder, param.pattern, localPlace(local), param.type);
+    endTemporaries(builder, param.pattern.tokenId, mark);
   }
 }
 
@@ -1415,6 +1314,7 @@ function lowerFunction(
     locals: [{ name: none(), type: returnType }],
     localsByBinding: new Map(),
     aliases: new Map(),
+    choices: new Map(),
     reassignable: new Set(),
     blocks: [],
     labels: new Map(),

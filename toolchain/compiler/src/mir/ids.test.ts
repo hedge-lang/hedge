@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { BlockId, LocalId } from "./ast.js";
+import {
+  isSamePlace,
+  localId,
+  type BlockId,
+  type LocalId,
+  type Place,
+  type Projection,
+} from "./ast.js";
 import type { Label } from "./builder.js";
 
 /** The type check does the asserting, through each directive. */
@@ -69,5 +76,41 @@ describe("keeping MIR ids apart", (): void => {
       return label;
     };
     expect(asLocal).toBeDefined();
+  });
+});
+
+describe("isSamePlace", (): void => {
+  const place = (...projections: Projection[]): Place => ({
+    local: localId(1),
+    projections,
+  });
+  const each: Projection[] = [
+    { kind: "Field", name: "a" },
+    { kind: "Field", name: "b" },
+    { kind: "Variant", name: "a" },
+    { kind: "Deref" },
+    { kind: "Range", start: 0, end: 1 },
+    { kind: "Range", start: 0, end: 2 },
+    { kind: "Range", start: 1, end: 2 },
+    { kind: "Element", position: 0 },
+    { kind: "Element", position: 1 },
+    { kind: "Index", index: localId(0) },
+    { kind: "Index", index: localId(1) },
+  ];
+
+  it("matches a projection with itself and no other", (): void => {
+    const matches = each.map((left) =>
+      each.filter((right) => isSamePlace(place(left), place(right))),
+    );
+
+    expect(matches).toEqual(each.map((projection) => [projection]));
+  });
+
+  it("tells apart places that differ in local or length", (): void => {
+    const other: Place = { local: localId(2), projections: [] };
+
+    expect(isSamePlace(place(), other)).toBe(false);
+    expect(isSamePlace(place(), place({ kind: "Deref" }))).toBe(false);
+    expect(isSamePlace(place({ kind: "Deref" }), place())).toBe(false);
   });
 });

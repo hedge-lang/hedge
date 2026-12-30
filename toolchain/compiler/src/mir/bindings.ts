@@ -1,0 +1,244 @@
+/** How the names a pattern binds get their locals and values. */
+
+import { assert } from "../assert.js";
+import { isSome, none, some, type Option } from "../option.js";
+import { hasCapability } from "../semantics/type-capabilities.js";
+import type { LocalId, PatternTest, Place, Rvalue } from "./ast.js";
+import {
+  addLocal,
+  declareTemporary,
+  goto,
+  isChecked,
+  localPlace,
+  newLabel,
+  rank,
+  read,
+  startBlock,
+  store,
+  use,
+  type Builder,
+  type Evaluated,
+} from "./builder.js";
+import { lowerTests } from "./checks.js";
+import {
+  namedBindings,
+  type Alternative,
+  type Bound,
+  type Check,
+  eachName,
+  type PatternBinding,
+  restrict,
+  type Selection,
+} from "./patterns.js";
+import { project, referenceTo } from "./shapes.js";
+
+/** One name of a pattern. Each alternative declares it anew, and a use
+ * resolves to any one of those declarations. */
+export interface Name {
+  local: Option<LocalId>;
+  readonly tokenIds: number[];
+}
+
+export type Names = ReadonlyMap<string, Name>;
+
+export function namesOf(alternatives: readonly Alternative[]): Names {
+  const names = new Map<string, Name>();
+  for (const alternative of alternatives) {
+    for (const binding of namedBindings(alternative)) {
+      const name = names.get(binding.name) ?? { local: none(), tokenIds: [] };
+      name.tokenIds.push(binding.tokenId, ...binding.alsoNamedBy);
+      names.set(binding.name, name);
+    }
+  }
+  return names;
+}
+
+export function nameOf(names: Names, binding: PatternBinding): Name {
+  const name = names.get(binding.name);
+  assert(name !== undefined, "Expected the pattern to declare the name");
+  return name;
+}
+
+/** The local of `name`, declared the first time it is bound. */
+export function localOf(
+  builder: Builder,
+  name: Name,
+  binding: PatternBinding,
+): LocalId {
+  if (isSome(name.local)) return name.local.value;
+  const local = addLocal(builder, {
+    name: some(binding.name),
+    type: binding.type,
+  });
+  builder.scope.push(local);
+  rank(builder, local);
+  if (binding.mutable) builder.reassignable.add(local.index);
+  name.local = some(local);
+  return local;
+}
+
+function boundValue(binding: PatternBinding): Evaluated {
+  const { place, type, byReference } = binding;
+  if (!byReference) return use(read(place, type), false);
+  const mutable = type.kind === "ReferenceType" && type.mutable;
+  const value: Rvalue = { kind: "Ref", mutable, place };
+  return { kind: "Rvalue", value, mayThrow: isChecked(place) };
+}
+
+/** Gives the names that `bindings` bind their values. */
+export function bindNames(
+  builder: Builder,
+  bindings: readonly Bound[],
+  names: Names,
+  tokenId: number,
+): LocalId[] {
+  return bindings.flatMap((binding) => {
+    if (binding.kind === "Select") {
+      const { alternatives, choice } = binding;
+      return bindMatched(builder, alternatives, names, tokenId, some(choice));
+    }
+    const name = nameOf(names, binding);
+    const local = localOf(builder, name, binding);
+    for (const id of name.tokenIds) builder.localsByBinding.set(id, local);
+    const value = boundValue(binding);
+    store(builder, localPlace(local), binding.tokenId, value);
+    return [local];
+  });
+}
+
+/** Asks whether the alternative at `index` is the one that passed. */
+function passedAs(recorded: LocalId, index: number): Check {
+  const test: PatternTest = {
+    kind: "Compare",
+    operator: "Eq",
+    value: String(index),
+  };
+  return { kind: "Test", place: localPlace(recorded), test };
+}
+
+/** Runs `bind` for whichever alternative matches, one of which must. */
+function forMatched(
+  builder: Builder,
+  alternatives: readonly Alternative[],
+  choice: Option<string>,
+  tokenId: number,
+  bind: (bindings: readonly Bound[]) => void,
+): void {
+  let recorded: LocalId | undefined;
+  if (isSome(choice)) recorded = builder.choices.get(choice.value);
+  const join = newLabel(builder);
+  alternatives.forEach((alternative, index) => {
+    const last = index === alternatives.length - 1;
+    const next = newLabel(builder);
+    // Nothing else is left to match by the last one.
+    if (!last) {
+      let checks = alternative.tests;
+      if (recorded !== undefined) checks = [passedAs(recorded, index)];
+      lowerTests(builder, checks, next, tokenId);
+    }
+    bind(alternative.bindings);
+    if (alternatives.length > 1) goto(builder, tokenId, join);
+    if (!last) startBlock(builder, next);
+  });
+  if (alternatives.length > 1) startBlock(builder, join);
+}
+
+export function bindMatched(
+  builder: Builder,
+  alternatives: readonly Alternative[],
+  names: Names,
+  tokenId: number,
+  choice: Option<string> = none(),
+): LocalId[] {
+  let locals: LocalId[] = [];
+  forMatched(builder, alternatives, choice, tokenId, (bindings) => {
+    locals = bindNames(builder, bindings, names, tokenId);
+  });
+  return locals;
+}
+
+/** Points `reference` at the place the matched alternative binds. */
+function borrowMatched(
+  builder: Builder,
+  selection: Selection,
+  reference: Place,
+  tokenId: number,
+): void {
+  const { alternatives } = selection;
+  const choice = some(selection.choice);
+  forMatched(builder, alternatives, choice, tokenId, (bindings) => {
+    for (const binding of bindings) {
+      if (binding.kind === "Select") {
+        borrowMatched(builder, binding, reference, tokenId);
+        continue;
+      }
+      const type = referenceTo(binding.type, binding.mutable, binding.tokenId);
+      const value = boundValue({ ...binding, type, byReference: true });
+      store(builder, reference, binding.tokenId, value);
+    }
+  });
+}
+
+/** Where a guard reads the one name `binding` binds, and the identifiers that
+ * declare it. */
+function guardRead(
+  builder: Builder,
+  binding: Bound,
+  names: Names,
+  tokenId: number,
+): { readonly place: Place; readonly ids: readonly number[] } {
+  if (binding.kind === "Name") {
+    return { place: binding.place, ids: nameOf(names, binding).tokenIds };
+  }
+  const [first] = namedBindings({ tests: [], bindings: [binding] });
+  assert(first !== undefined, "Expected the choice to bind a name");
+  const type = referenceTo(first.type, first.mutable, first.tokenId);
+  const reference = localPlace(declareTemporary(builder, type));
+  borrowMatched(builder, binding, reference, tokenId);
+  const place = project(reference, { kind: "Deref" });
+  return { place, ids: nameOf(names, first).tokenIds };
+}
+
+/** Whether `binding` gets its value ahead of a guard, which takes nothing: a
+ * borrow, or a copy that the guard can write without writing what was
+ * matched. */
+function boundEarly(binding: PatternBinding): boolean {
+  const { byReference, mutable, type } = binding;
+  return byReference || (mutable && hasCapability(type, "copy"));
+}
+
+/** `bindings` split into the names that any alternative binds ahead of a guard,
+ * and the rest. The whole of a name goes one way, or an alternative could go
+ * missing from its choice. */
+export function splitForGuard(bindings: readonly Bound[]): {
+  readonly early: Bound[];
+  readonly late: Bound[];
+} {
+  const all = namedBindings({ tests: [], bindings });
+  const names = new Set(all.filter(boundEarly).map((each) => each.name));
+  return {
+    early: restrict(bindings, (each) => names.has(each.name)),
+    late: restrict(bindings, (each) => !names.has(each.name)),
+  };
+}
+
+/** A guard reads a name where it was matched, so that one that fails has
+ * moved nothing. What takes nothing is bound first. */
+export function readBeforeGuard(
+  builder: Builder,
+  bindings: readonly Bound[],
+  names: Names,
+  tokenId: number,
+): { readonly bound: LocalId[]; readonly aliased: number[] } {
+  const { early, late } = splitForGuard(bindings);
+  const bound = bindNames(builder, early, names, tokenId).reverse();
+  const aliased: number[] = [];
+  for (const binding of eachName(late)) {
+    const { place, ids } = guardRead(builder, binding, names, tokenId);
+    for (const id of ids) {
+      builder.aliases.set(id, place);
+      aliased.push(id);
+    }
+  }
+  return { bound, aliased };
+}
