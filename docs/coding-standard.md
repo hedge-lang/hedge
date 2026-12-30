@@ -22,6 +22,9 @@ This is binding from the first commit; retrofitting the discipline is a rewrite.
 - **Errors are values** where it maps to Hedge's `Result`/diagnostics model;
   reserve `throw` for genuine internal-compiler-error bugs (ICEs).
 - **No structural-typing tricks** that Hedge's nominal model cannot express.
+- **Make an invalid use fail to type-check** where practical. Give each kind of
+  ID its own type, give the result of a required step a different type from its
+  input, and do not rely on a caller remembering to wrap or call something.
 
 ## Enforced in tooling
 
