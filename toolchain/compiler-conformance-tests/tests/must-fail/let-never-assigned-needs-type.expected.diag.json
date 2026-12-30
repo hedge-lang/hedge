@@ -1,0 +1,10 @@
+[
+  {
+    "code": "HEDGE-TYPE-006",
+    "kind": {
+      "kind": "SemTypeAnnotationNeeded",
+      "name": "total"
+    },
+    "relatedSpans": []
+  }
+]

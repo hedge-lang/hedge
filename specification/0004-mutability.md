@@ -40,6 +40,9 @@ users.push("foo");  // valid
 users = [];         // valid: reassignment transfers ownership
 ```
 
+A `let` with neither a type nor an initializer takes the type of the first value
+assigned to it. It is an error if none is ever assigned.
+
 ## Moves
 
 Assignment without an explicit clone moves the value: ownership and mutability
