@@ -335,6 +335,7 @@
               ["lexer"],
               ["parser"],
               ["semantics"],
+              ["mir"],
               ["ownership"],
               ["optimization"],
               ["jsim"],

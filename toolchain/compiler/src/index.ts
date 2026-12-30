@@ -31,6 +31,11 @@ export { optimize } from "./optimization/optimizer.js";
 export { generate } from "./codegen/generator.js";
 export type { Code } from "./codegen/output.js";
 
+export { buildMir } from "./mir/build.js";
+export { verifyBody } from "./mir/verify.js";
+
+export { assembleProgram } from "./prelude.js";
+
 export { compile } from "./driver.js";
 export type { CompileOptions, CompileResult } from "./driver.js";
 

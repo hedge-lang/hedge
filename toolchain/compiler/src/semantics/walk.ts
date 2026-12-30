@@ -94,11 +94,21 @@ export function childExpressions(
 }
 
 type ItemNode =
-  Semantics.FunctionDef | Semantics.ImplDecl | Semantics.TraitDecl;
+  | Semantics.FunctionDef
+  | Semantics.ImplDecl
+  | Semantics.TraitDecl
+  | Semantics.StructDecl
+  | Semantics.EnumDecl;
+
+function isTypeDecl(
+  node: Semantics.Item | Semantics.Statement,
+): node is Semantics.StructDecl | Semantics.EnumDecl {
+  return node.kind === "Struct" || node.kind === "Enum";
+}
 
 /**
  * Calls `onNode` for every `Function` (top-level, method body, or nested),
- * `Impl`, and `Trait` node anywhere in the program - at any expression
+ * `Impl`, `Trait`, `Struct` and `Enum` node anywhere in the program - at any expression
  * depth. Document order, with a method body visited
  * right before its own body is descended. Coherence makes even a block-local
  * `impl` program-wide, so its methods must emit and be ownership-checked the
@@ -125,7 +135,9 @@ function eachItemNode(
     nodes: readonly (Semantics.Item | Semantics.Statement)[],
   ): void => {
     for (const node of nodes) {
-      if (node.kind === "Function") {
+      if (isTypeDecl(node)) {
+        onNode(node);
+      } else if (node.kind === "Function") {
         onNode(node);
         visitBlock(node.body);
       } else if (node.kind === "Impl" || node.kind === "Trait") {
@@ -172,7 +184,18 @@ export function collectMethodOwners(
 ): readonly (Semantics.ImplDecl | Semantics.TraitDecl)[] {
   const owners: (Semantics.ImplDecl | Semantics.TraitDecl)[] = [];
   eachItemNode(program, (node) => {
-    if (node.kind !== "Function") owners.push(node);
+    if (node.kind === "Impl" || node.kind === "Trait") owners.push(node);
   });
   return owners;
+}
+
+/** Every `struct` and `enum` in the program, at any nesting depth. */
+export function collectTypeDecls(
+  program: Semantics.Program,
+): readonly (Semantics.StructDecl | Semantics.EnumDecl)[] {
+  const decls: (Semantics.StructDecl | Semantics.EnumDecl)[] = [];
+  eachItemNode(program, (node) => {
+    if (isTypeDecl(node)) decls.push(node);
+  });
+  return decls;
 }

@@ -20,6 +20,7 @@ import {
   bind,
   currentFrame,
   emitError,
+  withinFunction,
   newScopeFrame,
 } from "./context.js";
 import { analyzeItem } from "./check/core.js";
@@ -54,6 +55,7 @@ export function analyze(
   const ctx: AnalysisContext = {
     frames: [rootFrame],
     diagnostics: [],
+    currentFunction: none(),
     tokens,
     constResolving: new Set(),
     genericParamStack: [],
@@ -83,14 +85,16 @@ export function analyze(
     }
     const signature = item.kind === "Function" ? item.signature : item;
     if (topLevelFunctionNames.has(signature.name.text)) {
-      emitError(
-        ctx,
-        {
-          kind: "SemDefinedMoreThanOnce",
-          itemKind: "function",
-          name: signature.name.text,
-        },
-        signature.name.tokenId,
+      withinFunction(ctx, signature.name.tokenId, () =>
+        emitError(
+          ctx,
+          {
+            kind: "SemDefinedMoreThanOnce",
+            itemKind: "function",
+            name: signature.name.text,
+          },
+          signature.name.tokenId,
+        ),
       );
     } else {
       topLevelFunctionNames.add(signature.name.text);

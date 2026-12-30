@@ -9,7 +9,7 @@ the compiler_, sequenced as vertical tracer-bullet slices.
 | Area              | Decision                                                                                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Compiler language | **TypeScript** (self-hosting is the long-term goal; the production compiler is JS/Node regardless, so TS shares its ecosystem and ports cleanly via discriminated-union → enum) |
-| Pipeline          | lex → parse → resolve → typecheck → **MIR/CFG** → JS-AST → printed JS + source maps                                                                                             |
+| Pipeline          | lex → parse → resolve → typecheck → JS-AST → printed JS + source maps, with a **MIR** built beside the typed AST for ownership analysis (ADR 0014)                              |
 | Parser            | **hand-written recursive descent + Pratt** over the grammar appendix                                                                                                            |
 | Borrow checking   | **NLL on a CFG/MIR**; the same IR carries drop-point analysis and optimization                                                                                                  |
 | Drop              | **deterministic**, via `Symbol.dispose`: `using` for the common case, explicit `[Symbol.dispose]()` calls at computed drop points (drop flags, early drop, last-use)            |

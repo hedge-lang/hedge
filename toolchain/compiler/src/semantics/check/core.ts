@@ -148,6 +148,7 @@ import {
 import {
   bind,
   emitError,
+  withinFunction,
   genericParamBoundNames,
   genericParamNames,
   getType,
@@ -211,6 +212,25 @@ function selfBinding(
  * signature and body share a scope. The caller owns the enclosing
  * `SelfContext`. */
 function analyzeMethodItem(
+  ctx: AnalysisContext,
+  method: Parser.FunctionDef | Parser.FunctionSignature,
+  outerGenerics: readonly Parser.GenericParam[],
+  outerWhereClause: Option<Parser.WhereClause>,
+  selfBaseType: Semantics.Type,
+): AnalyzedMethod {
+  const signature = method.kind === "Function" ? method.signature : method;
+  return withinFunction(ctx, signature.name.tokenId, () =>
+    analyzeMethodItemBody(
+      ctx,
+      method,
+      outerGenerics,
+      outerWhereClause,
+      selfBaseType,
+    ),
+  );
+}
+
+function analyzeMethodItemBody(
   ctx: AnalysisContext,
   method: Parser.FunctionDef | Parser.FunctionSignature,
   outerGenerics: readonly Parser.GenericParam[],
@@ -443,14 +463,16 @@ function analyzeImplDecl(
           registeredImpl?.traitTypeArguments ?? [],
           shallow.isBlanket,
         );
-        recordDropImpl(
-          ctx,
-          decl,
-          targetType,
-          traitName,
-          registeredImpl?.traitTypeArguments ?? [],
-          registeredImpl?.targetTypeArguments ?? [],
-        );
+        withinFunction(ctx, decl.signature.name.tokenId, () => {
+          recordDropImpl(
+            ctx,
+            decl,
+            targetType,
+            traitName,
+            registeredImpl?.traitTypeArguments ?? [],
+            registeredImpl?.targetTypeArguments ?? [],
+          );
+        });
       }
       return [
         {
@@ -726,6 +748,15 @@ export function analyzeItem(
 }
 
 function analyzeFunction(
+  ctx: AnalysisContext,
+  decl: Parser.FunctionDef,
+): Semantics.FunctionDef {
+  return withinFunction(ctx, decl.signature.name.tokenId, () =>
+    analyzeFunctionBody(ctx, decl),
+  );
+}
+
+function analyzeFunctionBody(
   ctx: AnalysisContext,
   decl: Parser.FunctionDef,
 ): Semantics.FunctionDef {

@@ -1,0 +1,507 @@
+/** The body under construction: its locals, blocks and finished result. */
+
+import { intLiteralValue } from "../semantics/const-eval.js";
+import type { SemanticFacts } from "../semantics/facts.js";
+import type { NeedsDrop } from "../semantics/needs-drop.js";
+import { assert, assertNever } from "../assert.js";
+import { isSome, none, some, type Option } from "../option.js";
+import { hasCapability } from "../semantics/type-capabilities.js";
+import { isIntegerType } from "../semantics/type-equality.js";
+import {
+  type BasicBlock,
+  type BinaryOperator,
+  type Local,
+  type LocalId,
+  type Operand,
+  type Operation,
+  type PatternTest,
+  type Place,
+  type Rvalue,
+  type Statement,
+  type Terminator,
+} from "./ast.js";
+import type * as Semantics from "../semantics/ast.js";
+
+/** A block to be named before it is started. */
+export type Label = number;
+
+/** How a finished block ends, naming its successors by label. */
+type Exit =
+  | {
+      readonly kind: "Test";
+      readonly tokenId: number;
+      readonly place: Place;
+      readonly test: PatternTest;
+      readonly whenTrue: Label;
+      readonly whenFalse: Label;
+    }
+  | {
+      readonly kind: "MayThrow";
+      readonly operation: Operation;
+      readonly target: Label;
+      /** What a throw has to drop and end, latest first. */
+      readonly cleanup: readonly Outstanding[];
+    }
+  | {
+      readonly kind: "Goto";
+      readonly tokenId: number;
+      readonly target: Label;
+    }
+  | {
+      readonly kind: "Branch";
+      readonly tokenId: number;
+      readonly condition: Operand;
+      readonly whenTrue: Label;
+      readonly whenFalse: Label;
+    };
+
+/** A local still live where an operation can throw. */
+interface Outstanding {
+  readonly local: LocalId;
+  readonly drops: boolean;
+}
+
+interface FinishedBlock {
+  readonly statements: readonly Statement[];
+  readonly exit: Exit;
+}
+
+/** The body under construction. Blocks are finished in the order they are
+ * started, one at a time. */
+export interface Builder {
+  readonly facts: SemanticFacts;
+  readonly needsDrop: NeedsDrop;
+  /** Keyed by the struct type's scoped name. */
+  readonly structs: ReadonlyMap<string, Semantics.StructDecl>;
+  /** The prelude's `Ordering`, absent from a program analyzed without it. */
+  readonly ordering: Option<Semantics.Type>;
+  readonly locals: Local[];
+  /** The locals of `mut` bindings. */
+  readonly reassignable: Set<LocalId>;
+  /** Keyed by the `tokenId` of the identifier that declared the binding. */
+  readonly localsByBinding: Map<number, LocalId>;
+  /** Names a guard reads where they were matched, before they are bound. */
+  readonly aliases: Map<number, Place>;
+  readonly blocks: FinishedBlock[];
+  /** Each label's position in `blocks`. */
+  readonly labels: Map<Label, number>;
+  labelCount: number;
+  /** Statements of the block still open. */
+  readonly statements: Statement[];
+  /** Bindings of the open scopes, in declaration order. */
+  readonly scope: LocalId[];
+  /** Temporaries of the open statements. */
+  readonly temporaries: LocalId[];
+  /** Destinations being initialized that own what has been written. */
+  readonly held: LocalId[];
+  /** When each local takes its place in cleanup: a higher one goes first. */
+  readonly ranks: Map<LocalId, number>;
+  ranked: number;
+}
+
+/** An expression whose operands are evaluated, ready to be stored. */
+export type Evaluated =
+  | {
+      readonly kind: "Rvalue";
+      readonly value: Rvalue;
+      readonly mayThrow: boolean;
+    }
+  | {
+      readonly kind: "Call";
+      readonly callee: Operand;
+      readonly arguments: readonly Operand[];
+    };
+
+export function localPlace(local: LocalId): Place {
+  return { local, projections: [] };
+}
+
+export function allocateBinding(
+  builder: Builder,
+  pattern: Semantics.Pattern,
+): LocalId {
+  assert(
+    pattern.kind === "BindingPattern" && !isSome(pattern.subpattern),
+    `Cannot lower a ${pattern.kind} yet`,
+  );
+  const local = builder.locals.length;
+  builder.locals.push({ name: some(pattern.name.text), type: pattern.type });
+  return local;
+}
+
+/** Makes an allocated binding visible to the uses that name it. */
+export function bind(
+  builder: Builder,
+  pattern: Semantics.Pattern,
+  local: LocalId,
+): void {
+  assert(pattern.kind === "BindingPattern", "Expected a binding pattern");
+  builder.localsByBinding.set(pattern.name.tokenId, local);
+  if (pattern.mutable) builder.reassignable.add(local);
+  builder.scope.push(local);
+  rank(builder, local);
+}
+
+export function rank(builder: Builder, local: LocalId): void {
+  builder.ranks.set(local, builder.ranked++);
+}
+
+export function declareTemporary(
+  builder: Builder,
+  type: Semantics.Type,
+): LocalId {
+  const local = builder.locals.length;
+  builder.locals.push({ name: none(), type });
+  builder.temporaries.push(local);
+  rank(builder, local);
+  return local;
+}
+
+/** The place a use of a local name reads, if it is one. */
+export function boundPlace(
+  builder: Builder,
+  use: Semantics.Expression,
+): Place | undefined {
+  const binding = builder.facts.bindings.get(use.tokenId);
+  if (binding === undefined) return undefined;
+  const alias = builder.aliases.get(binding);
+  if (alias !== undefined) return alias;
+  const local = builder.localsByBinding.get(binding);
+  if (local === undefined) return undefined;
+  return localPlace(local);
+}
+
+/** A read of `place`, which moves the value out unless its type is `Copy`. */
+export function read(place: Place, type: Semantics.Type): Operand {
+  if (hasCapability(type, "copy")) return { kind: "Copy", place };
+  return { kind: "Move", place };
+}
+
+/** Whether reaching `place` needs a bounds check, which can throw. */
+export function isChecked(place: Place): boolean {
+  return place.projections.some((projection) => projection.kind === "Index");
+}
+
+/** The value of a literal, as a constant is written. */
+export function literalText(
+  literal:
+    | Semantics.IntLiteral
+    | Semantics.FloatLiteral
+    | Semantics.CharLiteral
+    | Semantics.StringLiteral
+    | Semantics.BoolLiteral,
+): string {
+  switch (literal.kind) {
+    case "IntLiteral":
+      return intLiteralValue(literal).toString();
+    case "FloatLiteral":
+      return literal.value;
+    case "CharLiteral":
+      return `'${JSON.stringify(literal.value).slice(1, -1)}'`;
+    case "StringLiteral":
+      return JSON.stringify(literal.value);
+    case "BoolLiteral":
+      return String(literal.value);
+    default:
+      return assertNever(literal);
+  }
+}
+
+/** A function, an associated constant, or a constant left unfolded by an
+ * error in its declaration. */
+function namesConstant(
+  builder: Builder,
+  expression: Semantics.PathExpression,
+): boolean {
+  if (boundPlace(builder, expression) !== undefined) return false;
+  if (expression.type.kind === "FunctionType") return true;
+  if (builder.facts.bindings.has(expression.tokenId)) return false;
+  // A unit variant or a unit struct is constructed.
+  return (
+    expression.type.kind !== "EnumType" && expression.type.kind !== "StructType"
+  );
+}
+
+/** `expression` as a constant operand, if its value is known from its text:
+ * a literal, unit, or a function named outright. */
+export function constant(
+  builder: Builder,
+  expression: Semantics.Expression,
+): Operand | undefined {
+  switch (expression.kind) {
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "CharLiteral":
+    case "StringLiteral":
+    case "BoolLiteral":
+      return { kind: "Const", value: literalText(expression) };
+    case "TupleExpression":
+      if (expression.type.kind !== "UnitType") return undefined;
+      return { kind: "Const", value: "()" };
+    case "PathExpression":
+      if (!namesConstant(builder, expression)) return undefined;
+      return { kind: "Const", value: expression.path.segments.join("::") };
+    default:
+      return undefined;
+  }
+}
+
+/** Integer division and remainder throw on a zero divisor. */
+export function divides(
+  operator: BinaryOperator,
+  type: Semantics.Type,
+): boolean {
+  return (operator === "Div" || operator === "Rem") && isIntegerType(type);
+}
+
+export function newLabel(builder: Builder): Label {
+  return builder.labelCount++;
+}
+
+export function startBlock(builder: Builder, label: Label): void {
+  builder.labels.set(label, builder.blocks.length);
+}
+
+export function endBlock(builder: Builder, exit: Exit): void {
+  builder.blocks.push({ statements: builder.statements.splice(0), exit });
+}
+
+export function goto(builder: Builder, tokenId: number, target: Label): void {
+  endBlock(builder, { kind: "Goto", tokenId, target });
+}
+
+function needsDropping(builder: Builder, local: LocalId): boolean {
+  const declared = builder.locals[local];
+  assert(declared !== undefined, "Expected a declared local");
+  return builder.needsDrop(declared.type);
+}
+
+/** Has a throw drop `local` until it is released. */
+export function hold(builder: Builder, local: LocalId): void {
+  if (needsDropping(builder, local)) builder.held.push(local);
+}
+
+/** Every local a throw has to deal with. */
+function liveLocals(builder: Builder): Set<LocalId> {
+  return new Set([...builder.scope, ...builder.temporaries, ...builder.held]);
+}
+
+/** `locals` as cleanup meets them. The names of one pattern share a rank, and
+ * go in reverse. */
+function outstanding(
+  builder: Builder,
+  locals: Iterable<LocalId>,
+): Outstanding[] {
+  return [...locals]
+    .sort((left, right) => {
+      const ranked = (local: LocalId): number => builder.ranks.get(local) ?? -1;
+      return ranked(right) - ranked(left) || right - left;
+    })
+    .map((local) => ({ local, drops: needsDropping(builder, local) }));
+}
+
+/** The temporary or destination that `operation` would write, which holds
+ * nothing new if it throws. */
+function unwritten(
+  builder: Builder,
+  operation: Operation,
+): LocalId | undefined {
+  if (operation.kind !== "Assign" && operation.kind !== "Call") {
+    return undefined;
+  }
+  let written: Place;
+  if (operation.kind === "Call") written = operation.destination;
+  else written = operation.place;
+  if (written.projections.length > 0) return undefined;
+  const { local } = written;
+  if (!builder.temporaries.includes(local) && !builder.held.includes(local)) {
+    return undefined;
+  }
+  return written.local;
+}
+
+export function throwingBlock(
+  builder: Builder,
+  operation: Operation,
+  cleanup?: readonly Outstanding[],
+): void {
+  const target = newLabel(builder);
+  let entries = cleanup;
+  if (entries === undefined) {
+    const live = liveLocals(builder);
+    const pending = unwritten(builder, operation);
+    if (pending !== undefined) live.delete(pending);
+    entries = outstanding(builder, live);
+  }
+  endBlock(builder, {
+    kind: "MayThrow",
+    operation,
+    target,
+    cleanup: entries,
+  });
+  startBlock(builder, target);
+}
+
+export function store(
+  builder: Builder,
+  place: Place,
+  tokenId: number,
+  evaluated: Evaluated,
+): void {
+  if (evaluated.kind === "Call") {
+    throwingBlock(builder, {
+      kind: "Call",
+      tokenId,
+      destination: place,
+      callee: evaluated.callee,
+      arguments: evaluated.arguments,
+    });
+    return;
+  }
+  const assignment: Operation = {
+    kind: "Assign",
+    tokenId,
+    place,
+    value: evaluated.value,
+  };
+  if (evaluated.mayThrow) {
+    throwingBlock(builder, assignment);
+    return;
+  }
+  builder.statements.push(assignment);
+}
+
+/** Ends the temporaries made since there were `mark` of them. */
+export function endTemporaries(
+  builder: Builder,
+  tokenId: number,
+  mark: number,
+): void {
+  endLocals(builder, tokenId, builder.temporaries.splice(mark).reverse());
+}
+
+export function endLocals(
+  builder: Builder,
+  tokenId: number,
+  locals: readonly LocalId[],
+): void {
+  const live = new Set([...liveLocals(builder), ...locals]);
+  for (const local of locals) {
+    live.delete(local);
+    if (needsDropping(builder, local)) {
+      const place = localPlace(local);
+      // A drop that throws still ends its local.
+      const cleanup = [{ local, drops: false }, ...outstanding(builder, live)];
+      throwingBlock(builder, { kind: "Drop", tokenId, place }, cleanup);
+    }
+    builder.statements.push({ kind: "ScopeEnd", tokenId, local });
+  }
+}
+
+/** The blocks that unwind, following the body's own. */
+interface Unwinding {
+  readonly resume: number;
+  readonly blocks: BasicBlock[];
+  /** The first block of each chain already built. */
+  readonly chains: Map<string, number>;
+}
+
+/** The block a throw goes to with `entries` outstanding. Chains that end the
+ * same way share their blocks. */
+function unwindTo(
+  unwinding: Unwinding,
+  entries: readonly Outstanding[],
+  tokenId: number,
+): number {
+  const [head, ...rest] = entries;
+  // Ending a local matters only to a drop that comes after it.
+  if (head === undefined || !entries.some((entry) => entry.drops)) {
+    return unwinding.resume;
+  }
+  const key = entries.map((entry) => `${entry.local}:${entry.drops}`).join(",");
+  const built = unwinding.chains.get(key);
+  if (built !== undefined) return built;
+  const next = unwindTo(unwinding, rest, tokenId);
+  const first = unwinding.resume + 1 + unwinding.blocks.length;
+  const { local } = head;
+  if (head.drops) {
+    const operation: Operation = {
+      kind: "Drop",
+      tokenId,
+      place: localPlace(local),
+    };
+    const after = first + 1;
+    unwinding.blocks.push({
+      statements: [],
+      terminator: {
+        kind: "MayThrow",
+        operation,
+        target: after,
+        unwind: after,
+      },
+    });
+  }
+  unwinding.blocks.push({
+    statements: [{ kind: "ScopeEnd", tokenId, local }],
+    terminator: { kind: "Goto", tokenId, target: next },
+  });
+  unwinding.chains.set(key, first);
+  return first;
+}
+
+function blockAt(builder: Builder, label: Label): number {
+  const index = builder.labels.get(label);
+  assert(index !== undefined, "Expected every label to start a block");
+  return index;
+}
+
+function terminatorOf(
+  builder: Builder,
+  exit: Exit,
+  unwinding: Unwinding,
+): Terminator {
+  switch (exit.kind) {
+    case "Goto":
+      return { ...exit, target: blockAt(builder, exit.target) };
+    case "Test":
+    case "Branch":
+      return {
+        ...exit,
+        whenTrue: blockAt(builder, exit.whenTrue),
+        whenFalse: blockAt(builder, exit.whenFalse),
+      };
+    case "MayThrow": {
+      const { operation, cleanup } = exit;
+      return {
+        kind: "MayThrow",
+        operation,
+        target: blockAt(builder, exit.target),
+        unwind: unwindTo(unwinding, cleanup, operation.tokenId),
+      };
+    }
+    default:
+      return assertNever(exit);
+  }
+}
+
+/** The body's blocks in order, with the block that resumes a throw last. */
+export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
+  const unwinding: Unwinding = {
+    resume: builder.blocks.length + 1,
+    blocks: [],
+    chains: new Map(),
+  };
+  const blocks: BasicBlock[] = builder.blocks.map((finished) => ({
+    statements: finished.statements,
+    terminator: terminatorOf(builder, finished.exit, unwinding),
+  }));
+  blocks.push({
+    statements: builder.statements,
+    terminator: { kind: "Return", tokenId },
+  });
+  if (builder.blocks.some((finished) => finished.exit.kind === "MayThrow")) {
+    const resume: Terminator = { kind: "Resume", tokenId };
+    blocks.push({ statements: [], terminator: resume }, ...unwinding.blocks);
+  }
+  return blocks;
+}

@@ -37,6 +37,9 @@ export interface AnalysisContext {
   /** Innermost scope last. Frame 0 is the top-level program. */
   readonly frames: ScopeFrame[];
   readonly diagnostics: Diagnostic[];
+  /** The name `tokenId` of the function being analyzed, so that an error can
+   * be attributed to it. */
+  currentFunction: Option<number>;
   readonly tokens: readonly Token[];
   /**
    * Flat, not scoped - only tracks names currently mid-resolution on the

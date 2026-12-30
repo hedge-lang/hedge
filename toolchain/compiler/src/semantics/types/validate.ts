@@ -42,6 +42,7 @@ import {
   popGenericParams,
   pushGenericParams,
   resolve,
+  withinFunction,
 } from "../context.js";
 import {
   type ConstFoldOutcome,
@@ -1014,6 +1015,7 @@ export function analyzeStaticReference(
     return none();
   }
   const type = resolved.value.type;
+  ctx.facts.staticReads.add(path.tokenId);
   const callee: Semantics.PathExpression = {
     kind: "PathExpression",
     tokenId: path.tokenId,
@@ -1174,6 +1176,15 @@ export function resolveTraitMethodSignature(
 }
 
 export function fnSignatureType(
+  ctx: AnalysisContext,
+  signature: Parser.FunctionSignature,
+): Semantics.FunctionType {
+  return withinFunction(ctx, signature.name.tokenId, () =>
+    resolveFnSignatureType(ctx, signature),
+  );
+}
+
+function resolveFnSignatureType(
   ctx: AnalysisContext,
   signature: Parser.FunctionSignature,
 ): Semantics.FunctionType {
