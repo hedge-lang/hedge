@@ -259,28 +259,53 @@ export function analyzeGuard(
   ) => Semantics.Expression,
 ): Option<Semantics.Expression> {
   ctx.guardFrames.push(currentFrame(ctx));
-  try {
-    return mapSome(guard, (each) => analyze(ctx, each));
-  } finally {
-    ctx.guardFrames.pop();
-  }
+  const analyzed = mapSome(guard, (each) => analyze(ctx, each));
+  ctx.guardFrames.pop();
+  return analyzed;
 }
 
-/** A binding that moves has nowhere of its own until its arm is chosen. */
+/** The name `place` is, if it is one that would move out of the value being
+ * matched by an arm whose guard is being read. */
+function movingGuardBinding(
+  ctx: AnalysisContext,
+  place: Semantics.Expression,
+): Option<string> {
+  if (place.kind !== "PathExpression" || place.path.segments.length !== 1) {
+    return none();
+  }
+  const [name] = place.path.segments;
+  if (name === undefined || hasCapability(getType(place), "copy")) {
+    return none();
+  }
+  const resolved = resolve(ctx, name);
+  if (!isSome(resolved)) return none();
+  const bound = ctx.guardFrames.some(
+    (frame) => frame.vars.get(name) === resolved.value,
+  );
+  if (!bound) return none();
+  return some(name);
+}
+
+/** A binding that moves has nowhere of its own until its arm is chosen, so
+ * what is written to it there is lost. */
 function checkAssignInGuard(
   ctx: AnalysisContext,
   lhs: Semantics.Expression,
   tokenId: number,
 ): void {
-  if (lhs.kind !== "PathExpression" || lhs.path.segments.length !== 1) return;
-  const [name] = lhs.path.segments;
-  if (name === undefined || hasCapability(getType(lhs), "copy")) return;
-  const resolved = resolve(ctx, name);
-  if (!isSome(resolved)) return;
-  const bound = ctx.guardFrames.some(
-    (frame) => frame.vars.get(name) === resolved.value,
-  );
-  if (bound) emitError(ctx, { kind: "SemAssignInGuard", name }, tokenId);
+  const name = movingGuardBinding(ctx, lhs);
+  if (!isSome(name)) return;
+  emitError(ctx, { kind: "SemAssignInGuard", name: name.value }, tokenId);
+}
+
+export function checkMutBorrowInGuard(
+  ctx: AnalysisContext,
+  operand: Semantics.Expression,
+  tokenId: number,
+): void {
+  const name = movingGuardBinding(ctx, operand);
+  if (!isSome(name)) return;
+  emitError(ctx, { kind: "SemMutBorrowInGuard", name: name.value }, tokenId);
 }
 
 /** `=`/`op=` both require the same syntactic shape on the left - a bare

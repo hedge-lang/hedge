@@ -19,6 +19,7 @@ function written(name: string, path: readonly Projection[]): string {
   for (const projection of path) {
     if (isIndexed(projection)) text += "[_]";
     else if (projection.kind === "Element") text += `.${projection.position}`;
+    else if (projection.kind === "Range") text += "[..]";
     else if (projection.kind === "Field") {
       text += text === "" ? projection.name : `.${projection.name}`;
     }

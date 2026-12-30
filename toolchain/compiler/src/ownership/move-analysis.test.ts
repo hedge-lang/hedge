@@ -601,6 +601,20 @@ describe("checking moves on the MIR", (): void => {
       at: 27,
     },
     {
+      use: "a rest of a mut array",
+      source: "fn f(mut a: [S; 3]) { let [_, ..tail] = a; }",
+      message:
+        "cannot move `a[..]` out of `mut` binding `a`; moving a field out of a `mut` binding is not supported yet",
+      at: 32,
+    },
+    {
+      use: "a match arm on a tuple struct with a Drop impl",
+      source:
+        "struct T(S, S); impl Drop for T { fn drop(&mut self) {} } fn f(t: T) { match t { T(a, _) => {} } }",
+      message: "cannot move `t.0` out of `T` because it implements `Drop`",
+      at: 83,
+    },
+    {
       use: "an element taken at a constant index",
       source: "fn f(a: [S; 2]) { take(a[0]); }",
       message:
@@ -871,6 +885,20 @@ describe("checking moves on the MIR", (): void => {
         message:
           "use of possibly-uninitialized binding `i`: initialized on some paths but not others",
         at: 69,
+        movedAt: [],
+      },
+    ]);
+  });
+
+  it("rejects writing through a reference that only its own index sets", (): void => {
+    const source =
+      "fn f(c: bool) { let mut a = [1, 2]; let mut b = [3, 4]; let mut r; if c { r = &mut a; } r[{ r = &mut b; let k: usize = 0; k }] = 5; }";
+
+    expect(reports(source)).toEqual([
+      {
+        message:
+          "use of possibly-uninitialized binding `r`: initialized on some paths but not others",
+        at: 88,
         movedAt: [],
       },
     ]);

@@ -331,6 +331,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "SemCannotAssignThroughSharedReference" },
   { kind: "SemAssignThroughDynPlace", trait: "Draw" },
   { kind: "SemAssignInGuard", name: "s" },
+  { kind: "SemMutBorrowInGuard", name: "s" },
   { kind: "SemDowncastOwnedThroughReference" },
   { kind: "SemMutMethodOnImmutableBinding", method: "poke", binding: "d" },
   { kind: "SemDowncastTargetGeneric", target: "Wrapper<i32>" },

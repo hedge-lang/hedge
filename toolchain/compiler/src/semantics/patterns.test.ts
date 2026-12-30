@@ -1404,4 +1404,40 @@ describe("assignment in a match guard", (): void => {
       "cannot assign to `v` in its match guard: the arm is not chosen yet",
     ]);
   });
+
+  it.each([
+    { how: "into a local", guard: "let r = &mut s; *r = S { v: 9 };" },
+    { how: "for a call", guard: "set(&mut s);" },
+    { how: "as a method receiver", guard: "s.reset();" },
+  ])(
+    "rejects borrowing a non-Copy mut binding of the arm mutably $how",
+    ({ guard }) => {
+      const source =
+        "fn set(r: &mut S) {} impl S { fn reset(&mut self) {} } " +
+        `fn f(w: W) { match w { W { s: mut s, .. } if { ${guard} false } => {}, _ => {} } }`;
+
+      expect(errors(source)).toEqual([
+        "cannot borrow `s` as mutable in its match guard: the arm is not chosen yet",
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      what: "a mutable borrow of a field of a binding of the arm",
+      guard: "let r = &mut s.v;",
+    },
+    { what: "a shared borrow of a binding of the arm", guard: "let r = &s;" },
+    { what: "a shared method on a binding of the arm", guard: "s.peek();" },
+    {
+      what: "a mutable borrow of a Copy binding of the arm",
+      guard: "let r = &mut n;",
+    },
+  ])("accepts $what", ({ guard }) => {
+    const source =
+      "impl S { fn peek(&self) {} } " +
+      `fn f(w: W) { match w { W { s: mut s, n: mut n } if { ${guard} false } => {}, _ => {} } }`;
+
+    expect(errors(source)).toEqual([]);
+  });
 });
