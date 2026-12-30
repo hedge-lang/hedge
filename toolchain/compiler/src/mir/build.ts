@@ -11,12 +11,7 @@ import {
   type NeedsDrop,
 } from "../semantics/needs-drop.js";
 import { substituteGenericType } from "../semantics/substitute.js";
-import {
-  expandPattern,
-  namedBindings,
-  restrict,
-  type Alternative,
-} from "./patterns.js";
+import { expandPattern, namedBindings, type Alternative } from "./patterns.js";
 import { assert } from "../assert.js";
 import { isSome, none, some, unwrapSomeOr, type Option } from "../option.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
@@ -67,6 +62,7 @@ import {
   namesOf,
   localOf,
   readBeforeGuard,
+  splitBorrowed,
   type Names,
 } from "./bindings.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -1014,7 +1010,7 @@ function lowerArm(
     // A guard has already bound the references.
     let { bindings } = alternative;
     if (isSome(arm.guard)) {
-      bindings = restrict(bindings, (each) => !each.byReference);
+      bindings = splitBorrowed(bindings).values;
     }
     bindNames(builder, bindings, names, tokenId);
     if (alternatives.length > 1) goto(builder, tokenId, body);

@@ -197,6 +197,23 @@ function guardRead(
   return { place, ids: nameOf(names, first).tokenIds };
 }
 
+/** `bindings` split into the names that any alternative borrows, and the rest.
+ * The whole of a name goes one way, or an alternative could go missing from
+ * its choice. */
+export function splitBorrowed(bindings: readonly Bound[]): {
+  readonly borrowed: Bound[];
+  readonly values: Bound[];
+} {
+  const all = namedBindings({ tests: [], bindings });
+  const names = new Set(
+    all.filter((each) => each.byReference).map((each) => each.name),
+  );
+  return {
+    borrowed: restrict(bindings, (each) => names.has(each.name)),
+    values: restrict(bindings, (each) => !names.has(each.name)),
+  };
+}
+
 /** A guard reads a name where it was matched, so that one that fails has
  * moved nothing. A reference takes nothing, so it is bound first. */
 export function readBeforeGuard(
@@ -205,9 +222,8 @@ export function readBeforeGuard(
   names: Names,
   tokenId: number,
 ): { readonly bound: LocalId[]; readonly aliased: number[] } {
-  const references = restrict(bindings, (each) => each.byReference);
-  const bound = bindNames(builder, references, names, tokenId).reverse();
-  const values = restrict(bindings, (each) => !each.byReference);
+  const { borrowed, values } = splitBorrowed(bindings);
+  const bound = bindNames(builder, borrowed, names, tokenId).reverse();
   const all = namedBindings({ tests: [], bindings: values });
   const aliased: number[] = [];
   for (const name of new Set(all.map((each) => each.name))) {

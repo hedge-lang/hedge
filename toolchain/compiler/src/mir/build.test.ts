@@ -1557,6 +1557,59 @@ describe("lowering match and patterns", (): void => {
     expect(dump.slice(written)).not.toMatch(/if _1\.a\[/);
   });
 
+  it("binds a name that only some alternatives borrow from the one that matched, ahead of the guard", (): void => {
+    expect(
+      bodyOfF(
+        "enum E<'a> { A(&'a i32), B(i32) } struct W<'a> { e: E<'a> } fn g(x: &i32) -> bool { true } fn f(w: W) { match w { W { e: E::A(x) | E::B(&x) } if g(x) => {}, _ => {} } }",
+      ),
+    ).toBe(
+      [
+        "fn f(_1 w: W) -> ()",
+        "  let _2: usize",
+        "  let _3 x: &i32",
+        "  let _4: bool",
+        "  bb0:",
+        "    if _1.e is A -> bb1, else bb2",
+        "  bb1:",
+        "    _2 = const 0",
+        "    goto -> bb4",
+        "  bb2:",
+        "    if _1.e is B -> bb3, else bb11",
+        "  bb3:",
+        "    _2 = const 1",
+        "    goto -> bb4",
+        "  bb4:",
+        "    if _2 == const 0 -> bb5, else bb6",
+        "  bb5:",
+        "    _3 = copy (_1.e as A).0",
+        "    goto -> bb7",
+        "  bb6:",
+        "    _3 = &(_1.e as B).0",
+        "    goto -> bb7",
+        "  bb7:",
+        "    _4 = call g(copy _3) -> bb8, unwind bb13",
+        "  bb8:",
+        "    if copy _4 -> bb9, else bb10",
+        "  bb9:",
+        "    end _4",
+        "    end _3",
+        "    goto -> bb12",
+        "  bb10:",
+        "    end _4",
+        "    end _3",
+        "    goto -> bb11",
+        "  bb11:",
+        "    goto -> bb12",
+        "  bb12:",
+        "    end _2",
+        "    end _1",
+        "    return",
+        "  bb13:",
+        "    resume",
+      ].join("\n"),
+    );
+  });
+
   it("reads a name through a reference in a guard when its place differs", (): void => {
     expect(
       bodyOfF(
