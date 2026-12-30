@@ -77,8 +77,16 @@ export function isSamePlace(left: Place, right: Place): boolean {
 }
 
 export type Operand =
-  | { readonly kind: "Copy"; readonly place: Place }
-  | { readonly kind: "Move"; readonly place: Place }
+  | {
+      readonly kind: "Copy";
+      readonly tokenId: number;
+      readonly place: Place;
+    }
+  | {
+      readonly kind: "Move";
+      readonly tokenId: number;
+      readonly place: Place;
+    }
   | { readonly kind: "Const"; readonly value: string };
 
 export type BinaryOperator = Semantics.BinaryExpression["operator"];
@@ -132,6 +140,8 @@ export type Rvalue =
   | { readonly kind: "Use"; readonly operand: Operand }
   | {
       readonly kind: "Ref";
+      /** Where the borrowed place is named. */
+      readonly tokenId: number;
       readonly mutable: boolean;
       readonly place: Place;
     }
@@ -148,6 +158,14 @@ export type Statement =
       readonly tokenId: number;
       readonly place: Place;
       readonly value: Rvalue;
+    }
+  /** Looks at `place` without taking it, so that it has to hold a value. */
+  | { readonly kind: "Read"; readonly tokenId: number; readonly place: Place }
+  /** Comes before storing inside `place`, which has to be there to hold it. */
+  | {
+      readonly kind: "WriteInto";
+      readonly tokenId: number;
+      readonly place: Place;
     }
   | {
       readonly kind: "ScopeEnd";

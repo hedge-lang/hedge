@@ -79,9 +79,10 @@ export function localOf(
 
 function boundValue(binding: PatternBinding): Evaluated {
   const { place, type, byReference } = binding;
-  if (!byReference) return use(read(place, type), false);
+  if (!byReference) return use(read(place, type, binding.tokenId), false);
   const mutable = type.kind === "ReferenceType" && type.mutable;
-  const value: Rvalue = { kind: "Ref", mutable, place };
+  const { tokenId } = binding;
+  const value: Rvalue = { kind: "Ref", tokenId, mutable, place };
   return { kind: "Rvalue", value, mayThrow: isChecked(place) };
 }
 
