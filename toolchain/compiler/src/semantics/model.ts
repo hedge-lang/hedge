@@ -36,6 +36,8 @@ export interface ScopeFrame {
 export interface AnalysisContext {
   /** Innermost scope last. Frame 0 is the top-level program. */
   readonly frames: ScopeFrame[];
+  /** The `tokenId`s of `let`s that no assignment has given a type yet. */
+  readonly untypedLets: Set<number>;
   readonly diagnostics: Diagnostic[];
   /** The name `tokenId` of the function being analyzed, so that an error can
    * be attributed to it. */

@@ -1,0 +1,16 @@
+struct Counter {
+  v: i32,
+}
+
+impl Counter {
+  fn add(&mut self, n: i32) {
+    self.v = self.v + n;
+  }
+}
+
+fn main() {
+  let mut c;
+  c = Counter { v: 1 };
+  c.add(2);
+  print(c.v);
+}

@@ -1,0 +1,133 @@
+/** The value an assignment stores, and the type it gives a `let` that had
+ * neither a value nor a type. */
+
+import { isSome, none, some, type Option } from "../option.js";
+import type * as Parser from "../parser/ast.js";
+import type * as Semantics from "./ast.js";
+import { emitError, getType, resolve } from "./context.js";
+import { checkPosLiteralRange } from "./literals.js";
+import type { AnalysisContext } from "./model.js";
+import { bareTypeName, describeType } from "./names.js";
+import { reconcileExpressionType } from "./reconcile.js";
+
+/** Analyzes `expression`, against `expected` when there is one. */
+type Check = (
+  ctx: AnalysisContext,
+  expression: Parser.Expression,
+  expected: Option<Semantics.Type>,
+) => Semantics.Expression;
+
+/** Records a `let` that is waiting for an assignment to give it a type. */
+export function noteUntypedLet(
+  ctx: AnalysisContext,
+  statement: Parser.LetStatement,
+): void {
+  const { pattern, type, initializer } = statement;
+  if (isSome(type) || isSome(initializer)) return;
+  if (pattern.kind !== "BindingPattern") return;
+  const variable = resolve(ctx, pattern.name.text);
+  if (!isSome(variable) || !isSome(variable.value.declaration)) return;
+  ctx.untypedLets.add(variable.value.declaration.value);
+}
+
+interface Untyped {
+  readonly name: string;
+  readonly declaration: number;
+}
+
+function untypedTarget(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+): Option<Untyped> {
+  if (lhs.kind !== "PathExpression") return none();
+  const { segments } = lhs.path;
+  if (segments.length !== 1) return none();
+  const [name] = segments;
+  if (name === undefined) return none();
+  const variable = resolve(ctx, name);
+  if (!isSome(variable) || !isSome(variable.value.declaration)) return none();
+  const declaration = variable.value.declaration.value;
+  if (!ctx.untypedLets.has(declaration)) return none();
+  return some({ name, declaration });
+}
+
+/** Gives the binding `type` wherever it is read from here on. */
+function adopt(
+  ctx: AnalysisContext,
+  untyped: Untyped,
+  type: Semantics.Type,
+): void {
+  const { name, declaration } = untyped;
+  for (let i = ctx.frames.length - 1; i >= 0; i -= 1) {
+    const frame = ctx.frames[i];
+    const variable = frame?.vars.get(name);
+    if (frame === undefined || variable === undefined) continue;
+    frame.vars.set(name, { ...variable, type });
+    ctx.untypedLets.delete(declaration);
+    return;
+  }
+}
+
+interface Assigned {
+  readonly lhs: Semantics.Expression;
+  readonly rhs: Semantics.Expression;
+}
+
+function firstAssigned(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+  untyped: Untyped,
+  rhs: Semantics.Expression,
+): Assigned {
+  const type = getType(rhs);
+  if (type.kind === "ErrorType") return { lhs, rhs };
+  adopt(ctx, untyped, type);
+  if (rhs.kind === "IntLiteral") checkPosLiteralRange(ctx, rhs, type);
+  return { lhs: { ...lhs, type }, rhs };
+}
+
+export function analyzeAssignedValue(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+  assignment: Parser.AssignExpression,
+  check: Check,
+): Assigned {
+  const untyped = untypedTarget(ctx, lhs);
+  if (isSome(untyped)) {
+    const rhs = check(ctx, assignment.rhs, none());
+    return firstAssigned(ctx, lhs, untyped.value, rhs);
+  }
+  const lhsType = getType(lhs);
+  // An assignment through a `dyn` place is rejected, and stays unchecked: the
+  // place has no assignable storage whatever the value's type, so a type
+  // mismatch on top would just be noise.
+  if (lhs.kind === "DereferenceExpression" && lhsType.kind === "DynType") {
+    const trait = bareTypeName(lhsType.traitId);
+    emitError(
+      ctx,
+      { kind: "SemAssignThroughDynPlace", trait },
+      assignment.tokenId,
+    );
+    return { lhs, rhs: check(ctx, assignment.rhs, none()) };
+  }
+  // Checked against the place's type, as an initializer is against an
+  // annotation, so that a mismatch is reported and a `dyn` rebind is boxed.
+  const analyzed = check(ctx, assignment.rhs, some(lhsType));
+  const { expr: rhs, mismatch } = reconcileExpressionType(
+    ctx,
+    analyzed,
+    lhsType,
+    assignment.tokenId,
+  );
+  if (mismatch) {
+    const expected = describeType(lhsType);
+    const found = describeType(getType(rhs));
+    emitError(
+      ctx,
+      { kind: "SemAssignmentTypeMismatch", expected, found },
+      assignment.tokenId,
+    );
+  }
+  if (rhs.kind === "IntLiteral") checkPosLiteralRange(ctx, rhs, lhsType);
+  return { lhs, rhs };
+}

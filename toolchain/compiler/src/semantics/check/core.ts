@@ -71,6 +71,7 @@ import {
   registerConstsAndStatics,
 } from "../register.js";
 import { reconcileExpressionType } from "../reconcile.js";
+import { analyzeAssignedValue, noteUntypedLet } from "../assignments.js";
 import {
   checkIsAssignablePlace,
   checkLhsMutability,
@@ -101,7 +102,6 @@ import {
   UNIT,
   USIZE_TYPE,
   analyzeIdentifier,
-  bareTypeName,
   calleeName,
   describeType,
 } from "../names.js";
@@ -968,6 +968,8 @@ function analyzeLetStatement(
     coercedInitializer,
   );
 
+  noteUntypedLet(ctx, statement);
+
   return {
     ...statement,
     pattern,
@@ -1676,61 +1678,22 @@ function analyzeAssignmentExpression(
     };
   }
   checkLhsMutability(ctx, lhs, assignExpression.tokenId);
-  const lhsType = getType(lhs);
-  const dynPlaceTrait =
-    lhs.kind === "DereferenceExpression" && lhsType.kind === "DynType"
-      ? lhsType.traitId
-      : undefined;
-  if (dynPlaceTrait !== undefined) {
-    emitError(
-      ctx,
-      { kind: "SemAssignThroughDynPlace", trait: bareTypeName(dynPlaceTrait) },
-      assignExpression.tokenId,
-    );
-  }
-  // Checked against `lhsType`, mirroring `analyzeLetStatement`'s own
-  // initializer-against-annotation shape - a plain type mismatch (`x = "s"`
-  // for `x: i32`) was previously accepted with zero diagnostics, and,
-  // narrower but worse, a direct `dyn`-typed rebind (`d = Square { .. };`)
-  // recorded no unsize coercion, so codegen assigned the raw struct where a
-  // `{ value, witness }` box belonged and the next dispatch read missing
-  // fields.
-  //
-  // An assignment through a `dyn` place, already rejected above, stays
-  // unchecked - the place has no assignable storage regardless of the RHS's
-  // type, so a type-mismatch diagnostic on top would just be noise.
-  let rhs: Semantics.Expression;
-  if (dynPlaceTrait !== undefined) {
-    rhs = analyzeExpression(ctx, assignExpression.rhs);
-  } else {
-    const analyzedRhs = checkExpression(ctx, assignExpression.rhs, {
-      kind: "HasType",
-      type: lhsType,
-    });
-    const reconciled = reconcileExpressionType(
-      ctx,
-      analyzedRhs,
-      lhsType,
-      assignExpression.tokenId,
-    );
-    rhs = reconciled.expr;
-    if (reconciled.mismatch) {
-      emitError(
-        ctx,
-        {
-          kind: "SemAssignmentTypeMismatch",
-          expected: describeType(lhsType),
-          found: describeType(getType(rhs)),
-        },
-        assignExpression.tokenId,
-      );
-    }
-    if (rhs.kind === "IntLiteral") checkPosLiteralRange(ctx, rhs, lhsType);
-  }
+  const assigned = analyzeAssignedValue(
+    ctx,
+    lhs,
+    assignExpression,
+    (inner, expression, expected) =>
+      checkExpression(
+        inner,
+        expression,
+        isSome(expected)
+          ? { kind: "HasType", type: expected.value }
+          : { kind: "None" },
+      ),
+  );
   return {
     ...assignExpression,
-    lhs,
-    rhs,
+    ...assigned,
     type: { kind: "UnitType", tokenId: assignExpression.tokenId },
   };
 }
