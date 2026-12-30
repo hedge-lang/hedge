@@ -1610,6 +1610,21 @@ describe("lowering match and patterns", (): void => {
     );
   });
 
+  it("adds the same blocks for each name of an or-pattern holding others, under a guard", (): void => {
+    const blocks = (count: number): number => {
+      const inner = Array.from(
+        { length: count },
+        (_, at) => `F::X(x${at}) | F::Y(x${at})`,
+      ).join(", ");
+      const dump = bodyOfF(
+        `enum F { X(i32), Y(i32) } enum E { A([F; ${count}]), B([F; ${count}]) } struct W { e: E } fn f(w: W) { match w { W { e: E::A([${inner}]) | E::B([${inner}]) } if true => {}, _ => {} } }`,
+      );
+      return dump.match(/^ {2}bb\d+:/gm)?.length ?? 0;
+    };
+
+    expect(blocks(8) - blocks(6)).toBe(blocks(6) - blocks(4));
+  });
+
   it("reads a name through a reference in a guard when its place differs", (): void => {
     expect(
       bodyOfF(
