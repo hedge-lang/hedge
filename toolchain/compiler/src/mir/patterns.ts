@@ -251,7 +251,11 @@ function member(
   owner: Semantics.OwnerField,
 ): Matched {
   return {
-    place: project(place, { kind: "Field", name: owner.name }),
+    place: project(place, {
+      kind: "Field",
+      name: owner.name,
+      owner: matched.type,
+    }),
     type: owner.type,
     through: matched.through,
   };
@@ -360,7 +364,11 @@ function expandSlice(
     let position = index;
     if (restAt !== -1 && index > restAt) position = length - (count - index);
     const inner = {
-      place: project(matched.place, { kind: "Element", position }),
+      place: project(matched.place, {
+        kind: "Element",
+        position,
+        indexed: false,
+      }),
       type: type.elementType,
       through: matched.through,
     };

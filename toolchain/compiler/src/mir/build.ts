@@ -114,7 +114,7 @@ function lowerIndexPlace(
   }
   if (index.kind === "IntLiteral" && type.kind === "ArrayType") {
     const position = Number(intLiteralValue(index));
-    return project(object, { kind: "Element", position });
+    return project(object, { kind: "Element", position, indexed: true });
   }
   let operand = lowerOperand(builder, index);
   // The place names a local, which has to hold the index for as long as the
@@ -166,11 +166,12 @@ function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
     return lowerStaticPlace(builder, expression);
   }
   if (expression.kind === "FieldAccessExpression") {
-    const { place } = throughReferences(
+    const { place, type: owner } = throughReferences(
       lowerPlace(builder, expression.object),
       expression.object.type,
     );
-    return project(place, { kind: "Field", name: expression.field.text });
+    const name = expression.field.text;
+    return project(place, { kind: "Field", name, owner });
   }
   if (expression.kind === "DereferenceExpression") {
     const operand = lowerPlace(builder, expression.operand);
@@ -276,14 +277,17 @@ function spreadFields(
   assert(decl !== undefined, "Expected the declaration of a spread struct");
   if (decl.body.kind !== "NamedFields") return [];
   const bindings = genericBindings(decl, type);
-  const { place } = throughReferences(lowerPlace(builder, base), base.type);
+  const { place, type: owner } = throughReferences(
+    lowerPlace(builder, base),
+    base.type,
+  );
   checkIndexes(builder, place, expression.tokenId);
   const written = new Set(expression.fields.map((field) => field.name.text));
   return decl.body.fields
     .filter((field) => !written.has(field.name.text))
     .map((field) => {
       const name = field.name.text;
-      const source = project(place, { kind: "Field", name });
+      const source = project(place, { kind: "Field", name, owner });
       const fieldType = substituteGenericType(field.type, bindings);
       const operand = read(source, fieldType, expression.tokenId);
       return { name, operand };
@@ -1363,6 +1367,7 @@ function lowerFunction(
     tokenId: fn.tokenId,
     locals: builder.locals,
     parameterCount: fn.signature.params.length,
+    reassignable: builder.reassignable,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };
 }

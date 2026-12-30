@@ -28,6 +28,7 @@ import {
   type MovedPart,
   type Overlap,
 } from "./moved-parts.js";
+import { moveRejection, type HasDropImpl } from "./move-limits.js";
 
 type Unmoved =
   | { readonly kind: "Uninitialized" }
@@ -56,6 +57,7 @@ interface Report {
 interface Flow {
   readonly body: Body;
   readonly state: State;
+  readonly hasDropImpl: HasDropImpl;
   readonly report: (report: Report) => void;
 }
 
@@ -212,9 +214,18 @@ function take(state: State, place: Place, tokenId: number): void {
   state.set(index, { kind: "Partly", parts: [...parts, part] });
 }
 
+/** Reports a move that is not allowed, which then does not happen. */
+function refused(flow: Flow, place: Place, tokenId: number): boolean {
+  const kind = moveRejection(flow.body, place, flow.hasDropImpl);
+  if (!isSome(kind)) return false;
+  flow.report({ kind: kind.value, tokenId, movedAt: none() });
+  return true;
+}
+
 function use(flow: Flow, operand: Operand): void {
   if (operand.kind === "Const") return;
   const { place, tokenId } = operand;
+  if (operand.kind === "Move" && refused(flow, place, tokenId)) return;
   look(flow, place, tokenId);
   if (operand.kind === "Move") take(flow.state, place, tokenId);
 }
@@ -377,14 +388,18 @@ function atEntry(body: Body): State {
 }
 
 /** The state on entry to each reachable block. */
-function stateOnEntry(body: Body): ReadonlyMap<number, State> {
+function stateOnEntry(
+  body: Body,
+  hasDropImpl: HasDropImpl,
+): ReadonlyMap<number, State> {
   const entries = new Map<number, State>([[0, atEntry(body)]]);
   const pending = [0];
   for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
     const block = body.blocks[at];
     if (block === undefined) continue;
     const state = new Map(entries.get(at));
-    run({ body, state, report: () => undefined }, block);
+    const report = (): void => undefined;
+    run({ body, state, hasDropImpl, report }, block);
     for (const edge of edges(block.terminator)) {
       const reaching = new Map(state);
       const written = writtenOn(block.terminator, edge);
@@ -423,16 +438,20 @@ function diagnosticOf(tokens: readonly Token[], report: Report): Diagnostic {
   };
 }
 
-function checkBody(body: Body, tokens: readonly Token[]): Diagnostic[] {
+function checkBody(
+  body: Body,
+  tokens: readonly Token[],
+  hasDropImpl: HasDropImpl,
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const report = (found: Report): void => {
     diagnostics.push(diagnosticOf(tokens, found));
   };
-  const entries = stateOnEntry(body);
+  const entries = stateOnEntry(body, hasDropImpl);
   body.blocks.forEach((block, at) => {
     const entry = entries.get(at);
     if (entry === undefined) return;
-    run({ body, state: new Map(entry), report }, block);
+    run({ body, state: new Map(entry), hasDropImpl, report }, block);
   });
   return diagnostics;
 }
@@ -440,6 +459,7 @@ function checkBody(body: Body, tokens: readonly Token[]): Diagnostic[] {
 export function checkMoves(
   mir: MirProgram,
   tokens: readonly Token[],
+  hasDropImpl: HasDropImpl,
 ): readonly Diagnostic[] {
-  return mir.bodies.flatMap((body) => checkBody(body, tokens));
+  return mir.bodies.flatMap((body) => checkBody(body, tokens, hasDropImpl));
 }

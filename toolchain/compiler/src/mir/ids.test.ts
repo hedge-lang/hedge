@@ -1,3 +1,4 @@
+import type * as Semantics from "../semantics/ast.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -84,16 +85,17 @@ describe("isSamePlace", (): void => {
     local: localId(1),
     projections,
   });
+  const owner: Semantics.Type = { kind: "UnitType", tokenId: 0 };
   const each: Projection[] = [
-    { kind: "Field", name: "a" },
-    { kind: "Field", name: "b" },
+    { kind: "Field", name: "a", owner },
+    { kind: "Field", name: "b", owner },
     { kind: "Variant", name: "a" },
     { kind: "Deref" },
     { kind: "Range", start: 0, end: 1 },
     { kind: "Range", start: 0, end: 2 },
     { kind: "Range", start: 1, end: 2 },
-    { kind: "Element", position: 0 },
-    { kind: "Element", position: 1 },
+    { kind: "Element", position: 0, indexed: false },
+    { kind: "Element", position: 1, indexed: false },
     { kind: "Index", index: localId(0) },
     { kind: "Index", index: localId(1) },
   ];

@@ -9,7 +9,7 @@ import { analyzeSource } from "../testing/analyze-source.js";
 import { checkMoves } from "./move-analysis.js";
 
 const PRELUDE =
-  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } ";
+  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } trait Drop { fn drop(&mut self); } struct G { a: S, b: S } impl Drop for G { fn drop(&mut self) {} } struct W { g: G } struct Q { p: P } fn hold(g: G) {} ";
 
 interface Report {
   readonly message: string;
@@ -36,7 +36,7 @@ function reports(source: string): readonly Report[] {
     PRELUDE + source,
   );
   const mir = buildMir(program, facts, dropImplApplies);
-  return checkMoves(mir, tokens).map(reportOf);
+  return checkMoves(mir, tokens, dropImplApplies).map(reportOf);
 }
 
 const MOVED = "use of moved value `s`";
@@ -304,7 +304,7 @@ describe("checking moves on the MIR", (): void => {
 
   it("accepts a use after assigning a moved value that has a Drop impl", (): void => {
     const source =
-      "trait Drop { fn drop(&mut self); } struct D {} impl Drop for D { fn drop(&mut self) {} } fn sink(d: D) {} " +
+      "struct D {} impl Drop for D { fn drop(&mut self) {} } fn sink(d: D) {} " +
       "fn f() { let mut d = D {}; sink(d); d = D {}; sink(d); }";
 
     expect(reports(source)).toEqual([]);
@@ -533,5 +533,210 @@ describe("checking moves on the MIR", (): void => {
     expect(reports(source).map((report) => report.message)).toEqual([
       "use of moved value `p`",
     ]);
+  });
+
+  it.each([
+    {
+      use: "a field taken out of a Drop type by a call",
+      source: "fn f(g: G) { take(g.a); }",
+      message: "cannot move `g.a` out of `G` because it implements `Drop`",
+      at: 18,
+    },
+    {
+      use: "a let pattern on a Drop type",
+      source: "fn f(g: G) { let G { a, .. } = g; }",
+      message: "cannot move `g.a` out of `G` because it implements `Drop`",
+      at: 21,
+    },
+    {
+      use: "a match arm on a Drop type",
+      source: "fn f(g: G) { match g { G { a, .. } => {} } }",
+      message: "cannot move `g.a` out of `G` because it implements `Drop`",
+      at: 27,
+    },
+    {
+      use: "an if let on a Drop type",
+      source: "fn f(g: G) { if let G { a, .. } = g {} }",
+      message: "cannot move `g.a` out of `G` because it implements `Drop`",
+      at: 24,
+    },
+    {
+      use: "a parameter pattern on a Drop type",
+      source: "fn f(G { a, .. }: G) {}",
+      message: "cannot move `a` out of `G` because it implements `Drop`",
+      at: 9,
+    },
+    {
+      use: "a nested match pattern on a Drop type",
+      source: "fn f(w: W) { match w { W { g: G { a, .. } } => {} } }",
+      message: "cannot move `w.g.a` out of `G` because it implements `Drop`",
+      at: 34,
+    },
+    {
+      use: "a field of a mut binding taken by a call",
+      source: "fn f(mut p: P) { take(p.a); }",
+      message:
+        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
+      at: 22,
+    },
+    {
+      use: "a let pattern on a mut binding",
+      source: "fn f(mut p: P) { let P { a, .. } = p; }",
+      message:
+        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
+      at: 25,
+    },
+    {
+      use: "a match arm on a mut binding",
+      source: "fn f(mut p: P) { match p { P { a, .. } => {} } }",
+      message:
+        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
+      at: 31,
+    },
+    {
+      use: "an element of a mut array",
+      source: "fn f(mut a: [S; 2]) { let [x, ..] = a; }",
+      message:
+        "cannot move `a.0` out of `mut` binding `a`; moving a field out of a `mut` binding is not supported yet",
+      at: 27,
+    },
+    {
+      use: "an element taken at a constant index",
+      source: "fn f(a: [S; 2]) { take(a[0]); }",
+      message:
+        "cannot move out of `a[_]`; borrow the element with `&` or destructure the array with a pattern",
+      at: 23,
+    },
+    {
+      use: "an element taken at a computed index",
+      source: "fn f(a: [S; 2], i: usize) { take(a[i]); }",
+      message:
+        "cannot move out of `a[_]`; borrow the element with `&` or destructure the array with a pattern",
+      at: 33,
+    },
+    {
+      use: "an element taken by a let",
+      source: "fn f(a: [S; 2]) { let t = a[0]; }",
+      message:
+        "cannot move out of `a[_]`; borrow the element with `&` or destructure the array with a pattern",
+      at: 26,
+    },
+    {
+      use: "an element taken through a reference",
+      source: "fn f(r: &[S; 2]) { take(r[0]); }",
+      message:
+        "cannot move out of `r[_]`; borrow the element with `&` or destructure the array with a pattern",
+      at: 24,
+    },
+    {
+      use: "a field of an element",
+      source: "fn f(a: [P; 2]) { take(a[0].a); }",
+      message: "cannot move out of `a[_].a`; borrow it with `&a[_].a` instead",
+      at: 23,
+    },
+    {
+      use: "a match arm on an element",
+      source: "fn f(a: [P; 2]) { match a[0] { P { a, .. } => {} } }",
+      message: "cannot move out of `a[_].a`; borrow it with `&a[_].a` instead",
+      at: 35,
+    },
+    {
+      use: "a whole referent passed to a call",
+      source: "fn f(r: &S) { take(*r); }",
+      message: "cannot move `*r` out of a reference",
+      at: 19,
+    },
+    {
+      use: "a whole referent bound by a let",
+      source: "fn f(r: &S) { let t = *r; }",
+      message: "cannot move `*r` out of a reference",
+      at: 22,
+    },
+    {
+      use: "a field reached through a reference",
+      source: "fn f(r: &P) { take(r.a); }",
+      message: "cannot move out of `r.a`; borrow it with `&r.a` instead",
+      at: 19,
+    },
+    {
+      use: "a field reached through two levels of a reference",
+      source: "fn f(p: &Q) { take(p.p.a); }",
+      message: "cannot move out of `p.p.a`; borrow it with `&p.p.a` instead",
+      at: 19,
+    },
+    {
+      use: "a let pattern on a dereferenced struct",
+      source: "fn f(r: &P) { let P { a, .. } = *r; }",
+      message: "cannot move out of `r.a`; borrow it with `&r.a` instead",
+      at: 22,
+    },
+    {
+      use: "a match arm on a dereferenced enum",
+      source:
+        "fn f(r: &Choice) { match *r { Choice::A(x) => {}, Choice::B => {} } }",
+      message: "cannot move `*r` out of a reference",
+      at: 40,
+    },
+    {
+      use: "an array pattern on a dereferenced array",
+      source: "fn f(r: &[S; 2]) { let [x, ..] = *r; }",
+      message: "cannot move `*r` out of a reference",
+      at: 24,
+    },
+  ])("rejects $use", ({ source, message, at }) => {
+    expect(reports(source)).toEqual([{ message, at, movedAt: [] }]);
+  });
+
+  it("rejects a move out of a Drop type without also calling it moved", (): void => {
+    const source = "fn f(g: G) { take(g.a); hold(g); }";
+
+    expect(reports(source).map((report) => report.message)).toEqual([
+      "cannot move `g.a` out of `G` because it implements `Drop`",
+    ]);
+  });
+
+  it.each([
+    {
+      shape: "a Copy field read out of a Drop type",
+      source: "fn f(g: G) { let n = g.a.v; }",
+    },
+    {
+      shape: "a borrow of a field of a Drop type",
+      source: "fn f(g: G) { look(&g.a); }",
+    },
+    {
+      shape: "a pattern on a Drop type that binds no field",
+      source: "fn f(g: G) { match g { G { .. } => {} } }",
+    },
+    {
+      shape: "a pattern that discards a field of a Drop type",
+      source: "fn f(g: G) { let G { a: _, .. } = g; }",
+    },
+    {
+      shape: "a move of a whole Drop value",
+      source: "fn f(g: G) { hold(g); }",
+    },
+    {
+      shape: "a move of a whole mut binding",
+      source: "fn f(mut p: P) { pair(p); }",
+    },
+    {
+      shape: "a borrow of a field of a mut binding",
+      source: "fn f(mut p: P) { look(&p.a); }",
+    },
+    {
+      shape: "a Copy value read at an index",
+      source: "fn f(a: [S; 2]) { let n = a[0].v; }",
+    },
+    {
+      shape: "a match on a reference, which binds by reference",
+      source: "fn f(r: &P) { match r { P { a, .. } => {} } }",
+    },
+    {
+      shape: "a let pattern on a reference",
+      source: "fn f(r: &P) { let P { a, .. } = r; }",
+    },
+  ])("accepts $shape", ({ source }) => {
+    expect(reports(source)).toEqual([]);
   });
 });

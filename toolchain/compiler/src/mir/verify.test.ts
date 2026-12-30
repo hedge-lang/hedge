@@ -71,6 +71,7 @@ function body(blocks: readonly BasicBlock[]): Body {
       { name: none(), type: unit },
     ],
     parameterCount: 0,
+    reassignable: new Set(),
     blocks,
   };
 }

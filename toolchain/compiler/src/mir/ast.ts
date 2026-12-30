@@ -26,14 +26,24 @@ export interface Local {
 }
 
 export type Projection =
-  | { readonly kind: "Field"; readonly name: string }
+  | {
+      readonly kind: "Field";
+      readonly name: string;
+      /** The struct, or the enum, that has the field. */
+      readonly owner: Semantics.Type;
+    }
   | { readonly kind: "Deref" }
   /** The payload of an enum known to be this variant. */
   | { readonly kind: "Variant"; readonly name: string }
   /** The elements of a fixed-length array from `start` up to `end`. */
   | { readonly kind: "Range"; readonly start: number; readonly end: number }
   /** A constant index of a fixed-length array, in bounds by construction. */
-  | { readonly kind: "Element"; readonly position: number }
+  | {
+      readonly kind: "Element";
+      readonly position: number;
+      /** Written as `a[0]`, which may not move, and not as a pattern. */
+      readonly indexed: boolean;
+    }
   /** A computed index, held in a local. */
   | { readonly kind: "Index"; readonly index: LocalId };
 
@@ -261,6 +271,8 @@ export interface Body {
   readonly tokenId: number;
   readonly locals: readonly Local[];
   readonly parameterCount: number;
+  /** The positions of the locals that a `mut` binding names. */
+  readonly reassignable: ReadonlySet<number>;
   readonly blocks: readonly BasicBlock[];
 }
 
