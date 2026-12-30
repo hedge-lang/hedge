@@ -391,6 +391,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `index ${kind.index} out of bounds for array of length ${kind.length}`;
     case "SemCannotInferEmptyArrayElementType":
       return "cannot infer element type of an empty array literal without an explicit type annotation";
+    case "SemTypeAnnotationNeeded":
+      return `type annotation needed for \`${kind.name}\``;
     case "SemCannotInferGenericParam":
       return `cannot infer type of generic parameter \`${kind.paramName}\` without an explicit type annotation or turbofish`;
     case "SemGenericDefaultForwardReference":

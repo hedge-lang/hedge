@@ -248,6 +248,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "SemUnexpectedFloatLiteralRangeCheck", typeName: "f64" },
   { kind: "SemArrayIndexOutOfBounds", index: "5", length: "4" },
   { kind: "SemCannotInferEmptyArrayElementType" },
+  { kind: "SemTypeAnnotationNeeded", name: "x" },
   { kind: "SemCannotInferGenericParam", paramName: "T" },
   {
     kind: "SemGenericDefaultForwardReference",
