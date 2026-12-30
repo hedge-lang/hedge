@@ -1,3 +1,4 @@
+import { assertNever } from "../assert.js";
 import type { Option } from "../option.js";
 import type * as Semantics from "../semantics/ast.js";
 
@@ -40,6 +41,39 @@ export interface Place {
   readonly local: LocalId;
   /** Applied outward from the local. */
   readonly projections: readonly Projection[];
+}
+
+function isSameProjection(left: Projection, right: Projection): boolean {
+  switch (left.kind) {
+    case "Field":
+    case "Variant":
+      return right.kind === left.kind && right.name === left.name;
+    case "Deref":
+      return right.kind === "Deref";
+    case "Range":
+      return (
+        right.kind === "Range" &&
+        right.start === left.start &&
+        right.end === left.end
+      );
+    case "Element":
+      return right.kind === "Element" && right.position === left.position;
+    case "Index":
+      return right.kind === "Index" && isSameLocal(left.index, right.index);
+    default:
+      return assertNever(left);
+  }
+}
+
+export function isSamePlace(left: Place, right: Place): boolean {
+  return (
+    isSameLocal(left.local, right.local) &&
+    left.projections.length === right.projections.length &&
+    left.projections.every((projection, at) => {
+      const other = right.projections[at];
+      return other !== undefined && isSameProjection(projection, other);
+    })
+  );
 }
 
 export type Operand =

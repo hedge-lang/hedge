@@ -6,8 +6,7 @@ import { assert } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
 import { literalText } from "./builder.js";
 import type * as Semantics from "../semantics/ast.js";
-import type { PatternTest, Place } from "./ast.js";
-import { dumpPlace } from "./dump.js";
+import { type PatternTest, type Place, isSamePlace } from "./ast.js";
 import { project, referenceTo } from "./shapes.js";
 
 export type Check =
@@ -111,8 +110,7 @@ function chosen(alternatives: readonly Alternative[]): Bound[] {
   for (const name of new Set(all.map((each) => each.name))) {
     const [first, ...others] = all.filter((each) => each.name === name);
     assert(first !== undefined, "Expected the name to be bound");
-    const at = dumpPlace(first.place);
-    if (others.some((other) => dumpPlace(other.place) !== at)) {
+    if (others.some((other) => !isSamePlace(other.place, first.place))) {
       return [{ kind: "Select", alternatives }];
     }
     const more = others.flatMap((each) => [each.tokenId, ...each.alsoNamedBy]);
