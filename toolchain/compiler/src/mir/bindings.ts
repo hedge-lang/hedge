@@ -2,7 +2,7 @@
 
 import { assert } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
-import type { LocalId, Place, Rvalue } from "./ast.js";
+import type { LocalId, PatternTest, Place, Rvalue } from "./ast.js";
 import {
   addLocal,
   declareTemporary,
@@ -23,8 +23,10 @@ import {
   namedBindings,
   type Alternative,
   type Bound,
+  type Check,
   type PatternBinding,
   restrict,
+  type Selection,
 } from "./patterns.js";
 import { project, referenceTo } from "./shapes.js";
 
@@ -90,7 +92,8 @@ export function bindNames(
 ): LocalId[] {
   return bindings.flatMap((binding) => {
     if (binding.kind === "Select") {
-      return bindMatched(builder, binding.alternatives, names, tokenId);
+      const { alternatives, choice } = binding;
+      return bindMatched(builder, alternatives, names, tokenId, some(choice));
     }
     const name = nameOf(names, binding);
     const local = localOf(builder, name, binding);
@@ -101,19 +104,36 @@ export function bindNames(
   });
 }
 
+/** Asks whether the alternative at `index` is the one that passed. */
+function passedAs(recorded: LocalId, index: number): Check {
+  const test: PatternTest = {
+    kind: "Compare",
+    operator: "Eq",
+    value: String(index),
+  };
+  return { kind: "Test", place: localPlace(recorded), test };
+}
+
 /** Runs `bind` for whichever alternative matches, one of which must. */
 function forMatched(
   builder: Builder,
   alternatives: readonly Alternative[],
+  choice: Option<string>,
   tokenId: number,
   bind: (bindings: readonly Bound[]) => void,
 ): void {
+  let recorded: LocalId | undefined;
+  if (isSome(choice)) recorded = builder.choices.get(choice.value);
   const join = newLabel(builder);
   alternatives.forEach((alternative, index) => {
     const last = index === alternatives.length - 1;
     const next = newLabel(builder);
     // Nothing else is left to match by the last one.
-    if (!last) lowerTests(builder, alternative.tests, next, tokenId);
+    if (!last) {
+      let checks = alternative.tests;
+      if (recorded !== undefined) checks = [passedAs(recorded, index)];
+      lowerTests(builder, checks, next, tokenId, false);
+    }
     bind(alternative.bindings);
     if (alternatives.length > 1) goto(builder, tokenId, join);
     if (!last) startBlock(builder, next);
@@ -126,9 +146,10 @@ export function bindMatched(
   alternatives: readonly Alternative[],
   names: Names,
   tokenId: number,
+  choice: Option<string> = none(),
 ): LocalId[] {
   let locals: LocalId[] = [];
-  forMatched(builder, alternatives, tokenId, (bindings) => {
+  forMatched(builder, alternatives, choice, tokenId, (bindings) => {
     locals = bindNames(builder, bindings, names, tokenId);
   });
   return locals;
@@ -137,14 +158,16 @@ export function bindMatched(
 /** Points `reference` at the place the matched alternative binds. */
 function borrowMatched(
   builder: Builder,
-  alternatives: readonly Alternative[],
+  selection: Selection,
   reference: Place,
   tokenId: number,
 ): void {
-  forMatched(builder, alternatives, tokenId, (bindings) => {
+  const { alternatives } = selection;
+  const choice = some(selection.choice);
+  forMatched(builder, alternatives, choice, tokenId, (bindings) => {
     for (const binding of bindings) {
       if (binding.kind === "Select") {
-        borrowMatched(builder, binding.alternatives, reference, tokenId);
+        borrowMatched(builder, binding, reference, tokenId);
         continue;
       }
       const type = referenceTo(binding.type, false, binding.tokenId);
@@ -165,12 +188,11 @@ function guardRead(
   if (binding.kind === "Name") {
     return { place: binding.place, ids: nameOf(names, binding).tokenIds };
   }
-  const { alternatives } = binding;
   const [first] = namedBindings({ tests: [], bindings: [binding] });
   assert(first !== undefined, "Expected the choice to bind a name");
   const type = referenceTo(first.type, false, first.tokenId);
   const reference = localPlace(declareTemporary(builder, type));
-  borrowMatched(builder, alternatives, reference, tokenId);
+  borrowMatched(builder, binding, reference, tokenId);
   const place = project(reference, { kind: "Deref" });
   return { place, ids: nameOf(names, first).tokenIds };
 }

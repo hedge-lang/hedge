@@ -1004,7 +1004,8 @@ function lowerArm(
     let fail = next;
     if (!last) fail = newLabel(builder);
     if (!(final && last)) {
-      lowerTests(builder, alternative.tests, fail, tokenId);
+      const guarded = isSome(arm.guard);
+      lowerTests(builder, alternative.tests, fail, tokenId, guarded);
     }
     if (isSome(arm.guard)) {
       const guard = arm.guard.value;
@@ -1316,6 +1317,7 @@ function lowerFunction(
     locals: [{ name: none(), type: returnType }],
     localsByBinding: new Map(),
     aliases: new Map(),
+    choices: new Map(),
     reassignable: new Set(),
     blocks: [],
     labels: new Map(),

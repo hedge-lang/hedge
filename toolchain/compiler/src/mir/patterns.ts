@@ -16,7 +16,14 @@ export type Check =
       readonly test: PatternTest;
     }
   /** Passes if any one of the alternatives does. */
-  | { readonly kind: "Either"; readonly alternatives: readonly Alternative[] };
+  | Either;
+
+export interface Either {
+  readonly kind: "Either";
+  readonly alternatives: readonly Alternative[];
+  /** Set if a name is bound according to which alternative passed. */
+  readonly choice: Option<string>;
+}
 
 export interface PatternBinding {
   readonly kind: "Name";
@@ -36,7 +43,13 @@ export type Bound =
   /** Binds as whichever alternative of a nested `|` matched. All its names
    * are here together, so that it is told apart once, before any of them
    * moves. */
-  | { readonly kind: "Select"; readonly alternatives: readonly Alternative[] };
+  | Selection;
+
+export interface Selection {
+  readonly kind: "Select";
+  readonly choice: string;
+  readonly alternatives: readonly Alternative[];
+}
 
 export interface Alternative {
   readonly tests: readonly Check[];
@@ -81,8 +94,17 @@ function sequence(
 
 function joined(alternatives: readonly Alternative[]): readonly Alternative[] {
   if (alternatives.length < 2) return alternatives;
-  const either: Check = { kind: "Either", alternatives };
-  return [{ tests: [either], bindings: chosen(alternatives) }];
+  // A `|` around another binds through identifiers the inner one does not, so
+  // no two share this.
+  const key = alternatives
+    .flatMap(namedBindings)
+    .map((each) => each.tokenId)
+    .join();
+  const bindings = chosen(alternatives, key);
+  let choice: Option<string> = none();
+  if (bindings.some((each) => each.kind === "Select")) choice = some(key);
+  const either: Check = { kind: "Either", alternatives, choice };
+  return [{ tests: [either], bindings }];
 }
 
 /** `bindings` with only the names that pass `keep`. */
@@ -95,7 +117,7 @@ export function restrict(
       const alternatives = bound.alternatives.map((each) => {
         return { tests: each.tests, bindings: restrict(each.bindings, keep) };
       });
-      return chosen(alternatives);
+      return chosen(alternatives, bound.choice);
     }
     if (keep(bound)) return [bound];
     return [];
@@ -104,14 +126,14 @@ export function restrict(
 
 /** What a nested `|` binds: outright where the alternatives agree on every
  * place, so that nothing has to tell them apart. */
-function chosen(alternatives: readonly Alternative[]): Bound[] {
+function chosen(alternatives: readonly Alternative[], choice: string): Bound[] {
   const all = alternatives.flatMap(namedBindings);
   const merged: PatternBinding[] = [];
   for (const name of new Set(all.map((each) => each.name))) {
     const [first, ...others] = all.filter((each) => each.name === name);
     assert(first !== undefined, "Expected the name to be bound");
     if (others.some((other) => !isSamePlace(other.place, first.place))) {
-      return [{ kind: "Select", alternatives }];
+      return [{ kind: "Select", choice, alternatives }];
     }
     const more = others.flatMap((each) => [each.tokenId, ...each.alsoNamedBy]);
     merged.push({ ...first, alsoNamedBy: [...first.alsoNamedBy, ...more] });
