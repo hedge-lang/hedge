@@ -379,6 +379,20 @@ describe("checking moves on the MIR", (): void => {
       movedAt: 23,
     },
     {
+      use: "a let taking the other field of a partially moved struct",
+      source: "fn f(p: P) { take(p.a); let P { b, .. } = p; }",
+      message: partly("p", "p.a"),
+      at: 42,
+      movedAt: 18,
+    },
+    {
+      use: "a let taking another element of a partially moved array",
+      source: "fn f(a: [S; 3]) { let [x, ..] = a; let [.., z] = a; }",
+      message: partly("a", "a.0"),
+      at: 49,
+      movedAt: 23,
+    },
+    {
       use: "a second move of the same field",
       source: "fn f(p: P) { take(p.a); take(p.a); }",
       message: "use of moved value `p.a`",
@@ -686,6 +700,19 @@ describe("checking moves on the MIR", (): void => {
       at: 35,
     },
     {
+      use: "a method taking self called through a reference",
+      source: "fn f(r: &P) { r.consume(); } impl P { fn consume(self) {} }",
+      message: "cannot move `*r` out of a reference",
+      at: 14,
+    },
+    {
+      use: "a struct update taking a field of a mut binding",
+      source: "fn f(mut x: P) { let y = P { a: S { v: 1 }, ..x }; }",
+      message:
+        "cannot move `x.b` out of `mut` binding `x`; moving a field out of a `mut` binding is not supported yet",
+      at: 25,
+    },
+    {
       use: "a whole referent passed to a call",
       source: "fn f(r: &S) { take(*r); }",
       message: "cannot move `*r` out of a reference",
@@ -916,6 +943,23 @@ describe("checking moves on the MIR", (): void => {
       shape: "a struct update that takes only Copy fields",
       source:
         "fn f(o: O, p: P) { let x = O { p, ..o }; let y = o.n; let z = o.p.a; }",
+    },
+    {
+      shape: "a struct update that replaces the field already moved",
+      source: "fn f(p: P) { take(p.a); let y = P { a: S { v: 1 }, ..p }; }",
+    },
+    {
+      shape: "a struct update taking only Copy fields of an element",
+      source:
+        "struct I { x: i32, y: i32 } fn f(a: [I; 2], i: usize) { let s = I { x: 1, ..a[i] }; }",
+    },
+    {
+      shape: "a let that binds nothing of a field behind a reference",
+      source: "fn f(r: &P) { let _ = r.a; }",
+    },
+    {
+      shape: "a match binding a Copy field of a field behind a reference",
+      source: "fn f(r: &P) { match r.a { S { v } => {} } }",
     },
   ])("accepts $shape", ({ source }) => {
     expect(reports(source)).toEqual([]);
