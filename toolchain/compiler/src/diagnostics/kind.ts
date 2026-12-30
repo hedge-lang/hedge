@@ -468,6 +468,7 @@ export type DiagnosticKind =
       readonly length: string;
     }
   | { readonly kind: "SemCannotInferEmptyArrayElementType" }
+  | { readonly kind: "SemTypeAnnotationNeeded"; readonly name: string }
   | { readonly kind: "SemCannotInferGenericParam"; readonly paramName: string }
   | {
       readonly kind: "SemGenericDefaultForwardReference";
@@ -868,6 +869,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemUnexpectedFloatLiteralRangeCheck", "HEDGE-TYPE-005"],
   ["SemArrayIndexOutOfBounds", "HEDGE-TYPE-005"],
   ["SemCannotInferEmptyArrayElementType", "HEDGE-TYPE-006"],
+  ["SemTypeAnnotationNeeded", "HEDGE-TYPE-006"],
   ["SemCannotInferGenericParam", "HEDGE-TYPE-006"],
   ["SemGenericDefaultForwardReference", "HEDGE-TYPE-015"],
   ["SemGenericDefaultCycle", "HEDGE-TYPE-015"],

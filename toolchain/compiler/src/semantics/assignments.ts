@@ -77,7 +77,13 @@ function withInferredType(
   const { pattern } = statement;
   if (pattern.kind !== "BindingPattern") return statement;
   const inferred = ctx.untypedLets.get(pattern.name.tokenId);
-  if (inferred === undefined || !isSome(inferred)) return statement;
+  if (inferred === undefined) return statement;
+  if (!isSome(inferred)) {
+    const name = pattern.name.text;
+    const kind = "SemTypeAnnotationNeeded";
+    emitError(ctx, { kind, name }, pattern.name.tokenId);
+    return statement;
+  }
   return { ...statement, pattern: { ...pattern, type: inferred.value } };
 }
 
@@ -96,14 +102,32 @@ interface Assigned {
   readonly rhs: Semantics.Expression;
 }
 
+/** An empty array says nothing about its elements. */
+function checkElements(
+  ctx: AnalysisContext,
+  value: Semantics.Expression,
+  tokenId: number,
+): Semantics.Type {
+  if (value.kind !== "ArrayExpression" || value.elements.length > 0) {
+    return getType(value);
+  }
+  const elementType = emitError(
+    ctx,
+    { kind: "SemCannotInferEmptyArrayElementType" },
+    tokenId,
+  );
+  return { kind: "ArrayType", elementType, length: 0 };
+}
+
+/** A value that already failed still settles the type, so that the binding is
+ * not reported a second time for lacking one. */
 function firstAssigned(
   ctx: AnalysisContext,
   lhs: Semantics.Expression,
   untyped: Untyped,
   rhs: Semantics.Expression,
 ): Assigned {
-  const type = getType(rhs);
-  if (type.kind === "ErrorType") return { lhs, rhs };
+  const type = checkElements(ctx, rhs, lhs.tokenId);
   adopt(ctx, untyped, type);
   if (rhs.kind === "IntLiteral") checkPosLiteralRange(ctx, rhs, type);
   return { lhs: { ...lhs, type }, rhs };

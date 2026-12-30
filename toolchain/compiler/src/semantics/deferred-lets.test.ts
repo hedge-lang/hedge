@@ -15,6 +15,8 @@ function errors(source: string): readonly string[] {
     .map((each) => messageOf(each));
 }
 
+const NEEDS_TYPE = "type annotation needed for `x`";
+
 function mirOfF(source: string): string {
   const { program, tokens } = assembleProgram(source);
   assert(isSome(program), "Expected a program");
@@ -131,4 +133,31 @@ describe("a let with no value and no type", (): void => {
       );
     },
   );
+
+  it.each([
+    { binding: "a mut one", source: "fn main() { let mut x; }" },
+    { binding: "one without mut", source: "fn main() { let x; }" },
+    {
+      binding: "one that is read",
+      source: "fn main() { let mut x; print(x); }",
+    },
+    {
+      binding: "one that only a shadow of it is assigned",
+      source: "fn main() { let mut x; { let mut x; x = 1; } }",
+    },
+  ])("asks for a type on $binding that is never assigned", ({ source }) => {
+    expect(errors(source)).toEqual([NEEDS_TYPE]);
+  });
+
+  it("asks for a type only once when the assigned value is already wrong", (): void => {
+    expect(errors("fn main() { let mut x; x = missing; }")).toEqual([
+      'Cannot find name "missing" in this scope.',
+    ]);
+  });
+
+  it("rejects an empty array as the first value, as an initializer would be", (): void => {
+    expect(errors("fn main() { let mut x; x = []; }")).toEqual(
+      errors("fn main() { let x = []; }"),
+    );
+  });
 });

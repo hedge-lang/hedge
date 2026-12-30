@@ -318,7 +318,7 @@ describe("execution tests", (): void => {
     });
 
     it("let without initializer parses cleanly", (): void => {
-      assertCompilesClean(`fn main() { let x; }`);
+      assertCompilesClean(`fn main() { let x: i32; }`);
     });
   });
 

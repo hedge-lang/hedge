@@ -640,11 +640,11 @@ describe("field access expression codegen", () => {
 
 describe("no-init let codegen", () => {
   it("immutable let with no initializer is omitted from output", () => {
-    expect(stmts(gen("fn _() { let x; }"))).toBe("");
+    expect(stmts(gen("fn _() { let x: i32; }"))).toBe("");
   });
 
   it("mutable let with no initializer emits let x;", () => {
-    expect(stmts(gen("fn _() { let mut x; }"))).toBe("let x;");
+    expect(stmts(gen("fn _() { let mut x: i32; }"))).toBe("let x;");
   });
 });
 
