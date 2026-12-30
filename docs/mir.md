@@ -202,9 +202,10 @@ a name's place depends on the alternative, the `|` is told apart once more
 before any of its names are bound, and a guard reads that name through a
 temporary reference.
 
-A guard can change the value being matched, so a guarded arm does not ask that
-value again. While testing, it notes in a `usize` temporary which alternative of
-such a `|` passed, and it binds from that note.
+While testing such a `|`, the lowering notes in a `usize` temporary which
+alternative passed, and binds from that note without asking the value again. A
+guard can change the value in between, and testing a nested `|` a second time
+would repeat every test inside it.
 
 **`let` and parameters.** A plain name stores into its local. A pattern is
 tested and bound as a `match` arm is, except that one of its alternatives must
