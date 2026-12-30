@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Hedge">
+    <title>Hedge</title>
+    <mask id="h">
+        <rect width="16" height="16" fill="#fff"/>
+        <path d="M3 5Q3 3 5 3H6V7H10V3H13V11Q13 13 11 13H10V9H6V13H3Z" fill="#000"/>
+    </mask>
+    <g mask="url(#h)">
+        <circle cx="3.15" cy="3.15" r="3.1" fill="#fff"/>
+        <circle cx="3.15" cy="8" r="3.1" fill="#fff"/>
+        <circle cx="3.15" cy="12.85" r="3.1" fill="#fff"/>
+        <circle cx="8" cy="3.15" r="3.1" fill="#fff"/>
+        <circle cx="8" cy="12.85" r="3.1" fill="#fff"/>
+        <circle cx="12.85" cy="3.15" r="3.1" fill="#fff"/>
+        <circle cx="12.85" cy="8" r="3.1" fill="#fff"/>
+        <circle cx="12.85" cy="12.85" r="3.1" fill="#fff"/>
+        <rect x="3.5" y="3.5" width="9" height="9" rx="0" fill="#fff"/>
+        <rect x="2" y="2" width="12" height="12" rx="0" fill="#fff"/>
+    </g>
+</svg>
