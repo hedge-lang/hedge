@@ -6,16 +6,16 @@ the compiler_, sequenced as vertical tracer-bullet slices.
 
 ## Locked architecture decisions
 
-| Area              | Decision                                                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Compiler language | **TypeScript** (self-hosting is the long-term goal; the production compiler is JS/Node regardless, so TS shares its ecosystem and ports cleanly via discriminated-union → enum) |
-| Pipeline          | lex → parse → resolve → typecheck → JS-AST → printed JS + source maps, with a **MIR** built beside the typed AST for ownership analysis (ADR 0014)                              |
-| Parser            | **hand-written recursive descent + Pratt** over the grammar appendix                                                                                                            |
-| Borrow checking   | **NLL on a CFG/MIR**; the same IR carries drop-point analysis and optimization                                                                                                  |
-| Drop              | **deterministic**, via `Symbol.dispose`: `using` for the common case, explicit `[Symbol.dispose]()` calls at computed drop points (drop flags, early drop, last-use)            |
-| Codegen           | **own a small JS-AST + printer**; source maps by construction; ports to Hedge                                                                                                   |
-| Std / prelude     | **thin trusted JS floor + std-in-Hedge ASAP** (the feasible path to a pure-Hedge end state)                                                                                     |
-| Tests             | **golden JS snapshots + execution tests + must-fail corpus**; doubles as the self-hosting validation harness                                                                    |
+| Area              | Decision                                                                                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compiler language | **TypeScript** (self-hosting is the long-term goal; the production compiler is JS/Node regardless, so TS shares its ecosystem and ports cleanly via discriminated-union → enum)                   |
+| Pipeline          | lex → parse → resolve → typecheck → JS-AST → printed JS + source maps, with a **MIR** built beside the typed AST for ownership analysis (ADR 0014)                                                |
+| Parser            | **hand-written recursive descent + Pratt** over the grammar appendix                                                                                                                              |
+| Borrow checking   | **NLL on a CFG/MIR**; the same IR carries drop-point analysis                                                                                                                                     |
+| Drop              | **deterministic**, via `Symbol.dispose`: `using` on the binding, or on a guard beside it where the value may be moved or replaced; explicit `[Symbol.dispose]()` only when overwriting (ADR 0014) |
+| Codegen           | **own a small JS-AST + printer**; source maps by construction; ports to Hedge                                                                                                                     |
+| Std / prelude     | **thin trusted JS floor + std-in-Hedge ASAP** (the feasible path to a pure-Hedge end state)                                                                                                       |
+| Tests             | **golden JS snapshots + execution tests + must-fail corpus**; doubles as the self-hosting validation harness                                                                                      |
 
 ## Cross-cutting, from commit one
 
