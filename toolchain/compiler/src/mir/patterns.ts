@@ -124,13 +124,46 @@ export function restrict(
   });
 }
 
+/** `bound` taken apart, one binding to each name, in one pass over it. */
+function splitByName(bound: Bound): ReadonlyMap<string, Bound> {
+  if (bound.kind === "Name") return new Map([[bound.name, bound]]);
+  const parts = bound.alternatives.map(({ tests, bindings }) => {
+    const named = new Map(bindings.flatMap((each) => [...splitByName(each)]));
+    return { tests, named };
+  });
+  const names = new Set(parts.flatMap(({ named }) => [...named.keys()]));
+  const split = new Map<string, Bound>();
+  for (const name of names) {
+    const alternatives = parts.map(({ tests, named }) => {
+      const own = named.get(name);
+      const bindings: Bound[] = [];
+      if (own !== undefined) bindings.push(own);
+      return { tests, bindings };
+    });
+    for (const each of chosen(alternatives, bound.choice)) {
+      split.set(name, each);
+    }
+  }
+  return split;
+}
+
+/** `bindings` with each name on its own, in the order first bound. */
+export function eachName(bindings: readonly Bound[]): Bound[] {
+  return bindings.flatMap((each) => [...splitByName(each).values()]);
+}
+
 /** What a nested `|` binds: outright where the alternatives agree on every
  * place, so that nothing has to tell them apart. */
 function chosen(alternatives: readonly Alternative[], choice: string): Bound[] {
   const all = alternatives.flatMap(namedBindings);
   const merged: PatternBinding[] = [];
-  for (const name of new Set(all.map((each) => each.name))) {
-    const [first, ...others] = all.filter((each) => each.name === name);
+  const named = new Map<string, PatternBinding[]>();
+  for (const each of all) {
+    const same = named.get(each.name) ?? [];
+    same.push(each);
+    named.set(each.name, same);
+  }
+  for (const [first, ...others] of named.values()) {
     assert(first !== undefined, "Expected the name to be bound");
     if (others.some((other) => !isSamePlace(other.place, first.place))) {
       return [{ kind: "Select", choice, alternatives }];

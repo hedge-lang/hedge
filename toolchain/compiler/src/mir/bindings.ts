@@ -25,6 +25,7 @@ import {
   type Alternative,
   type Bound,
   type Check,
+  eachName,
   type PatternBinding,
   restrict,
   type Selection,
@@ -231,15 +232,12 @@ export function readBeforeGuard(
 ): { readonly bound: LocalId[]; readonly aliased: number[] } {
   const { early, late } = splitForGuard(bindings);
   const bound = bindNames(builder, early, names, tokenId).reverse();
-  const all = namedBindings({ tests: [], bindings: late });
   const aliased: number[] = [];
-  for (const name of new Set(all.map((each) => each.name))) {
-    for (const binding of restrict(late, (each) => each.name === name)) {
-      const { place, ids } = guardRead(builder, binding, names, tokenId);
-      for (const id of ids) {
-        builder.aliases.set(id, place);
-        aliased.push(id);
-      }
+  for (const binding of eachName(late)) {
+    const { place, ids } = guardRead(builder, binding, names, tokenId);
+    for (const id of ids) {
+      builder.aliases.set(id, place);
+      aliased.push(id);
     }
   }
   return { bound, aliased };
