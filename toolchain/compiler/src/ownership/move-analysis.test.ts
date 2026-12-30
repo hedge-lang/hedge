@@ -537,28 +537,28 @@ describe("checking moves on the MIR", (): void => {
 
   it.each([
     {
-      target: "a field of a struct",
+      target: "a field of a struct a block then takes",
       source: "fn f(mut o: O) { o.n += { let m = o; 1 }; }",
       name: "o",
       at: 17,
       movedAt: 34,
     },
     {
-      target: "an element of an array",
+      target: "an element of an array a block then takes",
       source: "fn f(mut a: [i32; 2]) { a[0] += { let b = a; 1 }; }",
       name: "a",
       at: 24,
       movedAt: 42,
     },
     {
-      target: "a field of a struct passed to a call",
+      target: "a field of a struct a call then takes",
       source: "fn f(mut o: O) { o.n += count(o); } fn count(o: O) -> i32 { 1 }",
       name: "o",
       at: 17,
       movedAt: 30,
     },
   ])(
-    "rejects a compound assignment to $target its value moved",
+    "rejects a compound assignment to $target",
     ({ source, name, at, movedAt }) => {
       const message = `use of moved value \`${name}\``;
 
@@ -833,6 +833,15 @@ describe("checking moves on the MIR", (): void => {
     ]);
   });
 
+  it("rejects a later arm testing a field of a value a guard moved", (): void => {
+    const source =
+      "fn f(o: O) { match o { O { n: 0, .. } if eaten_o(o) => {} O { n: 1, .. } => {} _ => {} } } fn eaten_o(o: O) -> bool { true }";
+
+    expect(reports(source).map((report) => report.message)).toEqual([
+      "use of possibly-moved value `o`: moved on some paths but not others",
+    ]);
+  });
+
   it.each([
     {
       shape: "a guard reading a binding's field",
@@ -848,6 +857,11 @@ describe("checking moves on the MIR", (): void => {
       shape: "a guard moving a value no later arm uses",
       source:
         "fn f(p: P, t: S) { match p { P { a, .. } if yes(t) => {}, _ => {} } }",
+    },
+    {
+      shape: "a guard moving the matched value that no later arm reads",
+      source:
+        "fn f(o: O) { match o { O { n: 0, .. } if eaten_o(o) => {} _ => {} } } fn eaten_o(o: O) -> bool { true }",
     },
   ])("accepts $shape", ({ source }) => {
     expect(reports(source)).toEqual([]);

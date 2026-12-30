@@ -265,6 +265,8 @@ function run(flow: Flow, block: BasicBlock): void {
   }
   const { terminator } = block;
   if (terminator.kind === "Branch") use(flow, terminator.condition);
+  if (terminator.kind === "Test")
+    look(flow, terminator.place, terminator.tokenId);
   if (terminator.kind === "MayThrow") operate(flow, terminator.operation);
 }
 
