@@ -27,7 +27,7 @@ export function noteUntypedLet(
   if (pattern.kind !== "BindingPattern") return;
   const variable = resolve(ctx, pattern.name.text);
   if (!isSome(variable) || !isSome(variable.value.declaration)) return;
-  ctx.untypedLets.add(variable.value.declaration.value);
+  ctx.untypedLets.set(variable.value.declaration.value, none());
 }
 
 interface Untyped {
@@ -47,7 +47,8 @@ function untypedTarget(
   const variable = resolve(ctx, name);
   if (!isSome(variable) || !isSome(variable.value.declaration)) return none();
   const declaration = variable.value.declaration.value;
-  if (!ctx.untypedLets.has(declaration)) return none();
+  const awaiting = ctx.untypedLets.get(declaration);
+  if (awaiting === undefined || isSome(awaiting)) return none();
   return some({ name, declaration });
 }
 
@@ -63,9 +64,31 @@ function adopt(
     const variable = frame?.vars.get(name);
     if (frame === undefined || variable === undefined) continue;
     frame.vars.set(name, { ...variable, type });
-    ctx.untypedLets.delete(declaration);
+    ctx.untypedLets.set(declaration, some(type));
     return;
   }
+}
+
+function withInferredType(
+  ctx: AnalysisContext,
+  statement: Semantics.Statement,
+): Semantics.Statement {
+  if (statement.kind !== "LetStatement") return statement;
+  const { pattern } = statement;
+  if (pattern.kind !== "BindingPattern") return statement;
+  const inferred = ctx.untypedLets.get(pattern.name.tokenId);
+  if (inferred === undefined || !isSome(inferred)) return statement;
+  return { ...statement, pattern: { ...pattern, type: inferred.value } };
+}
+
+/** The statements of a block, once everything that could assign to their
+ * `let`s has been read. What reads a binding's declared type, ownership and
+ * the MIR, then sees the one it was given. */
+export function withInferredTypes(
+  ctx: AnalysisContext,
+  statements: readonly Semantics.Statement[],
+): Semantics.Statement[] {
+  return statements.map((statement) => withInferredType(ctx, statement));
 }
 
 interface Assigned {

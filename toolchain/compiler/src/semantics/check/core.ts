@@ -71,7 +71,11 @@ import {
   registerConstsAndStatics,
 } from "../register.js";
 import { reconcileExpressionType } from "../reconcile.js";
-import { analyzeAssignedValue, noteUntypedLet } from "../assignments.js";
+import {
+  analyzeAssignedValue,
+  noteUntypedLet,
+  withInferredTypes,
+} from "../assignments.js";
 import {
   checkIsAssignablePlace,
   checkLhsMutability,
@@ -827,7 +831,7 @@ function analyzeBlock(
     innerAttributes: block.innerAttributes.map((attr) =>
       analyzeAttribute(ctx, attr),
     ),
-    statements: analyzedStatements,
+    statements: withInferredTypes(ctx, analyzedStatements),
     trailingExpression: analyzedTrailing,
     type,
   };

@@ -1,12 +1,32 @@
 import { describe, expect, it } from "vitest";
+import { assert } from "../assert.js";
 import { messageOf } from "../diagnostics/index.js";
+import { buildMir } from "../mir/build.js";
+import { dumpMir } from "../mir/dump.js";
+import { isSome } from "../option.js";
+import { assembleProgram } from "../prelude.js";
 import { diagnose } from "../testing/analysis.js";
 import { analyzeSource } from "../testing/analyze-source.js";
+import { analyze } from "./analyzer.js";
 
 function errors(source: string): readonly string[] {
   return diagnose(source)
     .diagnostics.filter((each) => each.severity === "error")
     .map((each) => messageOf(each));
+}
+
+function mirOfF(source: string): string {
+  const { program, tokens } = assembleProgram(source);
+  assert(isSome(program), "Expected a program");
+  const {
+    program: analyzed,
+    facts,
+    dropImplApplies,
+  } = analyze(program.value, tokens);
+  const { bodies } = buildMir(analyzed, facts, dropImplApplies);
+  const body = bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected fn f");
+  return dumpMir(body);
 }
 
 const MISMATCH = "type mismatch: expected `i32`, found `str`";
@@ -85,4 +105,30 @@ describe("a let with no value and no type", (): void => {
 
     expect(() => analyzeSource(source)).not.toThrow();
   });
+
+  it.each([
+    { holding: "a Copy value", type: "i32", uses: "x = 1;" },
+    { holding: "a value with a Drop impl", type: "L", uses: "x = L {};" },
+    { holding: "an array", type: "[L; 1]", uses: "x = [L {}];" },
+    {
+      holding: "a value assigned in a branch",
+      type: "L",
+      uses: "if c { x = L {}; }",
+    },
+    {
+      holding: "a value assigned in an inner block",
+      type: "L",
+      uses: "{ x = L {}; }",
+    },
+  ])(
+    "lowers one holding $holding to the same MIR as the annotated form",
+    ({ type, uses }) => {
+      const source = (declaration: string): string =>
+        `struct L {} impl Drop for L { fn drop(&mut self) {} } fn f(c: bool) { ${declaration} ${uses} }`;
+
+      expect(mirOfF(source("let mut x;"))).toBe(
+        mirOfF(source(`let mut x: ${type};`)),
+      );
+    },
+  );
 });
