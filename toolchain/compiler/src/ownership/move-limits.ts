@@ -77,7 +77,10 @@ export function moveRejection(
   place: Place,
   hasDropImpl: HasDropImpl,
 ): Option<DiagnosticKind> {
-  const { projections } = place;
+  const { projections, guardName } = place;
+  if (guardName !== undefined) {
+    return some({ kind: "OwnCannotMoveInGuard", name: guardName });
+  }
   if (projections.length === 0) return none();
   const local = body.locals[place.local.index];
   const declared = local?.name ?? none();

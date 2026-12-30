@@ -1,9 +1,10 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
 import type { AnalysisContext } from "./model.js";
-import { emitError, getType, resolve } from "./context.js";
-import { type Option, isSome, none, some } from "../option.js";
+import { emitError, getType, resolve, currentFrame } from "./context.js";
+import { type Option, isSome, mapSome, none, some } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
+import { hasCapability } from "./type-capabilities.js";
 import type * as Semantics from "./ast.js";
 
 /**
@@ -225,6 +226,7 @@ export function checkLhsMutability(
   lhs: Semantics.Expression,
   tokenId: number,
 ): void {
+  checkAssignInGuard(ctx, lhs, tokenId);
   const violation = placeMutabilityViolation(ctx, lhs, true);
   if (isSome(violation)) {
     switch (violation.value) {
@@ -245,6 +247,40 @@ export function checkLhsMutability(
         );
     }
   }
+}
+
+/** Reads a guard, noting which frame holds the bindings of its arm. */
+export function analyzeGuard(
+  ctx: AnalysisContext,
+  guard: Option<Parser.Expression>,
+  analyze: (
+    ctx: AnalysisContext,
+    expression: Parser.Expression,
+  ) => Semantics.Expression,
+): Option<Semantics.Expression> {
+  ctx.guardFrames.push(currentFrame(ctx));
+  try {
+    return mapSome(guard, (each) => analyze(ctx, each));
+  } finally {
+    ctx.guardFrames.pop();
+  }
+}
+
+/** A binding that moves has nowhere of its own until its arm is chosen. */
+function checkAssignInGuard(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+  tokenId: number,
+): void {
+  if (lhs.kind !== "PathExpression" || lhs.path.segments.length !== 1) return;
+  const [name] = lhs.path.segments;
+  if (name === undefined || hasCapability(getType(lhs), "copy")) return;
+  const resolved = resolve(ctx, name);
+  if (!isSome(resolved)) return;
+  const bound = ctx.guardFrames.some(
+    (frame) => frame.vars.get(name) === resolved.value,
+  );
+  if (bound) emitError(ctx, { kind: "SemAssignInGuard", name }, tokenId);
 }
 
 /** `=`/`op=` both require the same syntactic shape on the left - a bare

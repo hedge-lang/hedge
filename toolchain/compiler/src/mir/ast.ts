@@ -51,6 +51,8 @@ export interface Place {
   readonly local: LocalId;
   /** Applied outward from the local. */
   readonly projections: readonly Projection[];
+  /** The binding a match guard reads here, ahead of the arm being chosen. */
+  readonly guardName?: string;
 }
 
 function isSameProjection(left: Projection, right: Projection): boolean {

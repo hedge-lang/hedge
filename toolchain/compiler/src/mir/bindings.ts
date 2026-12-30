@@ -189,14 +189,16 @@ function guardRead(
   tokenId: number,
 ): { readonly place: Place; readonly ids: readonly number[] } {
   if (binding.kind === "Name") {
-    return { place: binding.place, ids: nameOf(names, binding).tokenIds };
+    const guarded = { ...binding.place, guardName: binding.name };
+    return { place: guarded, ids: nameOf(names, binding).tokenIds };
   }
   const [first] = namedBindings({ tests: [], bindings: [binding] });
   assert(first !== undefined, "Expected the choice to bind a name");
   const type = referenceTo(first.type, first.mutable, first.tokenId);
   const reference = localPlace(declareTemporary(builder, type));
   borrowMatched(builder, binding, reference, tokenId);
-  const place = project(reference, { kind: "Deref" });
+  const referent = project(reference, { kind: "Deref" });
+  const place = { ...referent, guardName: first.name };
   return { place, ids: nameOf(names, first).tokenIds };
 }
 

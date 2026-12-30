@@ -1662,7 +1662,7 @@ describe("lowering match and patterns", (): void => {
 
   it("writes a mut name that moves, at places that differ, through a mutable reference in a guard", (): void => {
     const dump = bodyOfF(
-      "struct S { v: i32 } enum E { A(S), B(S) } struct W { e: E } fn f(w: W) { match w { W { e: E::A(mut s) | E::B(mut s) } if { s = S { v: 9 }; true } => {}, _ => {} } }",
+      "struct S { v: i32 } enum E { A(S), B(S) } struct W { e: E } fn f(w: W) { match w { W { e: E::A(mut s) | E::B(mut s) } if { s.v = 9; true } => {}, _ => {} } }",
     );
     const written = /into \(\*(_\d+)\)/.exec(dump)?.[1];
 

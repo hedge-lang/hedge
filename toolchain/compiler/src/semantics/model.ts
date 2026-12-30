@@ -39,6 +39,8 @@ export interface AnalysisContext {
   /** The `let`s written with neither a value nor a type, by the `tokenId` of
    * the name, each with the type its first assignment gave it. */
   readonly untypedLets: Map<number, Option<Semantics.Type>>;
+  /** The frames holding the bindings of each arm whose guard is being read. */
+  readonly guardFrames: ScopeFrame[];
   readonly diagnostics: Diagnostic[];
   /** The name `tokenId` of the function being analyzed, so that an error can
    * be attributed to it. */

@@ -443,8 +443,13 @@ function checkBody(
   tokens: readonly Token[],
   hasDropImpl: HasDropImpl,
 ): Diagnostic[] {
+  // A guard is lowered once for each alternative of its pattern.
+  const seen = new Set<string>();
   const diagnostics: Diagnostic[] = [];
   const report = (found: Report): void => {
+    const key = `${found.kind.kind} ${found.tokenId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
     diagnostics.push(diagnosticOf(tokens, found));
   };
   const entries = stateOnEntry(body, hasDropImpl);

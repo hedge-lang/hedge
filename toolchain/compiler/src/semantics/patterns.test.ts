@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { messageOf } from "../diagnostics/index.js";
 import { assert } from "../assert.js";
 import { isSome } from "../option.js";
-import { analyzeWithTokens, diagnose } from "../testing/analysis.js";
+import {
+  analyzeWithTokens,
+  diagnose,
+  diagnoseWithPrelude,
+} from "../testing/analysis.js";
 
 describe("semantic analysis", (): void => {
   describe("pattern type checking", () => {
@@ -1333,5 +1337,71 @@ describe("match through a reference scrutinee", (): void => {
     `);
     expect(found).toHaveLength(1);
     expect(found[0]).toContain("unreachable");
+  });
+});
+
+describe("assignment in a match guard", (): void => {
+  const PRELUDE = "struct S { v: i32 } struct W { s: S, n: i32 } ";
+  const errors = (source: string): readonly string[] =>
+    diagnose(PRELUDE + source)
+      .diagnostics.filter((each) => each.severity === "error")
+      .map((each) => messageOf(each));
+
+  it.each([
+    {
+      where: "directly",
+      source:
+        "fn f(w: W) { match w { W { s: mut s, .. } if { s = S { v: 9 }; false } => {}, _ => {} } }",
+    },
+    {
+      where: "inside a nested block",
+      source:
+        "fn f(w: W) { match w { W { s: mut s, .. } if { if true { s = S { v: 9 }; } false } => {}, _ => {} } }",
+    },
+  ])(
+    "rejects assigning $where to a non-Copy mut binding of the arm",
+    ({ source }) => {
+      expect(errors(source)).toEqual([
+        "cannot assign to `s` in its match guard: the arm is not chosen yet",
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      target: "a Copy binding of the arm",
+      source:
+        "fn f(w: W) { match w { W { n: mut n, .. } if { n = 9; false } => {}, _ => {} } }",
+    },
+    {
+      target: "a field of a binding of the arm",
+      source:
+        "fn f(w: W) { match w { W { s: mut s, .. } if { s.v = 9; false } => {}, _ => {} } }",
+    },
+    {
+      target: "a variable from outside the match",
+      source:
+        "fn f(w: W) { let mut t = S { v: 1 }; match w { W { s, .. } if { t = S { v: 9 }; false } => {}, _ => {} } }",
+    },
+    {
+      target: "a binding of the arm in the arm's body",
+      source:
+        "fn f(w: W) { match w { W { s: mut s, .. } => { s = S { v: 9 }; } } }",
+    },
+  ])("accepts assigning to $target", ({ source }) => {
+    expect(errors(source)).toEqual([]);
+  });
+
+  it("rejects adding in place to a non-Copy mut binding of the arm", (): void => {
+    const source =
+      "struct V { x: i32 } impl AddAssign for V { fn add_assign(&mut self, rhs: V) {} } struct H { v: V } " +
+      "fn f(h: H) { match h { H { v: mut v } if { v += V { x: 1 }; false } => {}, _ => {} } }";
+    const messages = diagnoseWithPrelude(source)
+      .diagnostics.filter((each) => each.severity === "error")
+      .map((each) => messageOf(each));
+
+    expect(messages).toEqual([
+      "cannot assign to `v` in its match guard: the arm is not chosen yet",
+    ]);
   });
 });

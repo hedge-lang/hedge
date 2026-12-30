@@ -78,6 +78,7 @@ import {
 } from "../assignments.js";
 import {
   checkIsAssignablePlace,
+  analyzeGuard,
   checkLhsMutability,
   checkMutBorrowRootDeclaredMut,
   checkMutBorrowRootIsNotItem,
@@ -603,7 +604,7 @@ function analyzeMatchArm(
       defaultMode,
       rootMutable,
     );
-    const guard = mapSome(arm.guard, (g) => analyzeExpression(ctx, g));
+    const guard = analyzeGuard(ctx, arm.guard, analyzeExpression);
     const body =
       expected === undefined
         ? analyzeExpression(ctx, arm.body)

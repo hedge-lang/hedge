@@ -9,7 +9,7 @@ import { analyzeSource } from "../testing/analyze-source.js";
 import { checkMoves } from "./move-analysis.js";
 
 const PRELUDE =
-  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } trait Drop { fn drop(&mut self); } struct G { a: S, b: S } impl Drop for G { fn drop(&mut self) {} } struct W { g: G } struct Q { p: P } fn hold(g: G) {} ";
+  "struct S { v: i32 } fn take(s: S) {} fn both(a: S, b: S) {} fn yes(s: S) -> bool { true } enum Choice { A(S), B } fn eat(e: Choice) {} fn look(s: &S) {} fn poke(s: &mut S) {} struct P { a: S, b: S } struct O { p: P, n: i32 } fn pair(p: P) {} fn see(p: &P) {} fn give(p: P) -> S { S { v: 1 } } trait Drop { fn drop(&mut self); } struct G { a: S, b: S } impl Drop for G { fn drop(&mut self) {} } struct W { g: G } struct Q { p: P } fn hold(g: G) {} enum Pick { L(S), R(S) } fn eaten(p: P) -> bool { true } ";
 
 interface Report {
   readonly message: string;
@@ -738,5 +738,82 @@ describe("checking moves on the MIR", (): void => {
     },
   ])("accepts $shape", ({ source }) => {
     expect(reports(source)).toEqual([]);
+  });
+
+  it.each([
+    {
+      use: "a binding passed to a call",
+      source:
+        "fn f(w: O) { match w { O { p, .. } if eaten(p) => {}, _ => {} } }",
+      message: "cannot move `p` in its match guard: the arm is not chosen yet",
+      at: 44,
+    },
+    {
+      use: "a binding a later arm binds again",
+      source:
+        "fn f(p: P) { match p { P { a, .. } if yes(a) => {}, P { a, .. } => {} } }",
+      message: "cannot move `a` in its match guard: the arm is not chosen yet",
+      at: 42,
+    },
+    {
+      use: "a binding taken by a let",
+      source:
+        "fn f(p: P) { match p { P { a, .. } if { let t = a; true } => {}, _ => {} } }",
+      message: "cannot move `a` in its match guard: the arm is not chosen yet",
+      at: 48,
+    },
+    {
+      use: "an enum payload",
+      source:
+        "fn f(e: Choice) { match e { Choice::A(x) if yes(x) => {}, _ => {} } }",
+      message: "cannot move `x` in its match guard: the arm is not chosen yet",
+      at: 48,
+    },
+    {
+      use: "a binding of the whole value",
+      source: "fn f(s: S) { match s { t if yes(t) => {}, _ => {} } }",
+      message: "cannot move `t` in its match guard: the arm is not chosen yet",
+      at: 32,
+    },
+  ])("rejects a guard moving $use", ({ source, message, at }) => {
+    expect(reports(source)).toEqual([{ message, at, movedAt: [] }]);
+  });
+
+  it("rejects a use in a later arm of a value a guard moved", (): void => {
+    const source =
+      "fn f(p: P, t: S) { match p { P { a, .. } if yes(t) => {}, _ => take(t) } }";
+
+    expect(reports(source)).toEqual([
+      { message: "use of moved value `t`", at: 68, movedAt: [48] },
+    ]);
+  });
+
+  it.each([
+    {
+      shape: "a guard reading a binding's field",
+      source:
+        "fn f(p: P) { match p { P { a, .. } if a.v > 0 => take(a), _ => {} } }",
+    },
+    {
+      shape: "a guard borrowing a binding",
+      source:
+        "fn f(p: P) { match p { P { a, .. } if { look(&a); true } => take(a), _ => {} } }",
+    },
+    {
+      shape: "a guard moving a value no later arm uses",
+      source:
+        "fn f(p: P, t: S) { match p { P { a, .. } if yes(t) => {}, _ => {} } }",
+    },
+  ])("accepts $shape", ({ source }) => {
+    expect(reports(source)).toEqual([]);
+  });
+
+  it("rejects a guard moving an or-pattern binding only once", (): void => {
+    const source =
+      "fn f(a: Pick) { match a { Pick::L(x) | Pick::R(x) if yes(x) => {}, _ => {} } }";
+
+    expect(reports(source).map((report) => report.message)).toEqual([
+      "cannot move `x` in its match guard: the arm is not chosen yet",
+    ]);
   });
 });
