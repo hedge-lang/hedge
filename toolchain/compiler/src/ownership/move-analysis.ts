@@ -318,7 +318,7 @@ function either(left: Gone | undefined, right: Gone | undefined): Gone {
 }
 
 function eitherWhole(sides: readonly (Gone | undefined)[]): Gone {
-  if (sides.some((side) => side === undefined)) {
+  if (sides.includes(undefined)) {
     if (sides.some(isUnset)) return { kind: "MaybeUninitialized" };
     return { kind: "MaybeMoved" };
   }

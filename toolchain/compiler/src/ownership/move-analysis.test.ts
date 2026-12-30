@@ -537,6 +537,37 @@ describe("checking moves on the MIR", (): void => {
 
   it.each([
     {
+      target: "a field of a struct",
+      source: "fn f(mut o: O) { o.n += { let m = o; 1 }; }",
+      name: "o",
+      at: 17,
+      movedAt: 34,
+    },
+    {
+      target: "an element of an array",
+      source: "fn f(mut a: [i32; 2]) { a[0] += { let b = a; 1 }; }",
+      name: "a",
+      at: 24,
+      movedAt: 42,
+    },
+    {
+      target: "a field of a struct passed to a call",
+      source: "fn f(mut o: O) { o.n += count(o); } fn count(o: O) -> i32 { 1 }",
+      name: "o",
+      at: 17,
+      movedAt: 30,
+    },
+  ])(
+    "rejects a compound assignment to $target its value moved",
+    ({ source, name, at, movedAt }) => {
+      const message = `use of moved value \`${name}\``;
+
+      expect(reports(source)).toEqual([{ message, at, movedAt: [movedAt] }]);
+    },
+  );
+
+  it.each([
+    {
       use: "a field taken out of a Drop type by a call",
       source: "fn f(g: G) { take(g.a); }",
       message: "cannot move `g.a` out of `G` because it implements `Drop`",

@@ -793,6 +793,17 @@ function lowerTarget(
   return pin(builder, place, lastReference(target), tokenId);
 }
 
+/** Comes after the right side, which could move what holds the target. */
+function writeInto(
+  builder: Builder,
+  target: Semantics.Expression,
+  place: Place,
+): void {
+  if (place.projections.length === 0) return;
+  const { tokenId } = target;
+  builder.statements.push({ kind: "WriteInto", tokenId, place });
+}
+
 function lowerAssign(
   builder: Builder,
   expression: Semantics.AssignExpression,
@@ -800,25 +811,20 @@ function lowerAssign(
   const { tokenId, lhs, rhs } = expression;
   const place = lowerTarget(builder, lhs, tokenId, rhs);
   const inside = place.projections.length > 0;
-  const reach = (): void => {
-    if (!inside) return;
-    const at = lhs.tokenId;
-    builder.statements.push({ kind: "WriteInto", tokenId: at, place });
-  };
   if (builder.needsDrop(lhs.type)) {
     const value = lowerOperand(builder, rhs);
-    reach();
+    writeInto(builder, lhs, place);
     throwingBlock(builder, { kind: "Replace", tokenId, place, value });
     return;
   }
   // Code that runs for the value could move what is written into.
   if (!isChecked(place) && !(inside && runsCode(builder, rhs))) {
-    reach();
+    writeInto(builder, lhs, place);
     lowerInto(builder, place, rhs);
     return;
   }
   const operand = lowerOperand(builder, rhs);
-  reach();
+  writeInto(builder, lhs, place);
   store(builder, place, tokenId, use(operand, false));
 }
 
@@ -899,6 +905,7 @@ function lowerCompoundAssign(
   };
   const left = readBefore(builder, old, expression.rhs, source);
   const right = lowerOperand(builder, expression.rhs);
+  writeInto(builder, expression.lhs, place);
   store(builder, place, expression.tokenId, {
     kind: "Rvalue",
     value: { kind: "Binary", operator, left, right },
