@@ -2,6 +2,7 @@
 
 import { assert } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
+import { hasCapability } from "../semantics/type-capabilities.js";
 import type { LocalId, PatternTest, Place, Rvalue } from "./ast.js";
 import {
   addLocal,
@@ -170,7 +171,7 @@ function borrowMatched(
         borrowMatched(builder, binding, reference, tokenId);
         continue;
       }
-      const type = referenceTo(binding.type, false, binding.tokenId);
+      const type = referenceTo(binding.type, binding.mutable, binding.tokenId);
       const value = boundValue({ ...binding, type, byReference: true });
       store(builder, reference, binding.tokenId, value);
     }
@@ -190,44 +191,50 @@ function guardRead(
   }
   const [first] = namedBindings({ tests: [], bindings: [binding] });
   assert(first !== undefined, "Expected the choice to bind a name");
-  const type = referenceTo(first.type, false, first.tokenId);
+  const type = referenceTo(first.type, first.mutable, first.tokenId);
   const reference = localPlace(declareTemporary(builder, type));
   borrowMatched(builder, binding, reference, tokenId);
   const place = project(reference, { kind: "Deref" });
   return { place, ids: nameOf(names, first).tokenIds };
 }
 
-/** `bindings` split into the names that any alternative borrows, and the rest.
- * The whole of a name goes one way, or an alternative could go missing from
- * its choice. */
-export function splitBorrowed(bindings: readonly Bound[]): {
-  readonly borrowed: Bound[];
-  readonly values: Bound[];
+/** Whether `binding` gets its value ahead of a guard, which takes nothing: a
+ * borrow, or a copy that the guard can write without writing what was
+ * matched. */
+function boundEarly(binding: PatternBinding): boolean {
+  const { byReference, mutable, type } = binding;
+  return byReference || (mutable && hasCapability(type, "copy"));
+}
+
+/** `bindings` split into the names that any alternative binds ahead of a guard,
+ * and the rest. The whole of a name goes one way, or an alternative could go
+ * missing from its choice. */
+export function splitForGuard(bindings: readonly Bound[]): {
+  readonly early: Bound[];
+  readonly late: Bound[];
 } {
   const all = namedBindings({ tests: [], bindings });
-  const names = new Set(
-    all.filter((each) => each.byReference).map((each) => each.name),
-  );
+  const names = new Set(all.filter(boundEarly).map((each) => each.name));
   return {
-    borrowed: restrict(bindings, (each) => names.has(each.name)),
-    values: restrict(bindings, (each) => !names.has(each.name)),
+    early: restrict(bindings, (each) => names.has(each.name)),
+    late: restrict(bindings, (each) => !names.has(each.name)),
   };
 }
 
 /** A guard reads a name where it was matched, so that one that fails has
- * moved nothing. A reference takes nothing, so it is bound first. */
+ * moved nothing. What takes nothing is bound first. */
 export function readBeforeGuard(
   builder: Builder,
   bindings: readonly Bound[],
   names: Names,
   tokenId: number,
 ): { readonly bound: LocalId[]; readonly aliased: number[] } {
-  const { borrowed, values } = splitBorrowed(bindings);
-  const bound = bindNames(builder, borrowed, names, tokenId).reverse();
-  const all = namedBindings({ tests: [], bindings: values });
+  const { early, late } = splitForGuard(bindings);
+  const bound = bindNames(builder, early, names, tokenId).reverse();
+  const all = namedBindings({ tests: [], bindings: late });
   const aliased: number[] = [];
   for (const name of new Set(all.map((each) => each.name))) {
-    for (const binding of restrict(values, (each) => each.name === name)) {
+    for (const binding of restrict(late, (each) => each.name === name)) {
       const { place, ids } = guardRead(builder, binding, names, tokenId);
       for (const id of ids) {
         builder.aliases.set(id, place);

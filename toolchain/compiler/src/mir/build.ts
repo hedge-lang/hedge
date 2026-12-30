@@ -62,7 +62,7 @@ import {
   namesOf,
   localOf,
   readBeforeGuard,
-  splitBorrowed,
+  splitForGuard,
   type Names,
 } from "./bindings.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -1007,10 +1007,10 @@ function lowerArm(
       const guard = arm.guard.value;
       failures.push(lowerGuard(builder, guard, alternative, names, next));
     }
-    // A guard has already bound the references.
+    // A guard has already bound what it could without moving.
     let { bindings } = alternative;
     if (isSome(arm.guard)) {
-      bindings = splitBorrowed(bindings).values;
+      bindings = splitForGuard(bindings).late;
     }
     bindNames(builder, bindings, names, tokenId);
     if (alternatives.length > 1) goto(builder, tokenId, body);

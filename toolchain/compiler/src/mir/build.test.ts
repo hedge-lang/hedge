@@ -1625,6 +1625,35 @@ describe("lowering match and patterns", (): void => {
     expect(blocks(8) - blocks(6)).toBe(blocks(6) - blocks(4));
   });
 
+  it.each([
+    { where: "at one place", pattern: "[0, mut x]" },
+    { where: "at places that differ", pattern: "[0, mut x] | [mut x, 0]" },
+  ])(
+    "writes a guard's assignment to a mut Copy name $where into the name, not the matched value",
+    ({ pattern }): void => {
+      const dump = bodyOfF(
+        `struct W { p: [i32; 2] } fn f(w: W) { match w { W { p: ${pattern} } if { x = 9; true } => {}, _ => {} } }`,
+      );
+      const local = /let (_\d+) x: i32/.exec(dump)?.[1];
+
+      assert(local !== undefined, "Expected a local for x");
+      expect(dump).toContain(`${local} = const 9`);
+      expect(dump).not.toMatch(/(_1\.p\[\d\]|\(\*_\d+\)) = const 9/);
+    },
+  );
+
+  it("writes a mut name that moves, at places that differ, through a mutable reference in a guard", (): void => {
+    const dump = bodyOfF(
+      "struct S { v: i32 } enum E { A(S), B(S) } struct W { e: E } fn f(w: W) { match w { W { e: E::A(mut s) | E::B(mut s) } if { s = S { v: 9 }; true } => {}, _ => {} } }",
+    );
+    const written = /\(\*(_\d+)\) = S/.exec(dump)?.[1];
+
+    assert(written !== undefined, "Expected a write through a reference");
+    expect(dump).toContain(`let ${written}: &mut S`);
+    expect(dump).toContain(`${written} = &mut (_1.e as A).0`);
+    expect(dump).toContain(`${written} = &mut (_1.e as B).0`);
+  });
+
   it("reads a name through a reference in a guard when its place differs", (): void => {
     expect(
       bodyOfF(
