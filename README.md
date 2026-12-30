@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="Hedge" width="320">
+  </picture>
+</p>
+
 # Hedge
 
 Hedge is a statically typed programming language with ownership, borrowing,
@@ -75,3 +82,10 @@ Dual-licensed under either of
 at your option. Unless you explicitly state otherwise, any contribution
 intentionally submitted for inclusion in this project shall be dual-licensed as
 above, without any additional terms or conditions.
+
+### Logo and name
+
+The Hedge name and the logo files in `docs/assets/` are not covered by the MIT
+or Apache-2.0 licenses above. © 2026 Steven Jimenez. You may use them unmodified
+to refer to the Hedge project, but not to brand a fork or another product, or to
+imply endorsement.
