@@ -4636,6 +4636,23 @@ describe("destructuring a large array of a Copy element type", (): void => {
   });
 });
 
+describe("binding the rest of a large array held in an enum", (): void => {
+  it("compiles without listing every position of the array", (): void => {
+    const result = compile(`
+      struct Loud { id: i32 }
+      impl Drop for Loud { fn drop(&mut self) {} }
+      enum Many { All([Loud; 1000000000]) }
+      fn take(m: Many) {
+        match m {
+          Many::All([_, ..rest]) => {}
+        }
+      }
+      fn main() {}
+    `);
+    expect(result.diagnostics).toEqual([]);
+  });
+});
+
 describe("a match that moves a field out of its scrutinee", (): void => {
   const prelude = `
     struct Loud { id: i32 }

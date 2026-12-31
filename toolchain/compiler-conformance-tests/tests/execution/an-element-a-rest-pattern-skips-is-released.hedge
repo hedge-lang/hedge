@@ -6,6 +6,8 @@ impl Drop for Loud {
 
 enum Many { All([Loud; 3]) }
 enum Rows { All([[Loud; 2]; 2]) }
+struct Pair { both: [Loud; 2] }
+enum Pairs { All([Pair; 2]) }
 
 fn loud(id: i32) -> Loud { Loud { id: id } }
 fn say(n: i32) { print(n); print(","); }
@@ -34,9 +36,19 @@ fn nested() {
   say(400);
 }
 
+fn nested_through_a_field() {
+  let e = Pairs::All([
+    Pair { both: [loud(14), loud(15)] },
+    Pair { both: [loud(16), loud(17)] },
+  ]);
+  match e { Pairs::All([..b, Pair { both: [_, ..a] }]) => say(50), }
+  say(500);
+}
+
 fn main() {
   skipped_first();
   skipped_last();
   skipped_middle();
   nested();
+  nested_through_a_field();
 }

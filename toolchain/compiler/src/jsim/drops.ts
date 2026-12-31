@@ -360,6 +360,8 @@ export function patternTakes(
   ];
 }
 
+/** What `pattern` taking its values changes: the flags of what is released
+ * through one, and the enum slots left empty. */
 export function patternClears(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
@@ -398,16 +400,27 @@ function emptyings(
 }
 
 function depthOf(place: JSIM.Expression): number {
-  if (place.kind !== "IndexExpression") return 0;
-  return 1 + depthOf(place.object);
+  if (
+    place.kind === "IndexExpression" ||
+    place.kind === "FieldAccessExpression"
+  ) {
+    return 1 + depthOf(place.object);
+  }
+  return 0;
+}
+
+function positionsFrom(start: number, end: number): readonly number[] {
+  return Array.from({ length: end - start }, (_, offset) => start + offset);
 }
 
 /** A new array of the elements `view` does not cover. */
 function leftOutOf(view: JSIM.ArraySliceViewExpression): JSIM.Expression {
-  const positions = Array.from({ length: view.sourceLength }, (_, at) => at);
-  const outside = positions.filter(
-    (at) => at < view.start || at >= view.start + view.length,
-  );
+  // Never the whole length: an array type can be far too long to list.
+  const end = view.start + view.length;
+  const outside = [
+    ...positionsFrom(0, view.start),
+    ...positionsFrom(end, view.sourceLength),
+  ];
   return {
     kind: "ArrayExpression",
     elements: outside.map((at) => ({
