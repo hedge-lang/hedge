@@ -1,0 +1,26 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+impl PartialEq for Loud {
+  fn eq(&self, other: &Loud) -> bool { self.id == other.id }
+}
+
+impl Add for Loud {
+  type Output = Loud;
+  fn add(self, other: Loud) -> Loud { Loud { id: self.id + other.id } }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn at(i: usize) -> i32 { let a = [0]; a[i] }
+
+fn main() {
+  let same = loud(1) == loud(2);
+  print(100); print(",");
+  let kept = loud(3);
+  let other = kept == loud(4);
+  print(200); print(",");
+  let sum = loud(5) + loud(at(5));
+}

@@ -433,7 +433,7 @@ function borrowOperand(
   expression: Semantics.Expression,
 ): Operand {
   const { place, type } = throughReferences(
-    lowerPlace(builder, expression),
+    lowerBase(builder, expression, expression.tokenId),
     expression.type,
   );
   return borrow(builder, place, type, false, expression.tokenId);
@@ -490,6 +490,7 @@ function evaluateBinary(
   ];
   const owner = referent(left.type);
   if (callsImpl(owner)) {
+    notePending(builder, expression.tokenId, [left, right]);
     const callee = named(`${describeType(owner)}::${operator.toLowerCase()}`);
     return { kind: "Call", callee, arguments: sides };
   }

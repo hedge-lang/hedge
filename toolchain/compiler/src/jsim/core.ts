@@ -1992,13 +1992,21 @@ function shiftAmount(
   );
 }
 
+/** A comparison only borrows its operands, so a new value is held. */
+function comparisonOperand(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): JSIM.Expression {
+  return held(ctx, expression.tokenId, parseExpression(ctx, expression));
+}
+
 function parseTraitEqualityComparison(
   ctx: JsimContext,
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const left = comparisonOperand(ctx, binExp.left);
+  const right = comparisonOperand(ctx, binExp.right);
   const call = traitDispatchCall(
     ctx,
     target,
@@ -2023,8 +2031,8 @@ function parseTraitOrderingComparison(
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const left = comparisonOperand(ctx, binExp.left);
+  const right = comparisonOperand(ctx, binExp.right);
   const call = traitDispatchCall(
     ctx,
     target,
@@ -2071,8 +2079,11 @@ function parseTraitArithmeticOperator(
   methodName: string,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const [left, right] = operandList(ctx, binExp.tokenId, [
+    binExp.left,
+    binExp.right,
+  ]);
+  assert(left !== undefined && right !== undefined, "Expected two operands");
   return traitDispatchCall(
     ctx,
     target,

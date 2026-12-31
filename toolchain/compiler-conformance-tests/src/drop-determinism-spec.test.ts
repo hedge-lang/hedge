@@ -250,6 +250,13 @@ describe("releasing values around receivers, payloads and names", (): void => {
       fn eat(self, n: i32) {}
       fn turn(self) -> Loud { loud(self.id + 1) }
     }
+    impl PartialEq for Loud {
+      fn eq(&self, other: &Loud) -> bool { true }
+    }
+    impl Add for Loud {
+      type Output = Loud;
+      fn add(self, other: Loud) -> Loud { self }
+    }
     fn take2(x: Loud, n: i32) {}
     fn pick(x: Loud, y: Loud) -> Loud { x }
     struct Pair { a: Loud, b: Loud }
@@ -318,6 +325,21 @@ describe("releasing values around receivers, payloads and names", (): void => {
     {
       value: "an argument of an inner call",
       body: "take2(pick(loud(1), loud(2)), at(5));",
+      released: "21",
+    },
+    {
+      value: "the left side of a comparison",
+      body: "let k = loud(1) == loud(at(5));",
+      released: "1",
+    },
+    {
+      value: "the left side of an operator",
+      body: "let k = loud(1) + loud(at(5));",
+      released: "1",
+    },
+    {
+      value: "the result of an earlier operator",
+      body: "let k = loud(1) + loud(2) + loud(at(5));",
       released: "21",
     },
   ])("releases $value when an argument after it throws", (row) => {

@@ -468,6 +468,7 @@ function operandsKey(expression: Semantics.Expression): number | undefined {
   }
   if (
     expression.kind === "CallExpression" ||
+    expression.kind === "BinaryExpression" ||
     expression.kind === "StructExpression" ||
     expression.kind === "ArrayExpression"
   ) {
