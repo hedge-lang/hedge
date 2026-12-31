@@ -239,3 +239,29 @@ export function throughMutableReferenceCell(
     ? { kind: "FieldAccessExpression", object: lowered, field: "v" }
     : lowered;
 }
+
+/** Whether `expression` is a new value, or a place inside one. */
+export function isNewValuePlace(expression: Semantics.Expression): boolean {
+  if (
+    expression.kind === "PathExpression" ||
+    expression.kind === "DereferenceExpression"
+  ) {
+    return false;
+  }
+  if (
+    expression.kind !== "FieldAccessExpression" &&
+    expression.kind !== "IndexExpression"
+  ) {
+    return true;
+  }
+  const { object } = expression;
+  return object.type.kind !== "ReferenceType" && isNewValuePlace(object);
+}
+
+export function namesPlace(expression: Semantics.Expression): boolean {
+  return (
+    expression.kind === "PathExpression" ||
+    expression.kind === "FieldAccessExpression" ||
+    expression.kind === "IndexExpression"
+  );
+}

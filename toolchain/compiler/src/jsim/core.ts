@@ -23,6 +23,8 @@ import {
   peelReferences,
   readSharedBindingThroughMutRef,
   throughMutableReferenceCell,
+  isNewValuePlace,
+  namesPlace,
 } from "./types.js";
 import {
   emitFunctionParams,
@@ -103,6 +105,9 @@ import {
   releasedByDeclaration,
   releaseStatements,
   discardRelease,
+  held,
+  holding,
+  holdingStatements,
   replacement,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
@@ -139,7 +144,7 @@ function lowerDestructuringLetStatement(
   statement: Semantics.LetStatement,
 ): JSIM.Statement[] {
   const value = mapSome(statement.initializer, (expr) =>
-    parseExpression(ctx, expr),
+    fullExpression(ctx, expr),
   );
   assert(isSome(value), "A destructuring let must have an initializer");
   const tempName = reserveLocalName(ctx, "letDestructure");
@@ -204,7 +209,17 @@ function lowerStatements(
   ctx: JsimContext,
   statements: readonly Semantics.Statement[],
 ): JSIM.Statement[] {
-  return statements.flatMap((statement) => parseStatement(ctx, statement));
+  return statements.flatMap((statement) => {
+    const lower = (): JSIM.Statement[] => parseStatement(ctx, statement);
+    // A declaration keeps its names, so it gets no block of its own.
+    if (statement.kind === "LetStatement") {
+      const { tokenId } = statement.pattern;
+      return holdingStatements(ctx, { tokenId, lasting: true }, lower);
+    }
+    if (statement.kind !== "ExpressionStatement") return lower();
+    const { tokenId } = statement.expression;
+    return holdingStatements(ctx, { tokenId, lasting: false }, lower);
+  });
 }
 
 function parseCallee(
@@ -301,7 +316,7 @@ function parseFunctionBody(
     if (isSome(declaredReturnType)) {
       statements.push(...jsimTailStatements(ctx, trailing));
     } else {
-      statements.push(parseExpression(ctx, trailing));
+      statements.push(fullExpression(ctx, trailing));
     }
   }
 
@@ -337,7 +352,7 @@ export function parseStatement(
         readSharedBindingThroughMutRef(
           statement.pattern,
           expr,
-          parseExpression(ctx, expr),
+          fullExpression(ctx, expr),
         ),
       );
       const identity = simpleBindingIdentity(statement.pattern);
@@ -463,12 +478,12 @@ function jsimIfExpressionAsStatement(
   return jsimIfStatement(ctx, ifExpr);
 }
 
-function namesPlace(expression: Semantics.Expression): boolean {
-  return (
-    expression.kind === "PathExpression" ||
-    expression.kind === "FieldAccessExpression" ||
-    expression.kind === "IndexExpression"
-  );
+/** An expression that stands alone, so what it holds is released with it. */
+function fullExpression(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): JSIM.Expression {
+  return holding(ctx, () => parseExpression(ctx, expression));
 }
 
 export function parseExpression(
@@ -690,15 +705,19 @@ function selfArgument(
   ctx: JsimContext,
   call: Semantics.MethodCallExpression,
 ): JSIM.Expression {
-  const receiver = parseExpression(ctx, call.receiver);
+  const lowered = parseExpression(ctx, call.receiver);
+  const receiver = held(ctx, call.method.tokenId, lowered);
   const wantsMutCell =
     isSome(call.receiverKind) &&
     call.receiverKind.value.byRef &&
     call.receiverKind.value.mutable &&
     call.receiver.type.kind !== "ReferenceType";
-  return wantsMutCell
-    ? { kind: "RefCellExpression", place: receiver }
-    : receiver;
+  if (!wantsMutCell) return receiver;
+  // A new value has nowhere to be written back to, so the cell holds it.
+  if (isNewValuePlace(call.receiver)) {
+    return { kind: "ValueCellExpression", value: receiver };
+  }
+  return { kind: "RefCellExpression", place: receiver };
 }
 
 function jsimMethodCallExpression(
@@ -752,7 +771,11 @@ function jsimMethodCallExpression(
   // No resolved target - keep the plain JS method call.
   return {
     kind: "MethodCallExpression",
-    receiver: parseExpression(ctx, methodCallExpression.receiver),
+    receiver: held(
+      ctx,
+      methodCallExpression.method.tokenId,
+      parseExpression(ctx, methodCallExpression.receiver),
+    ),
     method: methodCallExpression.method.text,
     arguments: loweredArgs,
   };
@@ -906,7 +929,7 @@ function jsimBranchBody(
     if (isSome(block.trailingExpression)) {
       stmts.push({
         kind: "ReturnStatement",
-        value: some(parseExpression(ctx, block.trailingExpression.value)),
+        value: some(fullExpression(ctx, block.trailingExpression.value)),
       });
     }
     return stmts;
@@ -930,7 +953,7 @@ function jsimIfStatement(
   if (ifExpr.condition.kind === "LetExpression") {
     return jsimIfLetStatement(ctx, ifExpr, ifExpr.condition);
   }
-  const condition = parseExpression(ctx, ifExpr.condition);
+  const condition = fullExpression(ctx, ifExpr.condition);
   const thenBranch = jsimBranchBody(ctx, ifExpr.thenBranch);
   return [
     {
@@ -1076,14 +1099,19 @@ function jsimTailStatements(
 ): JSIM.Statement[] {
   if (expr.kind === "IfExpression") return jsimIfStatement(ctx, expr);
   if (expr.kind === "Block") return jsimBranchBody(ctx, expr);
-  return [{ kind: "ReturnStatement", value: some(parseExpression(ctx, expr)) }];
+  return [{ kind: "ReturnStatement", value: some(fullExpression(ctx, expr)) }];
 }
 
 function jsimIndexExpression(
   ctx: JsimContext,
   indexExpression: Semantics.IndexExpression,
 ): JSIM.Expression {
-  const object = parseExpression(ctx, indexExpression.object);
+  const { index } = indexExpression;
+  const object = held(
+    ctx,
+    index.tokenId,
+    parseExpression(ctx, indexExpression.object),
+  );
   // Indexing reaches through a borrow automatically (spec 0005), mirroring
   // field access.
   return {
@@ -1435,12 +1463,12 @@ function lowerMatchArmChain(
       redirectOrPatternUses(ctx, arm);
       // Lowered in source order: the guard reads what the pattern bound, and
       // only an arm whose guard passed takes anything.
-      const guard = mapSome(arm.guard, (expr) => parseExpression(ctx, expr));
+      const guard = mapSome(arm.guard, (expr) => fullExpression(ctx, expr));
       const taken: JSIM.Statement[] = [
         ...patternTakes(ctx, arm.pattern),
         {
           kind: "ReturnStatement",
-          value: some(parseExpression(ctx, arm.body)),
+          value: some(fullExpression(ctx, arm.body)),
         },
       ];
       const rest: JSIM.Statement[] = isSome(guard)
@@ -2257,7 +2285,9 @@ function parseFieldAccessExpression(
   ctx: JsimContext,
   fieldAccessExp: Semantics.FieldAccessExpression,
 ): JSIM.Expression {
-  const object = parseExpression(ctx, fieldAccessExp.object);
+  const { field } = fieldAccessExp;
+  const lowered = parseExpression(ctx, fieldAccessExp.object);
+  const object = held(ctx, field.tokenId, lowered);
   // Field access reaches through a borrow automatically (spec 0005).
   return {
     kind: "FieldAccessExpression",

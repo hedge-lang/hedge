@@ -85,8 +85,13 @@ export interface Builder {
   readonly locals: Local[];
   /** The positions of the locals of `mut` bindings. */
   readonly reassignable: Set<number>;
-  readonly discarded: Set<number>;
+  readonly statementEnd: Set<number>;
   readonly extended: Set<number>;
+  /** Whether what the current statement yields holds a reference, which may
+   * reach into a new value and outlast the statement. */
+  escaping: boolean;
+  /** The new values made while `escaping`. */
+  readonly borrowed: Set<number>;
   /** Keyed by the `tokenId` of the identifier that declared the binding. */
   readonly localsByBinding: Map<number, LocalId>;
   /** Names a guard reads where they were matched, before they are bound. */
@@ -544,4 +549,38 @@ export function finishBlocks(builder: Builder, tokenId: number): BasicBlock[] {
     blocks.push({ statements: [], terminator: resume }, ...unwinding.blocks);
   }
   return blocks;
+}
+
+/** Says where to find the unnamed local at `place`, which a pattern may
+ * leave something in. */
+export function declaredBy(
+  builder: Builder,
+  place: Place,
+  tokenId: number,
+): void {
+  const { index } = place.local;
+  const local = builder.locals[index];
+  if (place.projections.length > 0 || local === undefined) return;
+  if (isSome(local.name)) return;
+  builder.locals[index] = { ...local, declaredAt: some(tokenId) };
+}
+
+/** A result nothing keeps lives in a temporary until its statement ends. */
+export function unkept(
+  builder: Builder,
+  expression: Semantics.Expression,
+): Place {
+  const temporary = localPlace(declareTemporary(builder, expression.type));
+  declaredBy(builder, temporary, expression.tokenId);
+  builder.statementEnd.add(temporary.local.index);
+  return temporary;
+}
+
+/** Whether a value of `type` can point at another. */
+export function holdsReference(type: Semantics.Type): boolean {
+  if (type.kind === "ReferenceType") return true;
+  if (type.kind === "ArrayType") return holdsReference(type.elementType);
+  if (type.kind !== "StructType" && type.kind !== "EnumType") return false;
+  if (type.lifetimeArguments.length > 0) return true;
+  return type.typeArguments.some(holdsReference);
 }

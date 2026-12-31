@@ -7,7 +7,12 @@ import {
 import { isSimpleBindingPattern, simpleBindingIdentity } from "./patterns.js";
 import { resolveSpan } from "./parts/span.js";
 import { jsimFieldAccess } from "./nodes.js";
-import { fieldOf, partKey, type JsimContext } from "./context.js";
+import {
+  fieldOf,
+  partKey,
+  type JsimContext,
+  type TemporaryHolder,
+} from "./context.js";
 import type { DowncastForm } from "../semantics/facts.js";
 import type { PlannedLocal, PlannedPart } from "../ownership/drop-plan.js";
 import { declarationsOf } from "../ownership/control-flow-graph.js";
@@ -75,6 +80,101 @@ function shadow(
     ? { kind: "DisposableOrNullExpression", value }
     : value;
   return declareRelease(ctx, tokenId, name, { value: held, dispose: true });
+}
+
+const HELD_PARAMETER = "value";
+
+/** What of a new value is released, as places reached from it. */
+function heldPlaces(
+  planned: PlannedLocal,
+): { readonly target: JSIM.Expression; readonly abstract: boolean }[] {
+  const whole: JSIM.Expression = {
+    kind: "Identifier",
+    value: HELD_PARAMETER,
+    type: none(),
+  };
+  const { release, abstract } = planned;
+  if (release.kind !== "Parts") return [{ target: whole, abstract }];
+  // A part with a flag is taken from the value.
+  const left = release.parts.filter((part) => !isSome(part.flag));
+  return left.sort(declarationOrder).map((part) => ({
+    target: part.path.map(fieldOf).reduce(partFieldAccess, whole),
+    abstract: part.abstract,
+  }));
+}
+
+/** Hands a new value to what releases it, where the plan does. `key` is what
+ * reaches into it. */
+export function held(
+  ctx: JsimContext,
+  key: number,
+  value: JSIM.Expression,
+): JSIM.Expression {
+  const planned = ctx.drops.locals.get(key);
+  if (planned === undefined) return value;
+  const releases = heldPlaces(planned);
+  if (releases.length === 0) return value;
+  const holder = planned.endsWithStatement
+    ? ctx.temporaries.at(-1)
+    : [...ctx.temporaries].reverse().find((each) => each.lasting);
+  assert(holder !== undefined, "Expected somewhere to hold a new value");
+  let name: string;
+  if (isSome(holder.name)) {
+    name = holder.name.value;
+  } else {
+    name = reserveLocalName(ctx, "temporaries");
+    holder.name = some(name);
+  }
+  const parameter = HELD_PARAMETER;
+  return {
+    kind: "HeldTemporaryExpression",
+    holder: name,
+    value,
+    parameter,
+    releases,
+  };
+}
+
+/** Lowers an expression that releases what it holds once it has its value. */
+export function holding(
+  ctx: JsimContext,
+  lower: () => JSIM.Expression,
+): JSIM.Expression {
+  const holder: TemporaryHolder = { name: none(), lasting: false };
+  ctx.temporaries.push(holder);
+  try {
+    const value = lower();
+    if (!isSome(holder.name)) return value;
+    const { value: name } = holder.name;
+    return { kind: "TemporaryScopeExpression", holder: name, value };
+  } finally {
+    ctx.temporaries.pop();
+  }
+}
+
+/** Lowers a statement that holds new values: until all of it has run, or with
+ * `lasting`, for the rest of the scope. */
+export function holdingStatements(
+  ctx: JsimContext,
+  { tokenId, lasting }: { tokenId: number; lasting: boolean },
+  lower: () => JSIM.Statement[],
+): JSIM.Statement[] {
+  const holder: TemporaryHolder = { name: none(), lasting };
+  ctx.temporaries.push(holder);
+  try {
+    const statements = lower();
+    if (!isSome(holder.name)) return statements;
+    const stack: JSIM.Expression = { kind: "TemporaryStackExpression" };
+    const declaration = declareRelease(ctx, tokenId, holder.name.value, {
+      value: stack,
+      dispose: true,
+    });
+    const body = [declaration, ...statements];
+    if (lasting) return body;
+    return [{ kind: "BlockStatement", body }];
+  } finally {
+    ctx.temporaries.pop();
+  }
 }
 
 /** A result nothing keeps, in a block of its own so that it is released where

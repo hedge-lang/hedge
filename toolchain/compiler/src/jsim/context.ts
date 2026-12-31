@@ -9,7 +9,7 @@ import type {
   PlannedPart,
 } from "../ownership/drop-plan.js";
 import type { BindingId } from "../ownership/control-flow-graph.js";
-import { isSome } from "../option.js";
+import { type Option, isSome } from "../option.js";
 import { assert } from "../assert.js";
 import type { Projection } from "../mir/ast.js";
 import type { Token } from "../lexer/token.js";
@@ -17,6 +17,13 @@ import type { Token } from "../lexer/token.js";
 interface SpecializedCopy {
   readonly calleeName: string;
   readonly name: string;
+}
+
+/** Named once something needs holding. */
+export interface TemporaryHolder {
+  name: Option<string>;
+  /** Whether it holds for the scope, what a reference reaches into. */
+  readonly lasting: boolean;
 }
 
 /**
@@ -37,6 +44,9 @@ export interface JsimContext {
   readonly clears: ReadonlyMap<number, readonly Cleared[]>;
   /** Per-function emitted name of each flag, by the place it is for. */
   readonly flagNames: Map<string, string>[];
+  /** One for each expression or statement being lowered that can hold new
+   * values until it ends, innermost last. */
+  readonly temporaries: TemporaryHolder[];
   /**
    * Per-function map from a binding's own `BindingId` to the emitted
    * (alpha-renamed) name it was originally bound to, recorded once at its
@@ -172,6 +182,7 @@ export function createJsimContext(
     drops,
     clears: clearsOf(drops),
     flagNames: [],
+    temporaries: [],
     rename: [],
     patternBindings: { mutRef: false },
     emittedNameByBindingId: [],

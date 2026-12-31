@@ -279,7 +279,7 @@ export interface Body {
   /** The positions of the locals that a `mut` binding names. */
   readonly reassignable: ReadonlySet<number>;
   /** The positions of the temporaries released as their statement ends. */
-  readonly discarded: ReadonlySet<number>;
+  readonly statementEnd: ReadonlySet<number>;
   /** The positions of the temporaries that last as long as a borrow of them. */
   readonly extended: ReadonlySet<number>;
   readonly blocks: readonly BasicBlock[];

@@ -389,7 +389,7 @@ function isPlanned(body: Body, index: number, release: Release): boolean {
   const name = body.locals[index]?.name;
   if (name !== undefined && isSome(name)) return true;
   if (index > 0 && index <= body.parameterCount) return true;
-  if (body.discarded.has(index) || body.extended.has(index)) return true;
+  if (body.statementEnd.has(index) || body.extended.has(index)) return true;
   return release.kind === "Parts";
 }
 
@@ -508,7 +508,7 @@ export function planDrops(
       local: localId(index),
       declaredAt: declaredAt.value,
       abstract: isAbstract(local.type),
-      endsWithStatement: body.discarded.has(index),
+      endsWithStatement: body.statementEnd.has(index),
     };
     return [{ ...planned, release: release.value }];
   });

@@ -53,6 +53,9 @@ import {
   type Builder,
   type Evaluated,
   throwingBlock,
+  declaredBy,
+  unkept,
+  holdsReference,
 } from "./builder.js";
 import { lowerTests } from "./checks.js";
 import {
@@ -64,6 +67,10 @@ import {
   readBeforeGuard,
   splitForGuard,
   type Names,
+  keepNewValue,
+  holdForStatement,
+  extendBorrowed,
+  isPlainBinding,
 } from "./bindings.js";
 import type * as Semantics from "../semantics/ast.js";
 import {
@@ -100,7 +107,7 @@ function lowerIndexPlace(
   expression: Semantics.IndexExpression,
 ): Place {
   const { place, type } = throughReferences(
-    lowerPlace(builder, expression.object),
+    lowerBase(builder, expression.object, expression.index.tokenId),
     expression.object.type,
   );
   const index = expression.index;
@@ -157,16 +164,6 @@ function lowerStaticPlace(
 }
 
 /** The place `expression` names. A value that is not one gets a temporary. */
-/** Says where to find the unnamed local at `place`, which a pattern may
- * leave something in. */
-function declaredBy(builder: Builder, place: Place, tokenId: number): void {
-  const { index } = place.local;
-  const local = builder.locals[index];
-  if (place.projections.length > 0 || local === undefined) return;
-  if (isSome(local.name)) return;
-  builder.locals[index] = { ...local, declaredAt: some(tokenId) };
-}
-
 function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
   if (expression.kind === "PathExpression") {
     const place = boundPlace(builder, expression);
@@ -176,11 +173,12 @@ function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
     return lowerStaticPlace(builder, expression);
   }
   if (expression.kind === "FieldAccessExpression") {
+    const { object, field } = expression;
     const { place, type: owner } = throughReferences(
-      lowerPlace(builder, expression.object),
-      expression.object.type,
+      lowerBase(builder, object, field.tokenId),
+      object.type,
     );
-    const name = expression.field.text;
+    const name = field.text;
     return project(place, { kind: "Field", name, owner });
   }
   if (expression.kind === "DereferenceExpression") {
@@ -193,6 +191,22 @@ function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
   const temporary = localPlace(declareTemporary(builder, expression.type));
   declaredBy(builder, temporary, expression.tokenId);
   lowerInto(builder, temporary, expression);
+  return temporary;
+}
+
+/** The place a field, element or method is reached through. A new value there
+ * is used and not taken, so it is released as the statement ends. `key` is
+ * what is reached, which is where the plan records it. */
+function lowerBase(
+  builder: Builder,
+  object: Semantics.Expression,
+  key: number,
+): Place {
+  if (isPlaceExpression(builder, object)) return lowerPlace(builder, object);
+  const temporary = localPlace(declareTemporary(builder, object.type));
+  declaredBy(builder, temporary, key);
+  holdForStatement(builder, temporary.local);
+  lowerInto(builder, temporary, object);
   return temporary;
 }
 
@@ -346,7 +360,13 @@ function lowerReceiver(
   if (isSome(expression.receiverKind)) {
     receiverKind = expression.receiverKind.value;
   }
-  const receiver = lowerPlace(builder, expression.receiver);
+  let receiver: Place;
+  if (receiverKind.byRef) {
+    const { method } = expression;
+    receiver = lowerBase(builder, expression.receiver, method.tokenId);
+  } else {
+    receiver = lowerPlace(builder, expression.receiver);
+  }
   const base = throughReferences(receiver, expression.receiver.type);
   const owner = describeType(base.type);
   if (!receiverKind.byRef) {
@@ -701,6 +721,24 @@ function lowerShortCircuit(
 }
 
 /** A unit `if` has no value to store, so each branch only runs. */
+/** A condition's temporaries are released before either branch runs. The one
+ * holding the answer is left for the branch to read. */
+function endConditionTemporaries(
+  builder: Builder,
+  tokenId: number,
+  mark: number,
+  condition: Operand,
+): void {
+  const made = builder.temporaries.splice(mark);
+  const answer = made.find(
+    (local) =>
+      condition.kind !== "Const" && local.index === condition.place.local.index,
+  );
+  if (answer !== undefined) builder.temporaries.push(answer);
+  const ended = made.filter((local) => local !== answer).reverse();
+  endLocals(builder, tokenId, ended);
+}
+
 function lowerIf(
   builder: Builder,
   place: Option<Place>,
@@ -712,7 +750,9 @@ function lowerIf(
   }
   let destination = place;
   if (expression.type.kind === "UnitType") destination = none();
+  const mark = builder.temporaries.length;
   const condition = lowerOperand(builder, expression.condition);
+  endConditionTemporaries(builder, expression.tokenId, mark, condition);
   const whenTrue = newLabel(builder);
   const join = newLabel(builder);
   let whenFalse = join;
@@ -825,6 +865,16 @@ function lowerAssign(
   builder: Builder,
   expression: Semantics.AssignExpression,
 ): void {
+  const { escaping } = builder;
+  builder.escaping = escaping || holdsReference(expression.rhs.type);
+  assignTo(builder, expression);
+  builder.escaping = escaping;
+}
+
+function assignTo(
+  builder: Builder,
+  expression: Semantics.AssignExpression,
+): void {
   const { tokenId, lhs, rhs } = expression;
   const place = lowerTarget(builder, lhs, tokenId, rhs);
   const inside = place.projections.length > 0;
@@ -928,14 +978,6 @@ function lowerCompoundAssign(
     value: { kind: "Binary", operator, left, right },
     mayThrow: divides(operator, expression.lhs.type),
   });
-}
-
-function isPlainBinding(pattern: Semantics.Pattern): boolean {
-  return (
-    pattern.kind === "BindingPattern" &&
-    !pattern.byRef &&
-    !isSome(pattern.subpattern)
-  );
 }
 
 /** Binds a pattern that cannot fail. */
@@ -1241,35 +1283,6 @@ function lowerFlow(
   return false;
 }
 
-/** A result nothing keeps lives in a temporary until its statement ends. */
-function unkept(builder: Builder, expression: Semantics.Expression): Place {
-  const temporary = localPlace(declareTemporary(builder, expression.type));
-  declaredBy(builder, temporary, expression.tokenId);
-  builder.discarded.add(temporary.local.index);
-  return temporary;
-}
-
-/** Says how long a new value that `pattern` takes apart lasts: as long as the
- * scope where a name borrows from it, and otherwise to the end of the
- * statement. */
-function keepNewValue(
-  builder: Builder,
-  pattern: Semantics.Pattern,
-  place: Place,
-  type: Semantics.Type,
-): void {
-  const borrowed = expandPattern(pattern, place, type).some((each) =>
-    namedBindings(each).some((binding) => binding.byReference),
-  );
-  if (!borrowed) {
-    builder.discarded.add(place.local.index);
-    return;
-  }
-  const at = builder.temporaries.indexOf(place.local);
-  builder.scope.push(...builder.temporaries.splice(at, 1));
-  builder.extended.add(place.local.index);
-}
-
 /** A `let` with no value declares its binding, to be assigned later. */
 function declareUnassigned(builder: Builder, pattern: Semantics.Pattern): void {
   // Nothing is matched, so the place only serves to name the bindings.
@@ -1293,6 +1306,20 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     return;
   }
   const initializer = statement.initializer.value;
+  const mark = builder.temporaries.length;
+  const scopeMark = builder.scope.length;
+  const { escaping } = builder;
+  builder.escaping = escaping || holdsReference(initializer.type);
+  bindInitialized(builder, statement, initializer);
+  extendBorrowed(builder, mark, scopeMark);
+  builder.escaping = escaping;
+}
+
+function bindInitialized(
+  builder: Builder,
+  statement: Semantics.LetStatement,
+  initializer: Semantics.Expression,
+): void {
   // What the statement binds outlives its temporaries.
   const started = builder.ranked++;
   if (!isPlainBinding(statement.pattern)) {
@@ -1422,8 +1449,10 @@ function lowerFunction(
     aliases: new Map(),
     choices: new Map(),
     reassignable: new Set(),
-    discarded: new Set(),
+    statementEnd: new Set(),
     extended: new Set(),
+    escaping: false,
+    borrowed: new Set(),
     blocks: [],
     labels: new Map(),
     labelCount: 0,
@@ -1443,7 +1472,7 @@ function lowerFunction(
     locals: builder.locals,
     parameterCount: fn.signature.params.length,
     reassignable: builder.reassignable,
-    discarded: builder.discarded,
+    statementEnd: builder.statementEnd,
     extended: builder.extended,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };

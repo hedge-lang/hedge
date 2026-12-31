@@ -1,0 +1,28 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+impl Loud {
+  fn double(&self) -> i32 { self.id * 2 }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn show(n: i32) { print(n); print(","); }
+
+fn main() {
+  let n = loud(1).id;
+  show(100);
+  let m = loud(2).double();
+  show(200);
+  show(loud(3).id * 10);
+  loud(4).id;
+  show(300);
+  let sum = loud(5).id + loud(6).id;
+  show(400);
+  if loud(7).id > 0 {
+    show(500);
+  }
+  show(600);
+}
