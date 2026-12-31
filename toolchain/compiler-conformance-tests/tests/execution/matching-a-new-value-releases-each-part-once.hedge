@@ -1,0 +1,40 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn take(x: Loud) {}
+fn no() -> bool { false }
+
+fn matched() {
+  match (Pair { a: loud(1), b: loud(2) }) {
+    Pair { a, .. } => { print(100); print(","); }
+  }
+  print(101); print(",");
+}
+
+fn if_let() {
+  if let Pair { a, .. } = (Pair { a: loud(3), b: loud(4) }) {
+    take(a);
+    print(200); print(",");
+  }
+  print(201); print(",");
+}
+
+fn guarded_arms() {
+  match (Pair { a: loud(5), b: loud(6) }) {
+    Pair { a, .. } if no() => {},
+    Pair { b, .. } => { take(b); }
+  }
+  print(300); print(",");
+}
+
+fn main() {
+  matched();
+  if_let();
+  guarded_arms();
+}

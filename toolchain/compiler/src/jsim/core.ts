@@ -112,6 +112,17 @@ import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
+/** Releases what is planned for a new value held in the temporary `name`.
+ * They declare the flags that the pattern's bindings clear, so lower them
+ * before the pattern. `tokenId` is the one the plan records the value by. */
+function unnamedReleases(
+  ctx: JsimContext,
+  name: string,
+  tokenId: number,
+): JSIM.LetStatement[] {
+  return releaseStatements(ctx, { source: name, emitted: name, tokenId });
+}
+
 /**
  * `let Wrapper::Only(x) = w;` - evaluates the initializer once into a
  * synthesized temp, then reuses `compilePatternInto` (built for match) to
@@ -167,13 +178,7 @@ function lowerDestructuringLetStatement(
   );
   ctx.patternBindings.mutRef = false;
   const bound = withRefutablePatternThrow(continuation([]));
-  // A new value is matched through a temporary, planned by the pattern's
-  // token. Its releases declare the flags that the pattern's bindings clear.
-  const left = releaseStatements(ctx, {
-    source: tempName,
-    emitted: tempName,
-    tokenId: statement.pattern.tokenId,
-  });
+  const left = unnamedReleases(ctx, tempName, statement.pattern.tokenId);
   return [
     tempDecl,
     ...predecls,
@@ -991,6 +996,7 @@ function jsimIfLetStatement(
       type: none(),
     };
 
+    const left = unnamedReleases(ctx, scrutineeName, letExpr.scrutinee.tokenId);
     const compiled = jsimIfLetThenBranch(
       ctx,
       ifExpr,
@@ -1005,7 +1011,11 @@ function jsimIfLetStatement(
     );
 
     const first = withElse[0];
-    if (withElse.length === 1 && first?.kind === "IfStatement") {
+    if (
+      left.length === 0 &&
+      withElse.length === 1 &&
+      first?.kind === "IfStatement"
+    ) {
       return [scrutineeDecl, first];
     }
     return [
@@ -1013,7 +1023,7 @@ function jsimIfLetStatement(
       {
         kind: "IfStatement",
         condition: { kind: "BooleanLiteral", value: true },
-        thenBranch: withElse,
+        thenBranch: [...left, ...withElse],
         elseBranch: none(),
       },
     ];
@@ -1256,11 +1266,16 @@ function jsimMatchBody(
     };
     const scrutineeType = matchExpr.scrutinee.type;
     const scrutinee = matchScrutineeOf(scrutineeIdent, scrutineeType);
+    const left = unnamedReleases(
+      ctx,
+      scrutineeName,
+      matchExpr.scrutinee.tokenId,
+    );
     const dispatch: JSIM.Statement[] =
       peelReferences(scrutineeType).kind === "EnumType"
         ? [buildEnumMatchSwitch(ctx, matchExpr, scrutinee)]
         : buildNonEnumMatchChain(ctx, matchExpr, scrutinee);
-    return [scrutineeDecl, ...dispatch];
+    return [scrutineeDecl, ...left, ...dispatch];
   } finally {
     popRenameFrame(ctx);
   }
