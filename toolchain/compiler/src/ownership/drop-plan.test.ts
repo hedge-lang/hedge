@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { assert } from "../assert.js";
 import { buildMir } from "../mir/build.js";
+import { collectTypeDecls } from "../semantics/walk.js";
 import { analyzeSource } from "../testing/analyze-source.js";
+import { describePath } from "./moved-parts.js";
 import { planAssignments, planDrops } from "./drop-plan.js";
 
 const PRELUDE =
@@ -14,7 +16,10 @@ function plan(source: string): readonly (readonly [string, string])[] {
   const mir = buildMir(program, facts, dropImplApplies);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
-  return planDrops(body, dropImplApplies).map(({ local, release }) => {
+  return planDrops(body, {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  }).map(({ local, release }) => {
     const name = body.locals[local.index]?.name;
     assert(name?.kind === "Some", "Expected a named local");
     return [name.value, release.kind];
@@ -28,6 +33,28 @@ function assignments(source: string): readonly string[] {
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planAssignments(body, dropImplApplies).map(({ old }) => old);
+}
+
+/** What is left to release of `p` in `fn f`, in order. A `?` marks a place
+ * that needs a flag. */
+function remaining(source: string): readonly string[] {
+  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planDrops(body, {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  }).flatMap(({ local, release }) => {
+    const name = body.locals[local.index]?.name;
+    if (name?.kind !== "Some" || name.value !== "p") return [];
+    assert(release.kind === "Parts", "Expected `p` to be released in parts");
+    return release.parts.map(({ path, flagged }) => {
+      const place = describePath("p", path);
+      if (flagged) return `${place}?`;
+      return place;
+    });
+  });
 }
 
 describe("planning drops from the MIR", (): void => {
@@ -276,5 +303,78 @@ describe("planning drops from the MIR", (): void => {
     },
   ])("plans what assigning to $target does", ({ source, expected }) => {
     expect(assignments(source)).toEqual(expected);
+  });
+
+  const parts =
+    "fn take(x: L) {} fn eat(x: P) {} fn both(x: L, n: i32) {} fn one() -> i32 { 1 } fn g() {} struct O { p: P, n: L } struct M { n: i32, a: L } ";
+  const pair = "let p = P { a: L { id: 1 }, b: L { id: 2 } };";
+  const outer =
+    "let p = O { p: P { a: L { id: 1 }, b: L { id: 2 } }, n: L { id: 3 } };";
+  const array = "let p = [L { id: 1 }, L { id: 2 }, L { id: 3 }];";
+
+  it.each([
+    {
+      moved: "its first field",
+      body: `${pair} let x = p.a;`,
+      expected: ["p.b"],
+    },
+    {
+      moved: "its second field",
+      body: `${pair} let x = p.b;`,
+      expected: ["p.a"],
+    },
+    {
+      moved: "a nested field",
+      body: `${outer} let x = p.p.a;`,
+      expected: ["p.p.b", "p.n"],
+    },
+    {
+      moved: "an array element",
+      body: `${array} let [x, ..] = p;`,
+      expected: ["p.1", "p.2"],
+    },
+    {
+      moved: "a field on only some paths",
+      body: `${pair} if c { take(p.a); }`,
+      expected: ["p.a?", "p.b"],
+    },
+    {
+      moved: "a field after something that can throw",
+      body: `${pair} g(); take(p.a);`,
+      expected: ["p.a?", "p.b"],
+    },
+    {
+      moved: "a different field on each path",
+      body: `${pair} if c { take(p.a); } else { take(p.b); }`,
+      expected: ["p.a?", "p.b?"],
+    },
+    {
+      moved: "a field into a later argument",
+      body: `${pair} both(p.a, one());`,
+      expected: ["p.a?", "p.b"],
+    },
+    {
+      moved: "a field on one path and all of it on the other",
+      body: `${pair} if c { take(p.a); } else { eat(p); }`,
+      expected: ["p.a?", "p.b?"],
+    },
+  ])(
+    "releases what is left of a value that had $moved moved out",
+    ({ body, expected }) => {
+      expect(remaining(`${parts}fn f(c: bool) { ${body} }`)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { value: "every field moved", body: `${pair} let x = p.a; let y = p.b;` },
+    {
+      value: "only a number left",
+      body: "let p = M { n: 1, a: L { id: 1 } }; let x = p.a;",
+    },
+  ])("plans no release for a value with $value", ({ body }) => {
+    expect(plan(`${parts}fn f() { ${body} }`)).not.toContainEqual([
+      "p",
+      expect.anything(),
+    ]);
   });
 });
