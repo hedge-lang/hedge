@@ -654,16 +654,21 @@ function emitArraySliceCellExpression(
   return `((_view) => ({ get v() { return _view; }, set v(nv) { for (let _i = 0; _i < ${String(expression.length)}; _i++) _view[_i] = nv[_i]; } }))(${view})`;
 }
 
+/** The getter and setter through which `property` reads and writes `place`. */
+function placeAccessors(property: "v" | "value", place: string): string {
+  const next = unusedName("nv", place);
+  return `get ${property}() { return ${place}; }, set ${property}(${next}) { ${place} = ${next}; }`;
+}
+
 function emitRefCellExpression(expression: RefCellExpression): string {
   const place = expression.place;
   const captured = capturedArrayIndexPlace(
     place,
-    (elementText) =>
-      `{ get v() { return ${elementText}; }, set v(nv) { ${elementText} = nv; } }`,
+    (elementText) => `{ ${placeAccessors("v", elementText)} }`,
   );
   if (captured !== undefined) return captured;
   const placeText = emitExpression(place);
-  return `({ get v() { return ${placeText}; }, set v(nv) { ${placeText} = nv; } })`;
+  return `({ ${placeAccessors("v", placeText)} })`;
 }
 
 function emitDynBoxExpression(expression: DynBoxExpression): string {
@@ -680,11 +685,11 @@ function emitDynBoxExpression(expression: DynBoxExpression): string {
   const captured = capturedArrayIndexPlace(
     expression.place,
     (elementText) =>
-      `{ get value() { return ${elementText}; }, set value(nv) { ${elementText} = nv; }, witness: ${witness}${disposer} }`,
+      `{ ${placeAccessors("value", elementText)}, witness: ${witness}${disposer} }`,
   );
   if (captured !== undefined) return captured;
   const place = emitExpression(expression.place);
-  return `({ get value() { return ${place}; }, set value(nv) { ${place} = nv; }, witness: ${witness}${disposer} })`;
+  return `({ ${placeAccessors("value", place)}, witness: ${witness}${disposer} })`;
 }
 
 function emitRangeExpression(expression: RangeExpression): string {

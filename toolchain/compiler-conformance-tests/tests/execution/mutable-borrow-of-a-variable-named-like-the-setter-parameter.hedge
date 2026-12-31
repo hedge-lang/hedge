@@ -1,0 +1,20 @@
+struct Count { n: i32 }
+
+fn set(r: &mut i32) { *r = 5; }
+
+fn whole() {
+  let mut nv = 1;
+  set(&mut nv);
+  print(nv); print(",");
+}
+
+fn field() {
+  let mut nv = Count { n: 1 };
+  set(&mut nv.n);
+  print(nv.n); print(",");
+}
+
+fn main() {
+  whole();
+  field();
+}
