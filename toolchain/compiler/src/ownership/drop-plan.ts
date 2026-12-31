@@ -429,6 +429,9 @@ export interface DropPlan {
   /** The moves out of an enum or a `mut` binding, which leave the slot they
    * take from empty. */
   readonly emptied: ReadonlySet<number>;
+  /** The moves that mark or empty their place at once, ahead of an operand
+   * that assigns over it. */
+  readonly handedAtOnce: ReadonlySet<number>;
   /** Every place released through a runtime flag. */
   readonly flags: readonly FlaggedPlace[];
 }
@@ -475,6 +478,7 @@ export function emptyPlan(): DropPlan {
     assignments: new Map(),
     pending: new Map(),
     emptied: new Set(),
+    handedAtOnce: new Set(),
     flags: [],
   };
 }
@@ -529,7 +533,10 @@ export function planProgram(
     const replaced = replacementsIn(body, context.hasDropImpl, planned);
     for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
   }
-  return { locals, assignments, pending, emptied, flags };
+  const handedAtOnce = new Set(
+    bodies.flatMap((each) => [...each.handedAtOnce]),
+  );
+  return { locals, assignments, pending, emptied, handedAtOnce, flags };
 }
 
 export function planDrops(

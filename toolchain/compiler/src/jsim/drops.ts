@@ -460,7 +460,7 @@ export function givingUp(
   }
   if (flags.length === 0 && slots.length === 0) return value;
   const kind = "ClearFlagsExpression";
-  return { kind, flags, slots, value, after: true };
+  return { kind, flags, slots, fixed: false, value, after: true };
 }
 
 /** An update's fields in the order they are evaluated: the base comes last, so
@@ -497,7 +497,8 @@ export function takenHere(
   if (flags.length === 0 && slots.length === 0) return value;
   // A slot can only be emptied once it has been read.
   const after = slots.length > 0;
-  return { kind: "ClearFlagsExpression", flags, slots, value, after };
+  const fixed = ctx.drops.handedAtOnce.has(tokenId);
+  return { kind: "ClearFlagsExpression", flags, slots, fixed, value, after };
 }
 
 function clearFlag(ctx: JsimContext, key: string): JSIM.AssignExpression {

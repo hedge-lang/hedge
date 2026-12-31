@@ -48,7 +48,7 @@ function isEmpty({ flags, slots }: Clears): boolean {
 /** Takes out the clears of the values `expression` is built from. A call has
  * already been handed its own. */
 function lift(expression: JSIM.Expression): Lifted {
-  if (expression.kind === "ClearFlagsExpression") {
+  if (expression.kind === "ClearFlagsExpression" && !expression.fixed) {
     const inner = lift(expression.value);
     const clears = joined([expression, inner.clears]);
     return { clears, value: inner.value };
@@ -144,6 +144,7 @@ function defer(nested: readonly JSIM.Expression[]): readonly JSIM.Expression[] {
   const cleared: JSIM.ClearFlagsExpression = {
     kind: "ClearFlagsExpression",
     ...clears,
+    fixed: false,
     value: last,
     // A slot may be read by `value` itself.
     after: clears.slots.length > 0 || !cannotThrow(last),

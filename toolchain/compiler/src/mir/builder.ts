@@ -87,6 +87,8 @@ export interface Builder {
   /** The positions of the locals of `mut` bindings. */
   readonly reassignable: Set<number>;
   readonly statementEnd: Set<number>;
+  /** The reads of a place that a later operand assigns over. */
+  readonly handedAtOnce: Set<number>;
   readonly extended: Set<number>;
   /** Whether what the current statement yields holds a reference, which may
    * reach into a new value and outlast the statement. */

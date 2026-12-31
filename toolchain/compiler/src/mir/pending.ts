@@ -6,7 +6,13 @@
  */
 
 import { isSome } from "../option.js";
-import { type Builder, isPlaceExpression, runsCode } from "./builder.js";
+import {
+  type Builder,
+  boundPlace,
+  isPlaceExpression,
+  runsCode,
+} from "./builder.js";
+import { childExpressions } from "../semantics/walk.js";
 import { constructorPath } from "./shapes.js";
 import type * as Semantics from "../semantics/ast.js";
 
@@ -81,4 +87,49 @@ export function noteStructPending(
   const values = expression.fields.map((field) => field.value);
   const bases = [expression.base].filter(isSome).map((base) => base.value);
   notePending(builder, expression.tokenId, [...values, ...bases]);
+}
+
+/** `expression` and every expression inside it. */
+function within(
+  expression: Semantics.Expression,
+): readonly Semantics.Expression[] {
+  return [expression, ...childExpressions(expression).flatMap(within)];
+}
+
+/** The binding a place starts from, if it is one. */
+function rootLocal(
+  builder: Builder,
+  place: Semantics.Expression,
+): number | undefined {
+  if (place.kind === "PathExpression") {
+    return boundPlace(builder, place)?.local.index;
+  }
+  if (place.kind === "FieldAccessExpression") {
+    return rootLocal(builder, place.object);
+  }
+  if (place.kind === "IndexExpression") {
+    return rootLocal(builder, place.object);
+  }
+  return undefined;
+}
+
+/** Notes what is moved in `operand` from a binding that `later` assigns to,
+ * which has to be given up before the assignment runs. */
+export function noteReassigned(
+  builder: Builder,
+  operand: Semantics.Expression,
+  later: readonly Semantics.Expression[],
+): void {
+  const assigned = new Set(
+    later.flatMap(within).flatMap((each) => {
+      if (each.kind !== "AssignExpression") return [];
+      return [rootLocal(builder, each.lhs)];
+    }),
+  );
+  for (const each of within(operand)) {
+    const local = rootLocal(builder, each);
+    if (local !== undefined && assigned.has(local)) {
+      builder.handedAtOnce.add(each.tokenId);
+    }
+  }
 }

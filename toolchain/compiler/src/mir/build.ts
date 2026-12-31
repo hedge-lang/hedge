@@ -60,7 +60,7 @@ import {
   runsCode,
   isPlaceExpression,
 } from "./builder.js";
-import { noteStructPending, notePending } from "./pending.js";
+import { noteReassigned, noteStructPending, notePending } from "./pending.js";
 import { lowerTests } from "./checks.js";
 import {
   bindMatched,
@@ -234,6 +234,7 @@ function lowerOperands(
     if (!isPlaceExpression(builder, expression)) return operand;
     const later = expressions.slice(index + 1);
     if (!later.some((each) => runsCode(builder, each))) return operand;
+    noteReassigned(builder, expression, later);
     return save(builder, operand, expression);
   });
 }
@@ -354,8 +355,8 @@ function lowerReceiver(
     const { tokenId: receiverId } = expression.receiver;
     let moved = read(base.place, base.type, receiverId);
     if (expression.arguments.some((each) => runsCode(builder, each))) {
-      const { tokenId } = expression.receiver;
-      moved = save(builder, moved, { type: base.type, tokenId });
+      noteReassigned(builder, expression.receiver, expression.arguments);
+      moved = save(builder, moved, { type: base.type, tokenId: receiverId });
     }
     const args = lowerOperands(builder, expression.arguments);
     const { method, receiver: self } = expression;
@@ -1446,6 +1447,7 @@ function lowerFunction(
     choices: new Map(),
     reassignable: new Set(),
     statementEnd: new Set(),
+    handedAtOnce: new Set(),
     extended: new Set(),
     escaping: false,
     borrowed: new Set(),
@@ -1471,6 +1473,7 @@ function lowerFunction(
     parameterCount: fn.signature.params.length,
     reassignable: builder.reassignable,
     statementEnd: builder.statementEnd,
+    handedAtOnce: builder.handedAtOnce,
     extended: builder.extended,
     reached: builder.reached,
     pending: builder.pending,
