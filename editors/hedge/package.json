@@ -1,0 +1,35 @@
+{
+  "name": "hedge",
+  "displayName": "Hedge",
+  "description": "Syntax highlighting for Hedge",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "hedge",
+        "aliases": [
+          "Hedge"
+        ],
+        "extensions": [
+          ".hedge"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "hedge",
+        "scopeName": "source.hedge",
+        "path": "./syntaxes/hedge.tmLanguage.json"
+      }
+    ]
+  }
+}
