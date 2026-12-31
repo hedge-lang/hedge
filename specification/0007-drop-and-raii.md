@@ -31,6 +31,20 @@ dropped where it would have been.
 Assigning over a value drops the old one, once the new value has been evaluated
 and stored.
 
+## Temporaries
+
+A value that no binding owns is a temporary: a discarded result (`make();`, `let _ = make();`), or a new value that is only read or borrowed (`make().id`, `make().len()`, `make() == other`). A temporary is dropped at the end of its statement, and the temporaries of one statement are dropped in reverse order of creation.
+
+An `if` condition, a match guard, a match arm and the final expression of a block each count as a statement here. Their temporaries are dropped as soon as their value is known, before the `if` body runs or the block's bindings are dropped.
+
+The value tested by `match` or `if let` is dropped at the end of the whole statement, after the arm that ran, except for the parts that arm moved out.
+
+A `let` that destructures a new value drops the parts it does not bind at the end of the `let`. A temporary that a binding borrows from is instead dropped with that binding, at the end of the scope. This applies when the pattern binds by reference (`let [&first, ..] = make_array();`) and when the type being bound holds a reference (`let r = make().as_ref();`).
+
+## When ownership passes
+
+A function owns its arguments once it is entered. Until then they belong to the caller: if evaluating a later argument throws, the caller drops the earlier temporaries, most recent first. The same holds for a method receiver taken by value, the operands of an operator that takes them by value, and the fields of a struct, enum variant or array literal that is not yet complete. Comparison operators only borrow their operands, so a temporary operand follows the rule for temporaries.
+
 ## Partial moves
 
 A field of a struct, an element of a tuple struct, or an element of an array may be moved out of a binding on its own, by naming the place (`let f = o.a;`) or by destructuring (`let Outer { a, .. } = o;`, `let [x, ..] = arr;`). The binding is then partially moved: the moved places are no longer owned by it, and the rest remain usable. The binding keeps its position in the scope's drop order, and at that position it drops only the places that were not moved out, in the order a whole value would drop them:
