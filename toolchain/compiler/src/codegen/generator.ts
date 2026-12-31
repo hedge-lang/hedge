@@ -857,7 +857,9 @@ function emitClearFlags(expression: ClearFlagsExpression): string {
 /** A name that nothing in `text` uses, which `text` may be evaluated under. */
 function unusedName(base: string, text: string): string {
   let name = base;
-  for (let suffix = 1; text.includes(name); suffix += 1) {
+  let suffix = 0;
+  while (text.includes(name)) {
+    suffix += 1;
     name = `${base}$${String(suffix)}`;
   }
   return name;
@@ -912,7 +914,8 @@ function emitReplace(replace: ReplaceExpression): string {
   }
   const object = emitExpression(target.object);
   const held = unusedName("_object", value);
-  return `((${held}) => ${store(`${held}.${target.field}`)})(${object})`;
+  const field = `${held}.${target.field}`;
+  return `((${held}) => ${store(field)})(${object})`;
 }
 
 function emitDisposeCall(statement: DisposeCallStatement): string {
