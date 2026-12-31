@@ -297,6 +297,12 @@ describe("planning drops from the MIR", (): void => {
       expected: ["ReleaseIfHeld"],
     },
     {
+      target: "a binding given a value on some paths",
+      source:
+        "fn f(c: bool) { let mut x: L; if c { x = L { id: 1 }; } x = L { id: 2 }; }",
+      expected: ["Keep", "ReleaseIfHeld"],
+    },
+    {
       target: "a number",
       source: "fn f() { let mut n = 1; n = 2; }",
       expected: [],
@@ -366,6 +372,38 @@ describe("planning drops from the MIR", (): void => {
   );
 
   it.each([
+    {
+      moved: "a field of a tuple struct",
+      body: "let p = Pair(L { id: 1 }, L { id: 2 }); let Pair(x, _) = p;",
+      expected: ["p.1"],
+    },
+    {
+      moved: "a field of a generic struct",
+      body: "let p = G { a: L { id: 1 }, b: L { id: 2 } }; let x = p.a;",
+      expected: ["p.b"],
+    },
+    {
+      moved: "the rest of an array",
+      body: `${array} let [_, ..r] = p;`,
+      expected: ["p.0"],
+    },
+    {
+      moved: "the element before an unnamed rest",
+      body: `${array} let [.., x] = p;`,
+      expected: ["p.0", "p.1"],
+    },
+  ])(
+    "releases only what remains of a value after $moved is moved out",
+    ({ body, expected }) => {
+      const declared = "struct Pair(L, L); struct G<V> { a: V, b: L } ";
+
+      expect(remaining(`${parts}${declared}fn f() { ${body} }`)).toEqual(
+        expected,
+      );
+    },
+  );
+
+  it.each([
     { value: "every field moved", body: `${pair} let x = p.a; let y = p.b;` },
     {
       value: "only a number left",
@@ -377,4 +415,47 @@ describe("planning drops from the MIR", (): void => {
       expect.anything(),
     ]);
   });
+});
+
+describe("planning drops of `mut` bindings given a value late", () => {
+  const late = "fn g() {} fn make() -> L { L { id: 2 } } ";
+
+  it.each([
+    {
+      given: "in an if with no else",
+      body: "let mut x: L; if c { x = L { id: 1 }; }",
+      expected: [["x", "FlaggedGuard"]],
+    },
+    {
+      given: "in one match arm",
+      body: "let mut x: L; match c { true => { x = L { id: 1 }; } false => {} }",
+      expected: [["x", "FlaggedGuard"]],
+    },
+    {
+      given: "after something that can throw",
+      body: "let mut x: L; g(); x = L { id: 1 };",
+      expected: [["x", "FlaggedGuard"]],
+    },
+    {
+      given: "by something that can throw",
+      body: "let mut x: L; x = make();",
+      expected: [["x", "FlaggedGuard"]],
+    },
+    {
+      given: "after its declaration",
+      body: "let mut x: L; x = L { id: 1 };",
+      expected: [["x", "Guard"]],
+    },
+    {
+      given: "in both branches of an if",
+      body: "let mut x: L; if c { x = L { id: 1 }; } else { x = L { id: 2 }; }",
+      expected: [["x", "Guard"]],
+    },
+    { given: "nowhere", body: "let mut x: L;", expected: [] },
+  ])(
+    "plans the release of a binding given its value $given",
+    ({ body, expected }) => {
+      expect(plan(`${late}fn f(c: bool) { ${body} }`)).toEqual(expected);
+    },
+  );
 });

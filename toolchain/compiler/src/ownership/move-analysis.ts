@@ -570,7 +570,9 @@ export interface ReleaseSite {
 
 function holdingOf(gone: Gone | undefined): Holding {
   if (gone?.kind === "Moved" || gone?.kind === "Uninitialized") return "Empty";
-  if (gone?.kind === "MaybeMoved") return "EmptyOnSomePaths";
+  if (gone?.kind === "MaybeMoved" || gone?.kind === "MaybeUninitialized") {
+    return "EmptyOnSomePaths";
+  }
   return "Held";
 }
 
