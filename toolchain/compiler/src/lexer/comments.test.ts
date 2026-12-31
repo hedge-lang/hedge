@@ -9,6 +9,7 @@ import {
 } from "./comments.js";
 import type { Token } from "./token.js";
 import { assert } from "../assert.js";
+import { tokenize } from "./lexer.js";
 
 describe("LineComment", (): void => {
   it("processes a line comment", (): void => {
@@ -69,5 +70,12 @@ describe("BlockComment", () => {
     expect(blockComment.slice(0, nextIndex)).toBe(blockComment);
     expect(nextIndex).toBe(blockComment.length);
     expect(tokens).toEqual([]);
+  });
+
+  it("reads /**/ as an empty comment rather than the start of a doc comment", () => {
+    const { tokens, diagnostics } = tokenize("/**/ fn");
+
+    expect(diagnostics).toEqual([]);
+    expect(tokens.map((token) => token.kind)).toEqual(["keyword", "eof"]);
   });
 });

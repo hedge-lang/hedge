@@ -1,0 +1,264 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Hedge",
+  "scopeName": "source.hedge",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#raw-identifiers"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#names"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.hedge",
+          "match": "//[/!].*$"
+        },
+        {
+          "name": "comment.line.double-slash.hedge",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.hedge",
+          "match": "/\\*\\*/"
+        },
+        {
+          "name": "comment.block.documentation.hedge",
+          "begin": "/\\*[*!]",
+          "end": "\\*/"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.hedge",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "match": "(#!?)\\s*(\\[)\\s*([\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.attribute.hedge"
+            },
+            "2": {
+              "name": "punctuation.section.brackets.hedge"
+            },
+            "3": {
+              "name": "entity.other.attribute-name.hedge"
+            }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.other.raw.hedge",
+          "begin": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])r(#*)\"",
+          "end": "\"\\1"
+        },
+        {
+          "name": "string.quoted.double.hedge",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.hedge",
+              "match": "\\\\(?:[nrt\\\\'\"0$]|x\\h{2}|u\\{\\h{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.hedge",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.hedge",
+          "match": "'(?:(\\\\(?:[nrt\\\\'\"0$]|x\\h{2}|u\\{\\h{1,6}\\}))|[^'\\\\])'",
+          "captures": {
+            "1": {
+              "name": "constant.character.escape.hedge"
+            }
+          }
+        },
+        {
+          "name": "invalid.illegal.character.hedge",
+          "match": "''|'\\\\[^']*'"
+        },
+        {
+          "name": "storage.modifier.lifetime.hedge",
+          "match": "'[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(fn)\\s+((?:r#)?[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.hedge"
+            },
+            "2": {
+              "name": "entity.name.function.hedge"
+            }
+          }
+        },
+        {
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(struct|enum|trait|type)\\s+((?:r#)?[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.hedge"
+            },
+            "2": {
+              "name": "entity.name.type.hedge"
+            }
+          }
+        },
+        {
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(pub)\\s*(\\()\\s*(package)\\s*(\\))",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.hedge"
+            },
+            "2": {
+              "name": "punctuation.section.parens.hedge"
+            },
+            "3": {
+              "name": "storage.modifier.hedge"
+            },
+            "4": {
+              "name": "punctuation.section.parens.hedge"
+            }
+          }
+        }
+      ]
+    },
+    "raw-identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])r#[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:await|break|continue|else|for|if|in|loop|match|return|while|yield)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "storage.type.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:const|enum|fn|impl|let|macro|mod|static|struct|trait|type)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "storage.modifier.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:async|dyn|export|extern|move|mut|pub|unsafe)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "keyword.other.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:as|box|use|where)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "constant.language.boolean.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:true|false)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "variable.language.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:self|Self|super)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])0[xX]\\h[\\h_]*(?:(?:isize|usize|i64|i32|i16|i8|u64|u32|u16|u8)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?"
+        },
+        {
+          "name": "constant.numeric.octal.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])0[oO][0-7][0-7_]*(?:(?:isize|usize|i64|i32|i16|i8|u64|u32|u16|u8)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?"
+        },
+        {
+          "name": "constant.numeric.binary.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])0[bB][01][01_]*(?:(?:isize|usize|i64|i32|i16|i8|u64|u32|u16|u8)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?"
+        },
+        {
+          "name": "constant.numeric.float.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?(?:(?:f32|f64)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?|[eE][+-]?[0-9][0-9_]*(?:(?:f32|f64)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?|(?:f32|f64)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))"
+        },
+        {
+          "name": "constant.numeric.integer.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])[0-9][0-9_]*(?:(?:isize|usize|i64|i32|i16|i8|u64|u32|u16|u8)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]))?"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])(?:bool|char|str|i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64)(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "constant.other.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])\\p{Lu}[\\p{Lu}\\p{Nd}_]+(?![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])"
+        },
+        {
+          "name": "entity.name.type.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])\\p{Lu}[\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*"
+        },
+        {
+          "name": "entity.name.function.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*(?=\\s*(?:\\(|::\\s*<))"
+        },
+        {
+          "name": "variable.other.hedge",
+          "match": "(?<![\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$])[\\p{L}\\p{Nl}_$][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}$]*"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.hedge",
+          "match": "->|=>|::|\\.\\.=|\\.\\.|&&|\\|\\||<<=|>>=|<<|>>|[-+*/%&|^!=<>]=?|[?@]"
+        }
+      ]
+    }
+  }
+}
