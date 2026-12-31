@@ -1,6 +1,6 @@
 # 0015. A package's JavaScript layout is not part of its interface
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-31
 
 ## Context
