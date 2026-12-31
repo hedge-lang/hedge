@@ -1695,7 +1695,12 @@ function compileSlicePatternInto(
     // Anonymous rest (`..`) - nothing to bind.
     if (!isSome(el.name)) return (rest) => rest;
     const restLength = totalLength - beforeCount - afterCount;
-    const viewExpr = jsimArraySliceView(valueExpr, beforeCount, restLength);
+    const viewExpr = jsimArraySliceView(
+      valueExpr,
+      beforeCount,
+      restLength,
+      totalLength,
+    );
     const restMutable = el.mutable || ambientMutable;
     // Only a `&mut` rest binding's accessor cell needs a real lvalue
     // to close over (the view expression itself isn't assignable) -

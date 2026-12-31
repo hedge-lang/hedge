@@ -373,33 +373,62 @@ export function patternClears(
 }
 
 /** Empties the slots that bindings took values from, where those are in an
- * enum. A rest binding takes its whole array, so that slot is emptied after
- * the ones inside the array. */
+ * enum. A rest binding takes part of an array, so its slot keeps the rest of
+ * the elements. */
 function emptyings(
   ctx: JsimContext,
   declarations: readonly { readonly tokenId: number }[],
 ): JSIM.Statement[] {
   const inside: JSIM.Statement[] = [];
-  const arrays: JSIM.Statement[] = [];
+  const views: JSIM.ArraySliceViewExpression[] = [];
   for (const { tokenId } of declarations) {
     if (!ctx.drops.emptied.has(tokenId)) continue;
     const slot = ctx.boundFrom.get(tokenId);
     assert(slot !== undefined, "Expected to know what a binding was read from");
     if (slot.kind === "ArraySliceViewExpression") {
-      arrays.push(empty(slot.source));
+      views.push(slot);
     } else {
-      inside.push(empty(slot));
+      inside.push(assignment(slot, { kind: "TupleExpression", elements: [] }));
     }
   }
+  // An array nested in another is reached through it, so it goes first.
+  views.sort((a, b) => depthOf(b.source) - depthOf(a.source));
+  const arrays = views.map((view) => assignment(view.source, leftOutOf(view)));
   return [...inside, ...arrays];
 }
 
-function empty(slot: JSIM.Expression): JSIM.AssignExpression {
+function depthOf(place: JSIM.Expression): number {
+  if (place.kind !== "IndexExpression") return 0;
+  return 1 + depthOf(place.object);
+}
+
+/** A new array of the elements `view` does not cover. */
+function leftOutOf(view: JSIM.ArraySliceViewExpression): JSIM.Expression {
+  const positions = Array.from({ length: view.sourceLength }, (_, at) => at);
+  const outside = positions.filter(
+    (at) => at < view.start || at >= view.start + view.length,
+  );
+  return {
+    kind: "ArrayExpression",
+    elements: outside.map((at) => ({
+      kind: "IndexExpression",
+      object: view.source,
+      index: { kind: "NumberLiteral", value: String(at) },
+      isArrayIndex: true,
+    })),
+    numericKind: none(),
+  };
+}
+
+function assignment(
+  lhs: JSIM.Expression,
+  rhs: JSIM.Expression,
+): JSIM.AssignExpression {
   return {
     kind: "AssignExpression",
     operator: "Assign",
-    lhs: slot,
-    rhs: { kind: "TupleExpression", elements: [] },
+    lhs,
+    rhs,
     numericKind: none(),
     span: none(),
   };

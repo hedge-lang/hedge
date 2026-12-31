@@ -1,0 +1,42 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+enum Many { All([Loud; 3]) }
+enum Rows { All([[Loud; 2]; 2]) }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+
+fn skipped_first() {
+  let e = Many::All([loud(1), loud(2), loud(3)]);
+  match e { Many::All([_, ..y]) => say(10), }
+  say(100);
+}
+
+fn skipped_last() {
+  let e = Many::All([loud(4), loud(5), loud(6)]);
+  match e { Many::All([..y, _]) => say(20), }
+  say(200);
+}
+
+fn skipped_middle() {
+  let e = Many::All([loud(7), loud(8), loud(9)]);
+  match e { Many::All([x, _, ..y]) => say(30), }
+  say(300);
+}
+
+fn nested() {
+  let e = Rows::All([[loud(10), loud(11)], [loud(12), loud(13)]]);
+  match e { Rows::All([..b, [_, ..a]]) => say(40), }
+  say(400);
+}
+
+fn main() {
+  skipped_first();
+  skipped_last();
+  skipped_middle();
+  nested();
+}
