@@ -1,9 +1,5 @@
 import { assert, assertNever } from "../assert.js";
-import {
-  type Diagnostic,
-  errorDiagnostic,
-  warningDiagnostic,
-} from "../diagnostics/index.js";
+import { type Diagnostic, errorDiagnostic } from "../diagnostics/index.js";
 import { resolveEscape } from "../lexer/escape.js";
 import type { Token, TokenKind } from "../lexer/token.js";
 import { isSome, none, some, type Option } from "../option.js";
@@ -975,8 +971,7 @@ function parseMatchExpression(
 
 /**
  * Parses a struct-update spread `..expr`, `pos` positioned at the `..`.
- * Must be the struct expression's last field - warns (semantic analysis
- * doesn't support it yet) and confirms the closing `}` immediately follows.
+ * Must be the struct expression's last field, so the closing `}` has to follow.
  */
 function parseStructUpdateSpread(
   tokens: readonly Token[],
@@ -995,12 +990,6 @@ function parseStructUpdateSpread(
   );
   if (isErr(baseResult)) return baseResult;
   cursor = baseResult.value.next;
-  diagnostics.push(
-    warningDiagnostic(
-      { kind: "ParseStructUpdateUnsupportedInSemantics" },
-      some(spreadTok.span),
-    ),
-  );
   if (tokens[cursor]?.kind === "comma") cursor += 1; // trailing comma after spread
   if (tokens[cursor]?.kind !== "rbrace") {
     const tok = tokens[cursor];

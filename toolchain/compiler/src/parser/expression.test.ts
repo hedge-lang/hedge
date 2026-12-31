@@ -3837,15 +3837,6 @@ describe("struct expressions", (): void => {
     });
   });
 
-  it("Foo { x: 1, ..base } - struct update spread emits a not-yet-supported diagnostic", (): void => {
-    const result = parse(tokenize("Foo { x: 1, ..base }").tokens);
-    expect(
-      result.diagnostics.some((d) =>
-        messageOf(d).toLowerCase().includes("not"),
-      ),
-    ).toBe(true);
-  });
-
   it("ns::Foo { x: 1 } - qualified path in struct expression", (): void => {
     const ast = parseProgram("ns::Foo { x: 1 }");
     expect(ast).toMatchObject({

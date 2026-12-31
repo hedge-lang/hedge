@@ -277,8 +277,7 @@ function spreadFields(
   let { type } = expression;
   const coercion = builder.facts.unsizeCoercions.get(expression.tokenId);
   if (coercion !== undefined) type = coercion.sourceType;
-  // A spread building anything but a struct is unsupported and only warned
-  // about, so it contributes no fields.
+  // Analysis rejects a spread that builds anything but a struct.
   if (type.kind !== "StructType") return [];
   const decl = builder.structs.get(type.name);
   assert(decl !== undefined, "Expected the declaration of a spread struct");

@@ -203,8 +203,6 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return "`mut` cannot be applied to a fieldless pattern like a bare unit variant";
     case "ParseImmutableBindingNeverUsed":
       return "immutable binding declared without a value can never be used";
-    case "ParseStructUpdateUnsupportedInSemantics":
-      return "struct update expression (`..base`) is not yet supported in semantic analysis";
     case "SemCannotFindName":
       return `Cannot find name "${kind.name}" in this scope.`;
     case "SemCannotFindType":
@@ -217,6 +215,10 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot find enum \`${kind.name}\` in this scope`;
     case "SemCannotFindStruct":
       return `cannot find struct \`${kind.name}\` in this scope`;
+    case "SemStructUpdateBaseMismatch":
+      return `struct update base must have type \`${kind.expected}\`, found \`${kind.found}\``;
+    case "SemStructUpdateOnEnumVariant":
+      return "struct update (`..`) cannot build an enum variant";
     case "SemDefinedMoreThanOnce":
       return `${kind.itemKind} \`${kind.name}\` is defined more than once`;
     case "SemConstCollidesWithFunction":

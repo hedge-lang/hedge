@@ -192,7 +192,6 @@ export type DiagnosticKind =
   | { readonly kind: "ParseSigilOnWildcardPattern"; readonly byRef: boolean }
   | { readonly kind: "ParseMutOnFieldlessPattern" }
   | { readonly kind: "ParseImmutableBindingNeverUsed" }
-  | { readonly kind: "ParseStructUpdateUnsupportedInSemantics" }
   // Semantic analysis.
   | { readonly kind: "SemCannotFindName"; readonly name: string }
   | { readonly kind: "SemCannotFindType"; readonly name: string }
@@ -200,6 +199,12 @@ export type DiagnosticKind =
   | { readonly kind: "SemNameIsNotATrait"; readonly name: string }
   | { readonly kind: "SemCannotFindEnum"; readonly name: string }
   | { readonly kind: "SemCannotFindStruct"; readonly name: string }
+  | {
+      readonly kind: "SemStructUpdateBaseMismatch";
+      readonly expected: string;
+      readonly found: string;
+    }
+  | { readonly kind: "SemStructUpdateOnEnumVariant" }
   | {
       readonly kind: "SemDefinedMoreThanOnce";
       readonly itemKind: string;
@@ -777,13 +782,14 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["ElisionNoApplicableRule", "HEDGE-LIFETIME-001"],
   ["ElisionAmbiguousReturnLifetime", "HEDGE-LIFETIME-001"],
   ["ParseImmutableBindingNeverUsed", "HEDGE-LINT-001"],
-  ["ParseStructUpdateUnsupportedInSemantics", "HEDGE-UNSUPPORTED-001"],
   ["SemCannotFindName", "HEDGE-NAME-001"],
   ["SemCannotFindType", "HEDGE-NAME-001"],
   ["SemCannotFindTrait", "HEDGE-NAME-001"],
   ["SemNameIsNotATrait", "HEDGE-NAME-001"],
   ["SemCannotFindEnum", "HEDGE-NAME-001"],
   ["SemCannotFindStruct", "HEDGE-NAME-001"],
+  ["SemStructUpdateBaseMismatch", "HEDGE-TYPE-001"],
+  ["SemStructUpdateOnEnumVariant", "HEDGE-TYPE-001"],
   ["SemDefinedMoreThanOnce", "HEDGE-NAME-002"],
   ["SemConstCollidesWithFunction", "HEDGE-NAME-002"],
   ["SemStaticCollidesWithConst", "HEDGE-NAME-002"],

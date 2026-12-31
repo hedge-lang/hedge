@@ -535,19 +535,57 @@ describe("driver", (): void => {
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual(messages);
   });
 
-  it("compiles a struct update of an enum variant, which is only warned about", (): void => {
-    const result = compile(`
-      enum E { V { a: i32, b: i32 } }
-      fn main() {
-        let base = E::V { a: 1, b: 2 };
-        let e = E::V { a: 5, ..base };
-      }
-    `);
+  it.each([
+    {
+      base: "another struct",
+      source:
+        "struct P { x: i32 } struct Q { x: i32 } fn f(q: Q) { let p = P { ..q }; }",
+      message: "struct update base must have type `P`, found `Q`",
+    },
+    {
+      base: "a number",
+      source: "struct P { x: i32 } fn f() { let p = P { ..5 }; }",
+      message: "struct update base must have type `P`, found `i32`",
+    },
+    {
+      base: "the same struct with other type arguments",
+      source:
+        "struct P<T> { x: i32, t: T } fn f(p: P<bool>) { let q: P<i32> = P { t: 1, ..p }; }",
+      message: "struct update base must have type `P<i32>`, found `P<bool>`",
+    },
+    {
+      base: "given to an enum variant",
+      source:
+        "enum Shape { V { a: i32, b: i32 } } fn f(e: Shape) { let v = Shape::V { a: 5, ..e }; }",
+      message: "struct update (`..`) cannot build an enum variant",
+    },
+  ])("rejects a struct update base that is $base", ({ source, message }) => {
+    const result = compile(`${source} fn main() {}`);
 
-    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
-      [],
-    );
-    expect(isSome(result.code)).toBe(true);
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([message]);
+    expect(isSome(result.code)).toBe(false);
+  });
+
+  it.each([
+    {
+      base: "the same struct",
+      source:
+        "struct P { x: i32, y: i32 } fn f(p: P) { let q = P { x: 1, ..p }; }",
+    },
+    {
+      base: "a reference to it",
+      source:
+        "struct P { x: i32, y: i32 } fn f(p: &P) { let q = P { x: 1, ..p }; }",
+    },
+    {
+      base: "a generic struct under an annotation",
+      source:
+        "struct P<T> { x: i32, t: T } fn f(p: P<bool>) { let q: P<bool> = P { x: 1, ..p }; }",
+    },
+  ])("accepts a struct update whose base is $base", ({ source }) => {
+    const result = compile(`${source} fn main() {}`);
+
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([]);
   });
 
   it("reports a use-after-move error and produces no code", (): void => {

@@ -854,7 +854,7 @@ describe("struct expression codegen", () => {
     expect(
       stmts(
         gen(
-          "struct Foo { x: i32, y: i32, z: i32 } fn _(base: ()) { Foo { x: 1, ..base }; }",
+          "struct Foo { x: i32, y: i32, z: i32 } fn _(base: Foo) { Foo { x: 1, ..base }; }",
         ),
       ),
     ).toBe("({...base, x: 1, [Symbol.dispose]() {}});");
