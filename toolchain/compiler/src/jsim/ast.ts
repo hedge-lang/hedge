@@ -208,6 +208,23 @@ export interface ClearFlagsExpression {
   readonly after: boolean;
 }
 
+/** Stores `value` in `target`, then releases what was there. */
+export interface ReplaceExpression {
+  readonly kind: "ReplaceExpression";
+  readonly target: Expression;
+  readonly value: Expression;
+  /** Set once the new value is stored. */
+  readonly flag: Option<string>;
+  /** `ReleaseIfHeld` asks the flag, where there is one. */
+  readonly old: "Release" | "Keep" | "ReleaseIfHeld";
+  /** The old value may have nothing to release. */
+  readonly abstract: boolean;
+  /** An array written through a reference may be copied into, element by
+   * element, so its old elements are read out first. */
+  readonly inPlace: boolean;
+  readonly span: Option<Span>;
+}
+
 export interface DisposeCallStatement {
   readonly kind: "DisposeCallStatement";
   readonly target: string;
@@ -293,6 +310,7 @@ export type Expression =
   | DisposableOrNullExpression
   | DropGuardExpression
   | ClearFlagsExpression
+  | ReplaceExpression
   | RangeExpression
   | StructExpression
   | RefCellExpression

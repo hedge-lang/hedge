@@ -11,7 +11,7 @@ import { fieldOf, partKey, type JsimContext } from "./context.js";
 import type { DowncastForm } from "../semantics/facts.js";
 import type { PlannedLocal, PlannedPart } from "../ownership/drop-plan.js";
 import { declarationsOf } from "../ownership/control-flow-graph.js";
-import { isSome, none, some } from "../option.js";
+import { isSome, mapSome, none, some, type Option } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -175,7 +175,7 @@ export function releaseStatements(
   ctx: JsimContext,
   binding: Binding,
 ): JSIM.LetStatement[] {
-  const planned = ctx.drops.get(binding.tokenId);
+  const planned = ctx.drops.locals.get(binding.tokenId);
   if (planned === undefined) return [];
   const { release, abstract } = planned;
   const value: JSIM.Expression = {
@@ -220,7 +220,7 @@ export function patternTakes(
   return declarationsOf(pattern).flatMap((declaration): JSIM.Statement[] => {
     const cleared = ctx.clears.get(declaration.tokenId) ?? [];
     const clears = cleared.map(({ key }) => clearFlag(ctx, key));
-    if (!ctx.drops.has(declaration.tokenId)) return clears;
+    if (!ctx.drops.locals.has(declaration.tokenId)) return clears;
     const releases = releaseStatements(ctx, {
       source: declaration.name,
       emitted: emittedNameForBinding(ctx, declaration),
@@ -249,7 +249,7 @@ function releaseSimpleParam(
   identity: { readonly text: string; readonly tokenId: number },
   emitted: string,
 ): JSIM.LetStatement[] {
-  const planned = ctx.drops.get(identity.tokenId);
+  const planned = ctx.drops.locals.get(identity.tokenId);
   if (planned?.release.kind !== "Direct" || planned.abstract) {
     const { text: source, tokenId } = identity;
     return releaseStatements(ctx, { source, emitted, tokenId });
@@ -297,4 +297,36 @@ export function mismatchedReceiverCleanup(
   return form === "owned"
     ? [{ kind: "DisposeCallStatement", target: receiver }]
     : [];
+}
+
+/**
+ * `lhs = rhs` over an owned value: the new one is evaluated and stored, and the
+ * old one released, as the plan says.
+ */
+export function replacement(
+  ctx: JsimContext,
+  assignment: Semantics.AssignExpression,
+  target: JSIM.Expression,
+  value: JSIM.Expression,
+): Option<JSIM.ReplaceExpression> {
+  const planned = ctx.drops.assignments.get(assignment.tokenId);
+  if (planned === undefined) return none();
+  const { old, flagged } = planned;
+  const flag = mapSome(flagged, (declaredAt) =>
+    knownFlagName(ctx, partKey(declaredAt, [])),
+  );
+  if (old === "Keep" && !isSome(flag)) return none();
+  const { kind } = assignment.lhs.type;
+  const abstract = kind === "NamedType" || kind === "Projection";
+  const through = assignment.lhs.kind === "DereferenceExpression";
+  return some({
+    kind: "ReplaceExpression",
+    target,
+    value,
+    flag,
+    old,
+    abstract: abstract || old === "ReleaseIfHeld",
+    inPlace: through && (abstract || kind === "ArrayType"),
+    span: none(),
+  });
 }

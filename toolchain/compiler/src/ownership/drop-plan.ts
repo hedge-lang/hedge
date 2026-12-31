@@ -47,6 +47,14 @@ interface Flag {
   readonly clearedAt: readonly number[];
 }
 
+type OldValue = "Release" | "Keep" | "ReleaseIfHeld";
+
+const OLD_VALUE: ReadonlyMap<Holding, OldValue> = new Map<Holding, OldValue>([
+  ["Held", "Release"],
+  ["Empty", "Keep"],
+  ["EmptyOnSomePaths", "ReleaseIfHeld"],
+]);
+
 type Release =
   | { readonly kind: "Direct" }
   /** Releases whatever a `mut` binding holds by then. */
@@ -163,6 +171,8 @@ interface Waited {
 /** What the releases of one local find. */
 interface Found {
   readonly sites: ReleaseSite[];
+  /** The assignments over the whole local. */
+  readonly replaced: ReleaseSite[];
   /** The places a temporary still held for it when released. */
   readonly waiting: Waited[];
 }
@@ -174,13 +184,21 @@ function foundPerLocal(
   const movedInto = movedIntoTemporaries(body);
   const found = new Map<number, Found>();
   const of = (local: number): Found => {
-    const known = found.get(local) ?? { sites: [], waiting: [] };
+    const known = found.get(local) ?? {
+      sites: [],
+      replaced: [],
+      waiting: [],
+    };
     found.set(local, known);
     return known;
   };
   for (const site of releaseSites(body, hasDropImpl)) {
     const { operation, place, holding } = site;
-    if (operation !== "Drop" || place.projections.length > 0) continue;
+    if (place.projections.length > 0) continue;
+    if (operation === "Replace") {
+      of(place.local.index).replaced.push(site);
+      continue;
+    }
     of(place.local.index).sites.push(site);
     if (holding === "Empty") continue;
     for (const source of waitingIn(body, movedInto, place.local.index)) {
@@ -222,8 +240,17 @@ function kindOf(
   return some("Direct");
 }
 
+/** Whether only a flag can tell an assignment if there is an old value to
+ * release. */
+function isUnsure(found: Found, path: readonly Projection[]): boolean {
+  if (path.length > 0) return false;
+  return found.replaced.some((site) => site.holding === "EmptyOnSomePaths");
+}
+
 function causeOf(found: Found, path: readonly Projection[]): FlagCause {
+  if (isUnsure(found, path)) return "Paths";
   const ordinary = {
+    replaced: found.replaced,
     sites: found.sites.filter((site) => !site.unwinding),
     waiting: found.waiting.filter((waited) => !waited.unwinding),
   };
@@ -242,12 +269,14 @@ function releaseOf(
   path: readonly Projection[],
   reassignable: boolean,
 ): Option<Release> {
-  const kind = kindOf(holdingsOf(found, path), reassignable);
-  if (!isSome(kind)) return none();
-  if (kind.value !== "FlaggedGuard") return some({ kind: kind.value });
+  const held = kindOf(holdingsOf(found, path), reassignable);
+  if (!isSome(held)) return none();
+  if (held.value !== "FlaggedGuard" && !isUnsure(found, path)) {
+    return some({ kind: held.value });
+  }
   const cause = causeOf(found, path);
   const clearedAt = takenAt(taken, path);
-  return some({ kind: kind.value, cause, clearedAt });
+  return some({ kind: "FlaggedGuard", cause, clearedAt });
 }
 
 function flagOf(release: Release): Option<Flag> {
@@ -355,20 +384,60 @@ function isPlanned(body: Body, index: number, release: Release): boolean {
 }
 
 /** Every planned local of a program, by where it is declared. */
-export type DropPlan = ReadonlyMap<number, PlannedLocal>;
+export interface DropPlan {
+  readonly locals: ReadonlyMap<number, PlannedLocal>;
+  /** Keyed by the assignment in the source. */
+  readonly assignments: ReadonlyMap<number, PlannedReplacement>;
+}
+
+interface PlannedReplacement {
+  readonly old: OldValue;
+  /** Where the local is declared whose flag says the new value is owned. */
+  readonly flagged: Option<number>;
+}
+
+export function emptyPlan(): DropPlan {
+  return { locals: new Map(), assignments: new Map() };
+}
+
+function replacementsIn(
+  body: Body,
+  hasDropImpl: HasDropImpl,
+  planned: readonly PlannedLocal[],
+): readonly (readonly [number, PlannedReplacement])[] {
+  const flagged = new Map<number, number>(
+    planned
+      .filter((each) => each.release.kind === "FlaggedGuard")
+      .map((each): [number, number] => [each.local.index, each.declaredAt]),
+  );
+  const sites = releaseSites(body, hasDropImpl).filter(
+    (site) => site.operation === "Replace",
+  );
+  return sites.map((site): [number, PlannedReplacement] => {
+    const { tokenId, place, holding } = site;
+    const old = OLD_VALUE.get(holding);
+    assert(old !== undefined, "Expected a plan for every holding");
+    const whole = place.projections.length === 0;
+    const declaredAt = whole ? flagged.get(place.local.index) : undefined;
+    let flag: Option<number> = none();
+    if (declaredAt !== undefined) flag = some(declaredAt);
+    return [tokenId, { old, flagged: flag }];
+  });
+}
 
 export function planProgram(
   bodies: readonly Body[],
   context: DropContext,
 ): DropPlan {
-  return new Map(
-    bodies.flatMap((body) =>
-      planDrops(body, context).map((planned): [number, PlannedLocal] => [
-        planned.declaredAt,
-        planned,
-      ]),
-    ),
-  );
+  const locals = new Map<number, PlannedLocal>();
+  const assignments = new Map<number, PlannedReplacement>();
+  for (const body of bodies) {
+    const planned = planDrops(body, context);
+    for (const each of planned) locals.set(each.declaredAt, each);
+    const replaced = replacementsIn(body, context.hasDropImpl, planned);
+    for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
+  }
+  return { locals, assignments };
 }
 
 export function planDrops(
@@ -398,19 +467,11 @@ export function planDrops(
   });
 }
 
-type OldValue = "Release" | "Keep" | "ReleaseIfHeld";
-
 export interface PlannedAssignment {
   /** The assignment in the source. */
   readonly tokenId: number;
   readonly old: OldValue;
 }
-
-const OLD_VALUE: ReadonlyMap<Holding, OldValue> = new Map<Holding, OldValue>([
-  ["Held", "Release"],
-  ["Empty", "Keep"],
-  ["EmptyOnSomePaths", "ReleaseIfHeld"],
-]);
 
 export function planAssignments(
   body: Body,

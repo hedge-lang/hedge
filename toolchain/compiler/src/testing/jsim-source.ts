@@ -1,3 +1,4 @@
+import { emptyPlan } from "../ownership/drop-plan.js";
 import type * as JSIM from "../jsim/ast.js";
 import { toJsim } from "../jsim/jsim.js";
 import { analyzeSource } from "./analyze-source.js";
@@ -9,5 +10,5 @@ import { emptyFacts } from "../semantics/facts.js";
  */
 export function jsimSource(source: string): JSIM.Program {
   const { program, tokens, bindings } = analyzeSource(source);
-  return toJsim(program, tokens, new Map(), { ...emptyFacts(), bindings });
+  return toJsim(program, tokens, emptyPlan(), { ...emptyFacts(), bindings });
 }

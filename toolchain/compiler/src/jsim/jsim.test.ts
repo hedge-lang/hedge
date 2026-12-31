@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { emptyPlan } from "../ownership/drop-plan.js";
 import { messageOf } from "../diagnostics/index.js";
 import { assert } from "../assert.js";
 import { isSome, none, some } from "../option.js";
@@ -23,7 +24,7 @@ function jsimSource(source: string): JSIM.Program {
   const { program, diagnostics } = parse(tokens);
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
-  return toJsim(analysis.program, tokens, new Map(), {
+  return toJsim(analysis.program, tokens, emptyPlan(), {
     ...emptyFacts(),
     bindings: analysis.facts.bindings,
   });

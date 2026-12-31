@@ -24,6 +24,7 @@ import type {
   BlockStatement,
   ConstDecl,
   ClearFlagsExpression,
+  ReplaceExpression,
   DisposeCallStatement,
   DocComment,
   DropGuardExpression,
@@ -140,6 +141,7 @@ type PrecKey =
   | "DisposableOrNullExpression"
   | "DropGuardExpression"
   | "ClearFlagsExpression"
+  | "ReplaceExpression"
   | "RangeExpression"
   | "StructExpression"
   | "RefCellExpression"
@@ -735,6 +737,8 @@ function emitExpression(expression: Expression): string {
       return emitDropGuard(expression);
     case "ClearFlagsExpression":
       return emitClearFlags(expression);
+    case "ReplaceExpression":
+      return emitReplace(expression);
     case "StructExpression":
       return emitStructExpression(expression);
     case "RefCellExpression":
@@ -850,6 +854,49 @@ function emitClearFlags(expression: ClearFlagsExpression): string {
   return `(${[...cleared, emitExpression(value)].join(", ")})`;
 }
 
+/** Stores `_new` in `place`, then releases the old value. The flag is set
+ * before the release, which may itself throw. */
+function replaceText(replace: ReplaceExpression, place: string): string {
+  const { flag, old, abstract, inPlace } = replace;
+  const set = isSome(flag) ? [`${flag.value} = true;`] : [];
+  if (old === "Keep") return [`${place} = _new;`, ...set].join(" ");
+  const release = abstract
+    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(_old)?.[Symbol.dispose]();`
+    : "_old[Symbol.dispose]();";
+  const asked = old === "ReleaseIfHeld" && isSome(flag);
+  const before = inPlace
+    ? `typeof ${place}?.[Symbol.iterator] === "function" ? ${ARRAY_DISPOSE_HELPER_NAME}([...${place}]) : ${place}`
+    : place;
+  const held = asked ? [`const _held = ${flag.value};`] : [];
+  return [
+    ...held,
+    `const _old = ${before};`,
+    `${place} = _new;`,
+    ...set,
+    asked ? `if (_held) ${release}` : release,
+  ].join(" ");
+}
+
+/** The target is read and then written, so what it is reached through is
+ * evaluated once, ahead of the value. */
+function emitReplace(replace: ReplaceExpression): string {
+  const value = emitExpression(replace.value);
+  const store = (place: string): string =>
+    `((_new) => { ${replaceText(replace, place)} })(${value})`;
+  const { target } = replace;
+  const found = findArrayIndexPlace(target);
+  if (found !== undefined) {
+    const object = emitExpression(found.object);
+    const index = emitExpression(found.index);
+    return indexBoundsCheck(object, index, store(found.rebuild("_arr[_i]")));
+  }
+  if (target.kind !== "FieldAccessExpression") {
+    return store(emitExpression(target));
+  }
+  const object = emitExpression(target.object);
+  return `((_object) => ${store(`_object.${target.field}`)})(${object})`;
+}
+
 function emitDisposeCall(statement: DisposeCallStatement): string {
   return `${statement.target}[Symbol.dispose]();`;
 }
@@ -896,6 +943,7 @@ function emitStatement(statement: Statement): string {
     case "DisposableOrNullExpression":
     case "DropGuardExpression":
     case "ClearFlagsExpression":
+    case "ReplaceExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":
@@ -968,7 +1016,8 @@ function emitFunctionPart(decl: FunctionDef): EmittedPart {
         });
       }
     } else if (
-      entry.stmt.kind === "AssignExpression" &&
+      (entry.stmt.kind === "AssignExpression" ||
+        entry.stmt.kind === "ReplaceExpression") &&
       isSome(entry.stmt.span)
     ) {
       mappings.push({
@@ -1121,6 +1170,7 @@ function emitItem(item: Item): string {
     case "DisposableOrNullExpression":
     case "DropGuardExpression":
     case "ClearFlagsExpression":
+    case "ReplaceExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":

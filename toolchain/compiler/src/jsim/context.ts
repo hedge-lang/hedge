@@ -135,7 +135,7 @@ interface Cleared {
 
 function clearsOf(drops: DropPlan): ReadonlyMap<number, readonly Cleared[]> {
   const clears = new Map<number, Cleared[]>();
-  for (const { declaredAt, release } of drops.values()) {
+  for (const { declaredAt, release } of drops.locals.values()) {
     const flagged =
       release.kind === "FlaggedGuard"
         ? [{ path: [], clearedAt: release.clearedAt }]

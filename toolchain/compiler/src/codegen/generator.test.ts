@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyPlan } from "../ownership/drop-plan.js";
 import { messageOf } from "../diagnostics/index.js";
 import { assert } from "../assert.js";
 
@@ -30,7 +31,7 @@ function genLoose(source: string): Code {
   assert(isSome(program), messageOf(diagnostics[0], "Parse failed"));
   const analysis = analyze(program.value, tokens);
   return generate(
-    toJsim(analysis.program, tokens, new Map(), {
+    toJsim(analysis.program, tokens, emptyPlan(), {
       ...emptyFacts(),
       bindings: analysis.facts.bindings,
     }),

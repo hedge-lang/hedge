@@ -100,6 +100,7 @@ import {
   patternTakes,
   releasedByDeclaration,
   releaseStatements,
+  replacement,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
@@ -317,7 +318,7 @@ export function parseStatement(
       const mutable = simpleBindingMutable(statement.pattern);
       const name = bindLocalName(ctx, identity.text);
       recordEmittedName(ctx, identity.tokenId, name);
-      const planned = ctx.drops.get(identity.tokenId);
+      const planned = ctx.drops.locals.get(identity.tokenId);
       const dispose = releasedByDeclaration(planned);
       return [
         {
@@ -2072,12 +2073,16 @@ function parseUnaryExpression(
 function parseAssignExpression(
   ctx: JsimContext,
   assignExp: Semantics.AssignExpression,
-): JSIM.AssignExpression {
+): JSIM.AssignExpression | JSIM.ReplaceExpression {
+  const lhs = parseExpression(ctx, assignExp.lhs);
+  const rhs = parseExpression(ctx, assignExp.rhs);
+  const replaced = replacement(ctx, assignExp, lhs, rhs);
+  if (isSome(replaced)) return replaced.value;
   return {
     kind: "AssignExpression",
     operator: "Assign",
-    lhs: parseExpression(ctx, assignExp.lhs),
-    rhs: parseExpression(ctx, assignExp.rhs),
+    lhs,
+    rhs,
     numericKind: none(),
     span: none(),
   };
@@ -2149,7 +2154,12 @@ function parseAssignStatement(
     expression.kind === "AssignExpression"
       ? parseAssignExpression(ctx, expression)
       : parseCompoundAssignExpression(ctx, expression);
-  if (lowered.kind !== "AssignExpression") return lowered;
+  if (
+    lowered.kind !== "AssignExpression" &&
+    lowered.kind !== "ReplaceExpression"
+  ) {
+    return lowered;
+  }
   return {
     ...lowered,
     span: some(

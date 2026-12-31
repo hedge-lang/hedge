@@ -13,7 +13,7 @@ function main() {
   b = letDestructure.b;
   using dropGuard_a = ({ [Symbol.dispose]() { a[Symbol.dispose](); } });
   using dropShadow_b = b;
-  a = ({v: 99, [Symbol.dispose]() { let _s = this; Item$Drop$drop({ get v() { return _s; }, set v(nv) { _s = nv; } });  }});
+  ((_new) => { const _old = a; a = _new; _old[Symbol.dispose](); })(({v: 99, [Symbol.dispose]() { let _s = this; Item$Drop$drop({ get v() { return _s; }, set v(nv) { _s = nv; } });  }}));
   print(a.v);
   print(b.v);
 }

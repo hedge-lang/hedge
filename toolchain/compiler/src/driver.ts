@@ -8,7 +8,11 @@ import { checkBorrows } from "./ownership/borrowck.js";
 import type { Token } from "./lexer/token.js";
 import { buildMir } from "./mir/build.js";
 import { checkMoves } from "./ownership/move-analysis.js";
-import { planProgram, type DropPlan } from "./ownership/drop-plan.js";
+import {
+  emptyPlan,
+  planProgram,
+  type DropPlan,
+} from "./ownership/drop-plan.js";
 import { collectTypeDecls } from "./semantics/walk.js";
 import { assembleProgram } from "./prelude.js";
 import { analyze, type AnalysisResult } from "./semantics/analyzer.js";
@@ -53,7 +57,7 @@ function checkOwnership(
   // Nothing is lowered from a program with errors, and one whose moves were
   // refused is not one a release can be planned for.
   if (hasError(analysis.diagnostics) || hasError(diagnostics)) {
-    return { diagnostics, drops: new Map() };
+    return { diagnostics, drops: emptyPlan() };
   }
   const context = {
     decls: collectTypeDecls(program),
