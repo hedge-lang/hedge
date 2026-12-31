@@ -151,6 +151,13 @@ function movesIn(body: Body): ReadonlyMap<number, readonly Taken[]> {
   return moves;
 }
 
+function takenFromEnums(body: Body): readonly number[] {
+  return [...movesIn(body).values()].flat().flatMap(({ place, tokenId }) => {
+    const inEnum = place.projections.some((each) => each.kind === "Variant");
+    return inEnum ? [tokenId] : [];
+  });
+}
+
 /** Where the value at `path`, or anything holding it, is taken. */
 function takenAt(
   taken: readonly Taken[],
@@ -345,12 +352,20 @@ function partsAt(
 ): readonly PlannedPart[] {
   if (!split.types.needsDrop(type)) return [];
   if (split.moved.some((part) => overlap(path, part) === "Holds")) {
-    // Which payload is left of an enum is known only where it is matched.
-    if (type.kind === "EnumType") return [];
+    // What is taken from an enum is emptied, so the rest releases itself.
+    if (type.kind === "EnumType") return wholeAt(split, path, type);
     return membersOf(split.types, type).flatMap((member) =>
       partsAt(split, [...path, member.projection], member.type),
     );
   }
+  return wholeAt(split, path, type);
+}
+
+function wholeAt(
+  split: Split,
+  path: readonly Projection[],
+  type: Semantics.Type,
+): readonly PlannedPart[] {
   const release = releaseOf(split.uses, path, false);
   if (!isSome(release)) return [];
   const abstract = isAbstract(type);
@@ -369,7 +384,8 @@ function releaseOfLocal(
     ...found.waiting.map(({ path }) => path).filter((path) => path.length > 0),
   ];
   const type = body.locals[index]?.type;
-  if (moved.length === 0 || type === undefined) {
+  const whole = moved.length === 0 || type?.kind === "EnumType";
+  if (whole || type === undefined) {
     return releaseOf(uses, [], body.reassignable.has(index));
   }
   const parts = partsAt({ types, uses, moved }, [], type);
@@ -409,6 +425,9 @@ export interface DropPlan {
   readonly assignments: ReadonlyMap<number, PlannedReplacement>;
   /** Keyed by the call or literal whose operands they are. */
   readonly pending: ReadonlyMap<number, PlannedPending>;
+  /** The pattern bindings that take their value out of an enum, which leaves
+   * the slot they take it from empty. */
+  readonly emptied: ReadonlySet<number>;
   /** Every place released through a runtime flag. */
   readonly flags: readonly FlaggedPlace[];
 }
@@ -454,6 +473,7 @@ export function emptyPlan(): DropPlan {
     locals: new Map(),
     assignments: new Map(),
     pending: new Map(),
+    emptied: new Set(),
     flags: [],
   };
 }
@@ -491,6 +511,7 @@ export function planProgram(
   const assignments = new Map<number, PlannedReplacement>();
   const flags: FlaggedPlace[] = [];
   const pending = new Map<number, PlannedPending>();
+  const emptied = new Set(bodies.flatMap(takenFromEnums));
   for (const body of bodies) {
     for (const [key, { held, passAt }] of body.pending) {
       const each = held.map(({ index, type }): [number, boolean] => [
@@ -507,7 +528,7 @@ export function planProgram(
     const replaced = replacementsIn(body, context.hasDropImpl, planned);
     for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
   }
-  return { locals, assignments, pending, flags };
+  return { locals, assignments, pending, emptied, flags };
 }
 
 export function planDrops(

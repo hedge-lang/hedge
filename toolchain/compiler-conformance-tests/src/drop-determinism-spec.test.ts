@@ -260,7 +260,7 @@ describe("releasing values around receivers, payloads and names", (): void => {
     fn take2(x: Loud, n: i32) {}
     fn pick(x: Loud, y: Loud) -> Loud { x }
     struct Pair { a: Loud, b: Loud }
-    enum E { V(Loud, i32) }
+    enum E { V(Loud, i32), Two(Loud, Loud) }
     fn loud(id: i32) -> Loud { Loud { id: id } }
     fn take(x: Loud) {}
     fn at(i: usize) -> i32 { let a = [0]; a[i] }
@@ -347,12 +347,32 @@ describe("releasing values around receivers, payloads and names", (): void => {
       body: "take2(loud(2), match loud(1) { _ => at(5) });",
       released: "21",
     },
+    {
+      value: "a payload an arm took and the one it left",
+      body: "let e = E::Two(loud(1), loud(2)); match e { E::Two(x, _) => take2(x, at(5)), _ => {} }",
+      released: "12",
+    },
   ])("releases $value when an argument after it throws", (row) => {
     const result = executeHedgeCode(`${prelude} fn main() { ${row.body} }`);
 
     expect(result?.stdout.join("")).toBe(row.released);
     expect(result?.exitCode).toBe(1);
   });
+
+  it.each(["[x, ..y]", "[..y, x]"])(
+    "releases each value once when a payload is split as %s",
+    (pattern) => {
+      assertRunsTo(
+        `${prelude}
+          enum Many { All([Loud; 2]) }
+          fn main() {
+            let e = Many::All([loud(1), loud(2)]);
+            match e { Many::All(${pattern}) => {} }
+          }`,
+        ["2", "1"],
+      );
+    },
+  );
 
   it.each(["_new", "_old", "_held", "_object"])(
     "releases each value once when a binding is named %s",

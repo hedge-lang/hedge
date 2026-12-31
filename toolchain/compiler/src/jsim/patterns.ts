@@ -221,6 +221,7 @@ export function bindPatternName(
   byRef: boolean,
   predecls: JSIM.LetStatement[] | undefined,
 ): JSIM.Statement {
+  ctx.boundFrom.set(name.tokenId, valueExpr);
   const borrowsMut = ctx.patternBindings.mutRef && !byRef;
   const boundValue: JSIM.Expression =
     ((byRef && mutable) || borrowsMut) && !isMutableDynReference(name.type)

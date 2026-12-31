@@ -360,10 +360,45 @@ export function patternClears(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
 ): JSIM.Statement[] {
-  return declarationsOf(pattern).flatMap((declaration) => {
+  const declarations = declarationsOf(pattern);
+  const flags = declarations.flatMap((declaration) => {
     const cleared = ctx.clears.get(declaration.tokenId) ?? [];
     return cleared.map(({ key }) => clearFlag(ctx, key));
   });
+  return [...flags, ...emptyings(ctx, declarations)];
+}
+
+/** Empties the slots that bindings took values from, where those are in an
+ * enum. A rest binding takes its whole array, so that slot is emptied after
+ * the ones inside the array. */
+function emptyings(
+  ctx: JsimContext,
+  declarations: readonly { readonly tokenId: number }[],
+): JSIM.Statement[] {
+  const inside: JSIM.Statement[] = [];
+  const arrays: JSIM.Statement[] = [];
+  for (const { tokenId } of declarations) {
+    if (!ctx.drops.emptied.has(tokenId)) continue;
+    const slot = ctx.boundFrom.get(tokenId);
+    assert(slot !== undefined, "Expected to know what a binding was read from");
+    if (slot.kind === "ArraySliceViewExpression") {
+      arrays.push(empty(slot.source));
+    } else {
+      inside.push(empty(slot));
+    }
+  }
+  return [...inside, ...arrays];
+}
+
+function empty(slot: JSIM.Expression): JSIM.AssignExpression {
+  return {
+    kind: "AssignExpression",
+    operator: "Assign",
+    lhs: slot,
+    rhs: { kind: "TupleExpression", elements: [] },
+    numericKind: none(),
+    span: none(),
+  };
 }
 
 export function patternReleases(
