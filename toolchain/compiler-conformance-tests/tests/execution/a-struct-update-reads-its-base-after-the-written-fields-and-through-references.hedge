@@ -1,0 +1,41 @@
+struct Point { x: i32, y: i32 }
+
+fn say(n: i32) { print(n); print(","); }
+
+fn bump(r: &mut Point) -> i32 { r.y = 7; 1 }
+
+fn from_mutable(r: &mut Point) {
+  let q = Point { x: 3, ..r };
+  say(q.y);
+}
+
+fn from_shared(r: &Point) {
+  let q = Point { x: 3, ..r };
+  say(q.y);
+}
+
+fn from_shared_of_mutable<'a, 'b>(r: &'a &'b mut Point) {
+  let q = Point { x: 3, ..r };
+  say(q.y);
+}
+
+fn written_by_a_call(r: &mut Point) {
+  let q = Point { x: bump(r), ..*r };
+  say(q.y);
+}
+
+fn written_by_a_block() {
+  let mut p = Point { x: 1, y: 2 };
+  let q = Point { x: { p.y = 8; 1 }, ..p };
+  say(q.y);
+}
+
+fn main() {
+  let mut p = Point { x: 1, y: 2 };
+  from_mutable(&mut p);
+  from_shared(&p);
+  let r = &mut p;
+  from_shared_of_mutable(&r);
+  written_by_a_call(&mut p);
+  written_by_a_block();
+}

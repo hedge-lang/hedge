@@ -1,5 +1,4 @@
 import { makeSpread } from "./nodes.js";
-import { isRepeatablePlace } from "../semantics/places.js";
 import {
   bindLocalName,
   redirectUses,
@@ -483,8 +482,8 @@ export function givingUp(
   return { kind: "ClearFlagsExpression", flags, value, after: true };
 }
 
-/** An update's fields in the order they are evaluated: the base comes last,
- * unless reading it cannot be told apart from reading it first. */
+/** An update's fields in the order they are evaluated: the base comes last, so
+ * that what a written field stores in it is what the result carries. */
 export function withBase(
   ctx: JsimContext,
   written: readonly JSIM.StructField[],
@@ -492,7 +491,6 @@ export function withBase(
   at: { key: number; index: number },
 ): (JSIM.StructField | JSIM.SpreadExpression)[] {
   const spread = makeSpread(operand(ctx, at, held(ctx, base.tokenId, value)));
-  if (isRepeatablePlace(base)) return [spread, ...written];
   return [...written, spread];
 }
 

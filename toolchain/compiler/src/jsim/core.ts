@@ -1,5 +1,4 @@
 import { isAbstract } from "../semantics/names.js";
-import { isRepeatablePlace } from "../semantics/places.js";
 import {
   defaultBodyWitnessArg,
   downcastPayload,
@@ -20,6 +19,8 @@ import {
   hedgeTypeToNumericKind,
   isArrayIndexTarget,
   isMutableReferenceType,
+  isRepeatablePlace,
+  readThroughMutableReferences,
   nonCopyFieldNames,
   peelReferences,
   readSharedBindingThroughMutRef,
@@ -1220,7 +1221,8 @@ function jsimStructExpression(
   let ownFields: (JSIM.StructField | JSIM.SpreadExpression)[] = written;
   if (isSome(base)) {
     const at = { key: tokenId, index: fields.length };
-    const value = parseExpression(ctx, base.value);
+    const lowered = parseExpression(ctx, base.value);
+    const value = readThroughMutableReferences(lowered, base.value.type);
     ownFields = withBase(ctx, written, { base: base.value, value }, at);
   }
   const disposableFields =

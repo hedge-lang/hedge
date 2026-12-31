@@ -850,14 +850,16 @@ describe("struct expression codegen", () => {
       "({x, [Symbol.dispose]() {}});",
     );
   });
-  it("struct update spread emits spread-first object literal plus a no-op Symbol.dispose", () => {
+  it("evaluates the written fields before the base of an update and still lets them win", () => {
     expect(
       stmts(
         gen(
           "struct Foo { x: i32, y: i32, z: i32 } fn _(base: Foo) { Foo { x: 1, ..base }; }",
         ),
       ),
-    ).toBe("({...base, x: 1, [Symbol.dispose]() {}});");
+    ).toBe(
+      "((written, base) => ({...base, ...written, [Symbol.dispose]() {}}))({x: 1}, base);",
+    );
   });
 });
 
