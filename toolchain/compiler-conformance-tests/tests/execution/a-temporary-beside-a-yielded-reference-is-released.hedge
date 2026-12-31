@@ -1,0 +1,19 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+fn yes() -> bool { true }
+
+fn main() {
+  let x = loud(9);
+  let a = { say(loud(1).id); &x };
+  say(100);
+  let b = if loud(2).id == 2 { &x } else { &x };
+  say(200);
+  let c = match yes() { true => { match loud(3) { _ => say(30) }; &x }, _ => &x };
+  say(300);
+}

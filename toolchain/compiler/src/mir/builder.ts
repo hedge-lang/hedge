@@ -23,8 +23,8 @@ import {
   type Terminator,
   isSameLocal,
   localId,
+  type PendingOperands,
 } from "./ast.js";
-import type { PendingOperands } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** A block to be named before it is started. */

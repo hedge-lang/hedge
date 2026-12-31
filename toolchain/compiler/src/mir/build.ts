@@ -75,6 +75,7 @@ import {
   holdForStatement,
   extendBorrowed,
   isPlainBinding,
+  yieldingNothing,
 } from "./bindings.js";
 import type * as Semantics from "../semantics/ast.js";
 import {
@@ -708,7 +709,6 @@ function lowerShortCircuit(
   startBlock(builder, join);
 }
 
-/** A unit `if` has no value to store, so each branch only runs. */
 /** A condition's temporaries are released before either branch runs. The one
  * holding the answer is left for the branch to read. */
 function endConditionTemporaries(
@@ -727,6 +727,7 @@ function endConditionTemporaries(
   endLocals(builder, tokenId, ended);
 }
 
+/** A unit `if` has no value to store, so each branch only runs. */
 function lowerIf(
   builder: Builder,
   place: Option<Place>,
@@ -739,7 +740,8 @@ function lowerIf(
   let destination = place;
   if (expression.type.kind === "UnitType") destination = none();
   const mark = builder.temporaries.length;
-  const condition = lowerOperand(builder, expression.condition);
+  const test = (): Operand => lowerOperand(builder, expression.condition);
+  const condition = yieldingNothing(builder, test);
   endConditionTemporaries(builder, expression.tokenId, mark, condition);
   const whenTrue = newLabel(builder);
   const join = newLabel(builder);
@@ -1356,15 +1358,17 @@ function lowerStatement(
   // A declaration runs nothing here; its functions are lowered on their own.
   if (isDeclaration(statement)) return;
   const mark = builder.temporaries.length;
-  if (statement.kind === "ExpressionStatement") {
-    lowerDiscarded(builder, statement.expression);
-  } else {
+  yieldingNothing(builder, () => {
+    if (statement.kind === "ExpressionStatement") {
+      lowerDiscarded(builder, statement.expression);
+      return;
+    }
     assert(
       statement.kind === "LetStatement",
       `Cannot lower a ${statement.kind} yet`,
     );
     lowerLet(builder, statement);
-  }
+  });
   endTemporaries(builder, statement.tokenId, mark);
 }
 

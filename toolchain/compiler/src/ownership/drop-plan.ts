@@ -395,7 +395,6 @@ function isPlanned(body: Body, index: number, release: Release): boolean {
   return release.kind === "Parts";
 }
 
-/** Every planned local of a program, by where it is declared. */
 interface PlannedPending {
   /** The operands to hold, and whether each may have nothing to release. */
   readonly held: ReadonlyMap<number, boolean>;
@@ -403,6 +402,7 @@ interface PlannedPending {
   readonly passAt: number;
 }
 
+/** Every planned local of a program, by where it is declared. */
 export interface DropPlan {
   readonly locals: ReadonlyMap<number, PlannedLocal>;
   /** Keyed by the assignment in the source. */

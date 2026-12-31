@@ -315,3 +315,13 @@ export function isPlainBinding(pattern: Semantics.Pattern): boolean {
     !isSome(pattern.subpattern)
   );
 }
+
+/** Lowers what is no part of what the surrounding expression yields, so a
+ * reference cannot leave through it. */
+export function yieldingNothing<T>(builder: Builder, lower: () => T): T {
+  const { escaping } = builder;
+  builder.escaping = false;
+  const lowered = lower();
+  builder.escaping = escaping;
+  return lowered;
+}

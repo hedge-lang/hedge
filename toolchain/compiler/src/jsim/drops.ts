@@ -114,11 +114,17 @@ export function held(
   if (planned === undefined) return value;
   const releases = heldPlaces(planned);
   if (releases.length === 0) return value;
-  const holder = planned.endsWithStatement
-    ? ctx.temporaries.at(-1)
-    : [...ctx.temporaries].reverse().find((each) => each.lasting);
+  const holder = holderFor(ctx, planned);
   assert(holder !== undefined, "Expected somewhere to hold a new value");
   return use(holderName(ctx, holder), value, releases);
+}
+
+function holderFor(
+  ctx: JsimContext,
+  { endsWithStatement }: PlannedLocal,
+): TemporaryHolder | undefined {
+  if (endsWithStatement) return ctx.temporaries.at(-1);
+  return [...ctx.temporaries].reverse().find((each) => each.lasting);
 }
 
 function holderName(ctx: JsimContext, holder: TemporaryHolder): string {
