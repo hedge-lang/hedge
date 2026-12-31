@@ -417,6 +417,20 @@ function flowOrder(body: Body): readonly number[] {
   return finished.reverse();
 }
 
+/** Replacing releases what was there before, so where that is nothing, it
+ * cannot throw. */
+function cannotTake(terminator: Terminator, edge: Edge, state: State): boolean {
+  if (terminator.kind !== "MayThrow") return false;
+  const { operation, unwind } = terminator;
+  if (operation.kind !== "Replace" || edge.target.index !== unwind.index) {
+    return false;
+  }
+  const { local, projections } = operation.place;
+  return (
+    projections.length === 0 && holdingOf(state.get(local.index)) === "Empty"
+  );
+}
+
 /** Carries the state leaving a block to each block it leads to, naming those
  * whose entry that changed. */
 function propagate(
@@ -427,6 +441,7 @@ function propagate(
   run(flow, block);
   const changed: number[] = [];
   for (const edge of edges(block.terminator)) {
+    if (cannotTake(block.terminator, edge, flow.state)) continue;
     let reaching = flow.state;
     const written = writtenOn(block.terminator, edge);
     if (isSome(written)) {
@@ -508,6 +523,44 @@ function checkBody(
     run({ body, state: new Map(entry), hasDropImpl, report }, block);
   });
   return diagnostics;
+}
+
+/** Whether there is a value in a local: nothing is there once it has been
+ * moved, or before it is given one. */
+export type Holding = "Held" | "Empty" | "EmptyOnSomePaths";
+
+export interface ReleaseSite {
+  readonly operation: "Drop" | "Replace";
+  readonly tokenId: number;
+  readonly place: Place;
+  readonly holding: Holding;
+}
+
+function holdingOf(gone: Gone | undefined): Holding {
+  if (gone?.kind === "Moved" || gone?.kind === "Uninitialized") return "Empty";
+  if (gone?.kind === "MaybeMoved") return "EmptyOnSomePaths";
+  return "Held";
+}
+
+/** What each reachable release in `body` finds, a replaced value included. */
+export function releaseSites(
+  body: Body,
+  hasDropImpl: HasDropImpl,
+): readonly ReleaseSite[] {
+  const report = (): void => undefined;
+  return [...stateOnEntry(body, hasDropImpl)].flatMap(
+    ([at, entry]): ReleaseSite[] => {
+      const block = body.blocks[at];
+      if (block?.terminator.kind !== "MayThrow") return [];
+      const { operation } = block.terminator;
+      if (operation.kind !== "Drop" && operation.kind !== "Replace") return [];
+      const state = new Map(entry);
+      run({ body, state, hasDropImpl, report }, block);
+      const { kind, tokenId, place } = operation;
+      const holding = holdingOf(state.get(place.local.index));
+      return [{ operation: kind, tokenId, place, holding }];
+    },
+  );
 }
 
 export function checkMoves(

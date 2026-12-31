@@ -1,0 +1,280 @@
+import { describe, expect, it } from "vitest";
+
+import { assert } from "../assert.js";
+import { buildMir } from "../mir/build.js";
+import { analyzeSource } from "../testing/analyze-source.js";
+import { planAssignments, planDrops } from "./drop-plan.js";
+
+const PRELUDE =
+  "trait Drop { fn drop(&mut self); } struct L { id: i32 } impl Drop for L { fn drop(&mut self) {} } struct P { a: L, b: L } ";
+
+/** Each planned local of `fn f`, by name, with how it is released. */
+function plan(source: string): readonly (readonly [string, string])[] {
+  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planDrops(body, dropImplApplies).map(({ local, release }) => {
+    const name = body.locals[local.index]?.name;
+    assert(name?.kind === "Some", "Expected a named local");
+    return [name.value, release.kind];
+  });
+}
+
+/** What each assignment of `fn f` does with the value already there. */
+function assignments(source: string): readonly string[] {
+  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planAssignments(body, dropImplApplies).map(({ old }) => old);
+}
+
+describe("planning drops from the MIR", (): void => {
+  it.each([
+    {
+      value: "a binding",
+      source: "fn f() { let x = L { id: 1 }; }",
+      expected: [["x", "Direct"]],
+    },
+    {
+      value: "a parameter",
+      source: "fn f(x: L) {}",
+      expected: [["x", "Direct"]],
+    },
+    {
+      value: "a struct whose fields each need releasing",
+      source: "fn f() { let p = P { a: L { id: 1 }, b: L { id: 2 } }; }",
+      expected: [["p", "Direct"]],
+    },
+    {
+      value: "both of two bindings that share a name",
+      source: "fn f() { let x = L { id: 1 }; let x = L { id: 2 }; }",
+      expected: [
+        ["x", "Direct"],
+        ["x", "Direct"],
+      ],
+    },
+  ])(
+    "releases $value directly when it is never moved",
+    ({ source, expected }) => {
+      expect(plan(source)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { value: "a number", source: "fn f() { let n = 1; }" },
+    {
+      value: "a struct of numbers",
+      source: "struct C { n: i32 } fn f() { let c = C { n: 1 }; }",
+    },
+    { value: "a reference", source: "fn f(x: &L) { let r = x; }" },
+  ])("plans no release for $value", ({ source }) => {
+    expect(plan(source)).toEqual([]);
+  });
+
+  it.each([
+    {
+      move: "into another binding",
+      source: "fn f() { let x = L { id: 1 }; let y = x; }",
+      expected: [["y", "Direct"]],
+    },
+    {
+      move: "from a parameter into a binding",
+      source: "fn f(x: L) { let y = x; }",
+      expected: [["y", "Direct"]],
+    },
+    {
+      move: "into the first call made",
+      source: "fn take(x: L) {} fn f(x: L) { take(x); }",
+      expected: [],
+    },
+    {
+      move: "out as the result",
+      source: "fn f(x: L) -> L { x }",
+      expected: [],
+    },
+  ])(
+    "plans no release for a value moved $move, with nothing before it that can throw",
+    ({ source, expected }) => {
+      expect(plan(source)).toEqual(expected);
+    },
+  );
+
+  const helpers =
+    "fn take(x: L) {} fn both(x: L, n: i32) {} fn g() {} fn one() -> i32 { 1 } ";
+
+  it.each([
+    { thrower: "a call", source: "fn f(x: L) { g(); take(x); }" },
+    {
+      thrower: "a computed index",
+      source: "fn f(x: L, a: [i32; 2], i: usize) { let n = a[i]; take(x); }",
+    },
+    {
+      thrower: "an integer division",
+      source: "fn f(x: L, d: i32) { let n = 1 / d; take(x); }",
+    },
+    {
+      thrower: "a later argument of the same call",
+      source: "fn f(x: L) { both(x, one()); }",
+    },
+    {
+      thrower: "a later field of the same struct",
+      source:
+        "struct H { x: L, n: i32 } fn f(x: L) { let h = H { x: x, n: one() }; }",
+    },
+  ])("guards a value moved after $thrower", ({ source }) => {
+    expect(plan(helpers + source)).toContainEqual(["x", "FlaggedGuard"]);
+  });
+
+  it("plans no release for a value moved before anything that can throw", () => {
+    expect(plan(`${helpers}fn f(x: L) { take(x); g(); }`)).toEqual([]);
+  });
+
+  it.each([
+    { path: "an if with no else", body: "if c { take(x); }" },
+    { path: "one match arm", body: "match c { true => take(x), false => {} }" },
+    {
+      path: "two of three match arms",
+      body: "match n { 1 => take(x), 2 => take(x), _ => {} }",
+    },
+    {
+      path: "a match inside a match",
+      body: "match c { true => match d { true => take(x), false => {} }, false => {} }",
+    },
+    { path: "the right of &&", body: "let u = c && { take(x); true };" },
+    {
+      path: "a match on the right of &&",
+      body: "let u = c && { match d { true => take(x), false => {} }; true };",
+    },
+    {
+      path: "an if inside a match arm",
+      body: "match c { true => { if d { take(x) } } false => {} }",
+    },
+    {
+      path: "a match inside an if",
+      body: "if c { match d { true => take(x), false => {} } }",
+    },
+    {
+      path: "an arm with a guard",
+      body: "match n { 1 if c => take(x), _ => {} }",
+    },
+  ])("guards a value moved only on $path", ({ body }) => {
+    const source = `${helpers}fn f(x: L, c: bool, d: bool, n: i32) { ${body} }`;
+
+    expect(plan(source)).toEqual([["x", "FlaggedGuard"]]);
+  });
+
+  it.each([
+    {
+      move: "out as the result of one branch",
+      source: "fn f(x: L, y: L, c: bool) -> L { if c { x } else { y } }",
+      expected: [
+        ["x", "FlaggedGuard"],
+        ["y", "FlaggedGuard"],
+      ],
+    },
+    {
+      move: "into the result of one match arm",
+      source:
+        "fn f(x: L, y: L, c: bool) -> L { match c { true => x, false => y } }",
+      expected: [
+        ["x", "FlaggedGuard"],
+        ["y", "FlaggedGuard"],
+      ],
+    },
+  ])(
+    "guards a value moved $move, with nothing after it that can throw",
+    ({ source, expected }) => {
+      expect(plan(source)).toEqual(expected);
+    },
+  );
+
+  it("plans no release for a value moved on every path", () => {
+    const source = `${helpers}fn f(x: L, c: bool) { if c { take(x); } else { take(x); } }`;
+
+    expect(plan(source)).toEqual([]);
+  });
+
+  it.each([
+    { binding: "a binding", source: "fn f() { let mut x = L { id: 1 }; }" },
+    { binding: "a parameter", source: "fn f(mut x: L) {}" },
+    {
+      binding: "a binding assigned again",
+      source: "fn f() { let mut x = L { id: 1 }; x = L { id: 2 }; }",
+    },
+  ])("guards $binding that is `mut`, with no flag", ({ source }) => {
+    expect(plan(source)).toEqual([["x", "Guard"]]);
+  });
+
+  it("guards a `mut` binding given a value again after a move, with no flag", () => {
+    const source =
+      "fn f() { let mut x = L { id: 1 }; let y = x; x = L { id: 2 }; }";
+
+    expect(plan(source)).toEqual([
+      ["x", "Guard"],
+      ["y", "Direct"],
+    ]);
+  });
+
+  it("flags a `mut` binding when the value it is given again can throw", () => {
+    const source =
+      "fn make() -> L { L { id: 2 } } fn f() { let mut x = L { id: 1 }; let y = x; x = make(); }";
+
+    expect(plan(source)).toContainEqual(["x", "FlaggedGuard"]);
+  });
+
+  it("flags a `mut` binding that is moved on only some paths", () => {
+    const source = `${helpers}fn f(c: bool) { let mut x = L { id: 1 }; if c { take(x); } }`;
+
+    expect(plan(source)).toEqual([["x", "FlaggedGuard"]]);
+  });
+
+  it("plans no release for a `mut` binding moved before anything that can throw", () => {
+    const source = "fn f() { let mut x = L { id: 1 }; let y = x; }";
+
+    expect(plan(source)).toEqual([["y", "Direct"]]);
+  });
+
+  it.each([
+    {
+      target: "a binding that still holds it",
+      source: "fn f() { let mut x = L { id: 1 }; x = L { id: 2 }; }",
+      expected: ["Release"],
+    },
+    {
+      target: "a field",
+      source:
+        "fn f() { let mut p = P { a: L { id: 1 }, b: L { id: 2 } }; p.a = L { id: 3 }; }",
+      expected: ["Release"],
+    },
+    {
+      target: "a value behind a `&mut`",
+      source: "fn f(r: &mut L) { *r = L { id: 1 }; }",
+      expected: ["Release"],
+    },
+    {
+      target: "a binding that was moved",
+      source: "fn f() { let mut x = L { id: 1 }; let y = x; x = L { id: 2 }; }",
+      expected: ["Keep"],
+    },
+    {
+      target: "a binding with no value yet",
+      source: "fn f() { let mut x: L; x = L { id: 1 }; }",
+      expected: ["Keep"],
+    },
+    {
+      target: "a binding moved on some paths",
+      source:
+        "fn take(x: L) {} fn f(c: bool) { let mut x = L { id: 1 }; if c { take(x); } x = L { id: 2 }; }",
+      expected: ["ReleaseIfHeld"],
+    },
+    {
+      target: "a number",
+      source: "fn f() { let mut n = 1; n = 2; }",
+      expected: [],
+    },
+  ])("plans what assigning to $target does", ({ source, expected }) => {
+    expect(assignments(source)).toEqual(expected);
+  });
+});
