@@ -5,9 +5,15 @@ import { toJsim } from "./jsim/jsim.js";
 import { optimize } from "./optimization/optimizer.js";
 import { none, some, type Option, isSome } from "./option.js";
 import { checkBorrows } from "./ownership/borrowck.js";
-import { analyzeOwnership } from "./ownership/move-check.js";
+import type { Token } from "./lexer/token.js";
+import {
+  analyzeOwnership,
+  type OwnershipCheckResult,
+} from "./ownership/drop-placement.js";
+import { buildMir } from "./mir/build.js";
+import { checkMoves } from "./ownership/move-analysis.js";
 import { assembleProgram } from "./prelude.js";
-import { analyze } from "./semantics/analyzer.js";
+import { analyze, type AnalysisResult } from "./semantics/analyzer.js";
 
 export interface CompileResult {
   readonly diagnostics: readonly Diagnostic[];
@@ -22,7 +28,7 @@ export interface CompileOptions {
    * specification/0007-drop-and-raii.md's "Conditional moves" section).
    * Defaults to false. Currently a no-op without loops (ROADMAP Slice 6):
    * every conditional move a loop-free program can express is resolved by
-   * static duplication (move-check.ts's attributeConditionalMoves), so no
+   * static duplication (drop-placement.ts's attributeConditionalMoves), so no
    * program compilable today can ever trigger this warning.
    */
   readonly warnDropFlags?: boolean;
@@ -32,6 +38,36 @@ function hasError(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some(
     (diagnostic: Diagnostic): boolean => diagnostic.severity === "error",
   );
+}
+
+/**
+ * Moves are checked in every function that analyzed cleanly. Drop placement
+ * needs the whole program to have, and follows the same moves, so where the
+ * checker has spoken its errors would only repeat them.
+ */
+function checkOwnership(
+  analysis: AnalysisResult,
+  tokens: readonly Token[],
+  options: CompileOptions,
+): OwnershipCheckResult {
+  const moves = checkMoves(
+    buildMir(analysis.program, analysis.facts, analysis.dropImplApplies),
+    tokens,
+    analysis.dropImplApplies,
+  );
+  if (hasError(analysis.diagnostics)) {
+    return { diagnostics: moves, functions: new Map() };
+  }
+  const drops = analyzeOwnership(
+    analysis.program,
+    tokens,
+    analysis.facts.bindings,
+    { ...options, hasDropImpl: analysis.dropImplApplies },
+  );
+  const added = drops.diagnostics.filter(
+    (diagnostic) => !hasError(moves) || diagnostic.severity !== "error",
+  );
+  return { diagnostics: [...moves, ...added], functions: drops.functions };
 }
 
 /**
@@ -62,12 +98,7 @@ export function compile(
     tokens,
     analysis.facts.bindings,
   );
-  const ownership = hasError(analysis.diagnostics)
-    ? { diagnostics: [], functions: new Map() }
-    : analyzeOwnership(analysis.program, tokens, analysis.facts.bindings, {
-        ...options,
-        hasDropImpl: analysis.dropImplApplies,
-      });
+  const ownership = checkOwnership(analysis, tokens, options);
   const diagnostics = [
     ...lexDiagnostics,
     ...parseDiagnostics,

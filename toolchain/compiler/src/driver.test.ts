@@ -496,6 +496,60 @@ describe("driver", (): void => {
     ).toHaveLength(1);
   });
 
+  it("checks the moves of a function when another function has an error", (): void => {
+    const result = compile(`
+      struct S { v: i32 }
+      fn take(s: S) {}
+      fn bad() { let n: i32 = true; }
+      fn main() {
+        let s = S { v: 1 };
+        take(s);
+        take(s);
+      }
+    `);
+
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
+      "type mismatch: explicit annotation does not match initializer type",
+      "use of moved value `s`",
+    ]);
+  });
+
+  it.each([
+    {
+      shape: "a method is called on a field of an unknown type",
+      source:
+        "struct H { a: Nope } fn f(h: H, s: H) { h.a.len(); let t = s; let u = s; }",
+      messages: [
+        "cannot find type `Nope` in this scope",
+        "use of moved value `s`",
+      ],
+    },
+    {
+      shape: "a method of an impl of an unknown type calls another",
+      source: "impl Nope { fn m(self) { self.len(); } } fn main() {}",
+      messages: ["cannot find type `Nope` in this scope"],
+    },
+  ])("reports the errors when $shape", ({ source, messages }) => {
+    const result = compile(source);
+
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual(messages);
+  });
+
+  it("compiles a struct update of an enum variant, which is only warned about", (): void => {
+    const result = compile(`
+      enum E { V { a: i32, b: i32 } }
+      fn main() {
+        let base = E::V { a: 1, b: 2 };
+        let e = E::V { a: 5, ..base };
+      }
+    `);
+
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
+      [],
+    );
+    expect(isSome(result.code)).toBe(true);
+  });
+
   it("reports a use-after-move error and produces no code", (): void => {
     const result = compile(`
       struct Boxed { value: i32 }
@@ -3395,6 +3449,213 @@ describe("partial moves by destructuring an array", (): void => {
   });
 });
 
+describe("releasing values in programs that keep part of a moved value", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    struct Pair { a: Loud, b: Loud }
+    struct I { x: i32, y: i32 }
+    impl Drop for I { fn drop(&mut self) { print(self.y); } }
+    fn take(s: Loud) {}
+    fn look(s: &Loud) { print(s.id + 100); }
+    fn pair() -> Pair { Pair { a: Loud { id: 1 }, b: Loud { id: 2 } } }
+  `;
+  const array = "let a = [Loud { id: 1 }, Loud { id: 2 }];";
+  const items =
+    "let a = [I { x: 7, y: 1 }, I { x: 8, y: 2 }]; let i: usize = 0;";
+
+  it.each([
+    {
+      shape: "an element an array pattern left is borrowed",
+      body: `${array} let [x, ..] = a; look(&a[1]);`,
+      output: ["102", "0", "1", "2"],
+    },
+    {
+      shape: "a field of an element an array pattern left is read",
+      body: `${array} let [x, ..] = a; print(a[1].id);`,
+      output: ["2", "0", "1", "2"],
+    },
+    {
+      shape: "a let takes a Copy field of an element",
+      body: `${items} let I { x, .. } = a[i];`,
+      output: ["0", "1", "2"],
+    },
+    {
+      shape: "a match leaves a field unbound",
+      body: "let p = pair(); match p { Pair { a, .. } => take(a) }",
+      output: ["1", "0", "2"],
+    },
+    {
+      shape: "a field is read after a match that left it unbound",
+      body: "let p = pair(); match p { Pair { a, .. } => take(a) } print(p.b.id);",
+      output: ["1", "2", "0", "2"],
+    },
+    {
+      shape: "a field is moved after a match that left it unbound",
+      body: "let p = pair(); match p { Pair { a, .. } => take(a) } take(p.b);",
+      output: ["1", "2", "0"],
+    },
+    {
+      shape: "a field is read after an if let that left it unbound",
+      body: "let p = pair(); if let Pair { a, .. } = p { take(a); } print(p.b.id);",
+      output: ["1", "2", "0", "2"],
+    },
+  ])("releases each value once when $shape", ({ body, output }) => {
+    const js = emittedJs(`${prelude} fn main() { ${body} print(0); }`);
+
+    expect(runEmittedJs(js)).toEqual(output);
+  });
+
+  const bound = "let p = pair(); let c = true;";
+  const matched = "match p { Pair { a, .. } => take(a) }";
+
+  it.each([
+    {
+      shape: "a match on it sits in an if",
+      body: `${bound} if c { ${matched} }`,
+      output: ["1", "0"],
+    },
+    {
+      shape: "an if let on it sits in an if",
+      body: `${bound} if c { if let Pair { a, .. } = p { take(a); } }`,
+      output: ["1", "0"],
+    },
+    {
+      shape: "a match on it sits in a match arm",
+      body: `${bound} match c { true => ${matched}, false => {} }`,
+      output: ["1", "0"],
+    },
+    {
+      shape: "a match on it sits in an if that is not taken",
+      body: `${bound} if !c { ${matched} }`,
+      output: ["2", "1", "0"],
+    },
+    {
+      shape: "the else of a match on it reads it",
+      body: `${bound} if !c { ${matched} } else { print(p.b.id); }`,
+      output: ["2", "2", "1", "0"],
+    },
+    {
+      shape: "its arms take different fields",
+      body: `${bound} match p { Pair { a, .. } if c => take(a), Pair { b, .. } => take(b) }`,
+      output: ["1", "0"],
+    },
+  ])("still takes all of a value when $shape", ({ body, output }) => {
+    const js = emittedJs(`${prelude} fn main() { ${body} print(0); }`);
+
+    expect(runEmittedJs(js)).toEqual(output);
+  });
+
+  it.each([
+    {
+      use: "a field is read after a match in an if",
+      body: `${bound} if c { ${matched} } print(p.b.id);`,
+      message: "use of moved value `p`",
+    },
+    {
+      use: "a field is read after a match in a match arm",
+      body: `${bound} match c { true => ${matched}, false => {} } print(p.b.id);`,
+      message:
+        "use of possibly-moved value `p`: moved on some paths but not others",
+    },
+    {
+      use: "a field is read after a match with a catch-all arm",
+      body: `${bound} match p { Pair { a, .. } if c => take(a), _ => {} } print(p.b.id);`,
+      message: "use of moved value `p`",
+    },
+    {
+      use: "a match with a catch-all arm takes a value missing a field",
+      body: `${bound} take(p.a); match p { Pair { b, .. } if c => take(b), _ => {} }`,
+      message: "use of partially moved value `p`: `p.a` was moved out",
+    },
+    {
+      use: "a rest is bound from an array missing an element",
+      body: `${array} let [x, ..] = a; let [_, ..tail] = a;`,
+      message: "use of partially moved value `a`: `a.0` was moved out",
+    },
+  ])("rejects when $use", ({ body, message }) => {
+    const result = compile(`${prelude} fn main() { ${body} print(0); }`);
+
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([message]);
+  });
+});
+
+describe("limits on moving in every pattern position", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    fn look(l: &Loud) {}
+    fn take(l: Loud) {}
+    struct Guard { a: Loud }
+    impl Drop for Guard { fn drop(&mut self) {} }
+  `;
+  const taken = "let a = [Loud { id: 1 }, Loud { id: 2 }]; let [x, ..] = a;";
+  const guard = "let g = Guard { a: Loud { id: 1 } };";
+  const outOfDrop =
+    "cannot move `g.a` out of `Guard` because it implements `Drop`";
+
+  it.each([
+    {
+      use: "a moved array element is borrowed",
+      body: `${taken} look(&a[0]);`,
+      message: "use of moved value `a.0`",
+    },
+    {
+      use: "a partly moved array is read at a computed index",
+      body: `${taken} let i: usize = 1; look(&a[i]);`,
+      message: "use of partially moved value `a`: `a.0` was moved out",
+    },
+    {
+      use: "a non-Copy array element is taken by value",
+      body: "let a = [Loud { id: 1 }]; let i: usize = 0; take(a[i]);",
+      message:
+        "cannot move out of `a[_]`; borrow the element with `&` or destructure the array with a pattern",
+    },
+    {
+      use: "a match arm takes a field of a Drop type",
+      body: `${guard} match g { Guard { a, .. } => {} }`,
+      message: outOfDrop,
+    },
+    {
+      use: "an if let takes a field of a Drop type",
+      body: `${guard} if let Guard { a, .. } = g {}`,
+      message: outOfDrop,
+    },
+  ])("rejects when $use", ({ body, message }) => {
+    const result = compile(`${prelude} fn main() { ${body} }`);
+
+    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([message]);
+  });
+});
+
+describe("releasing a value moved by the last expression of a block", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    fn take(s: Loud) {}
+  `;
+  const moved = "match c { true => { take(x) } false => {} }";
+
+  it.each([
+    { position: "a match arm", body: `${moved} print(0);` },
+    {
+      position: "a match arm of a let initializer",
+      body: `let u = ${moved}; print(0);`,
+    },
+    { position: "a match arm that ends the function", body: moved },
+  ])("releases it once when the block is $position", ({ body }) => {
+    const run = (c: boolean): string[] =>
+      runEmittedJs(
+        emittedJs(`${prelude}
+          fn run(c: bool) { let x = Loud { id: 1 }; ${body} }
+          fn main() { run(${c}); }
+        `),
+      );
+
+    expect(run(true).filter((line) => line === "1")).toEqual(["1"]);
+    expect(run(false).filter((line) => line === "1")).toEqual(["1"]);
+  });
+});
+
 describe("partial moves by destructuring a struct", (): void => {
   it("disposes the fields a struct pattern does not bind, once, along with the bound ones", (): void => {
     const js = emittedJs(`
@@ -3702,7 +3963,7 @@ describe("partial moves by destructuring a struct", (): void => {
       }
     `);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot use `p.a.value`: `p.a` was moved out",
+      "use of partially moved value `p`: `p.a` was moved out",
     ]);
   });
 

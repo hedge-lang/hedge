@@ -272,7 +272,9 @@ function spreadFields(
   let { type } = expression;
   const coercion = builder.facts.unsizeCoercions.get(expression.tokenId);
   if (coercion !== undefined) type = coercion.sourceType;
-  assert(type.kind === "StructType", "Expected a spread to build a struct");
+  // A spread building anything but a struct is unsupported and only warned
+  // about, so it contributes no fields.
+  if (type.kind !== "StructType") return [];
   const decl = builder.structs.get(type.name);
   assert(decl !== undefined, "Expected the declaration of a spread struct");
   if (decl.body.kind !== "NamedFields") return [];
@@ -327,8 +329,12 @@ function lowerReceiver(
   builder: Builder,
   expression: Semantics.MethodCallExpression,
 ): { readonly operands: Operand[]; readonly owner: string } {
-  assert(isSome(expression.receiverKind), "Expected a resolved method");
-  const receiverKind = expression.receiverKind.value;
+  // A call left unresolved by an error is a borrow, so the rest of the function
+  // is still checked without a move error following from that one.
+  let receiverKind = { byRef: true, mutable: false };
+  if (isSome(expression.receiverKind)) {
+    receiverKind = expression.receiverKind.value;
+  }
   const receiver = lowerPlace(builder, expression.receiver);
   const base = throughReferences(receiver, expression.receiver.type);
   const owner = describeType(base.type);

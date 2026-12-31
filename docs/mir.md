@@ -12,11 +12,13 @@ what it is meant to decide. This page describes what is built and how to read it
 | Builder (`mir/build.ts`)                | Built                                 |
 | Textual form (`mir/dump.ts`)            | Built                                 |
 | Structural verifier (`mir/verify.ts`)   | Built                                 |
-| Move checking on the MIR                | Not built; `ownership/` still does it |
+| Move checking (`move-analysis.ts`)      | Built                                 |
 | Borrow checking on the MIR              | Not built; `ownership/` still does it |
 | Drop plan consumed by the JSIM lowering | Not built                             |
 
-`compile()` does not build the MIR yet. Only tests do.
+`compile()` builds the MIR and checks moves on it, in every function that
+analyzed without errors. Drop placement and borrow checking still walk the typed
+AST.
 
 ## Bodies, locals and blocks
 
@@ -226,6 +228,15 @@ something already read, the earlier value is first saved in a temporary.
 `verifyBody` rejects a body that names a block or a local that does not exist, or
 that uses a local after its scope has ended. It does not check that a local is
 assigned before it is read; that belongs to move analysis.
+
+## Move checking
+
+`ownership/move-analysis.ts` runs a forward dataflow over each body. For every
+named local it records whether the value is held, unset, moved, or moved in part,
+and which paths agree on that. A use of anything but a held value is reported
+once. `ownership/move-limits.ts` holds the places a value may not be moved out
+of: behind a reference, out of a type with a `Drop` impl, out of a `mut` binding
+and out of an indexed element.
 
 ## Printing a body
 

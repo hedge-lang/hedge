@@ -8,11 +8,11 @@ import {
   buildControlFlowGraph,
   declarationsOf,
 } from "../ownership/control-flow-graph.js";
-import { analyzeOwnership } from "../ownership/move-check.js";
+import { analyzeOwnership } from "../ownership/drop-placement.js";
 import type {
   ConditionalDrop,
   FunctionOwnership,
-} from "../ownership/move-check.js";
+} from "../ownership/drop-placement.js";
 import { parse } from "../parser/parser.js";
 import { analyze } from "../semantics/analyzer.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -1194,7 +1194,7 @@ describe("scope-end drop", () => {
 });
 
 /**
- * `attributeConditionalMoves` (move-check.ts) resolves every conditional
+ * `attributeConditionalMoves` (drop-placement.ts) resolves every conditional
  * move a loop-free program can express via static duplication, so
  * `FunctionOwnership.conditionalDrops` is never actually populated by real
  * analysis today -- the drop-flag codegen path it feeds
@@ -1203,8 +1203,8 @@ describe("scope-end drop", () => {
  * describe block tests it directly instead: `toJsim` takes its ownership
  * map as a plain parameter, so a synthetic `FunctionOwnership` with a
  * hand-built `conditionalDrops` entry can drive the real codegen without
- * needing move-check.ts to ever actually produce one. This pins the
- * contract between move-check.ts's output shape and JSIM's consumption
+ * needing drop-placement.ts to ever actually produce one. This pins the
+ * contract between drop-placement.ts's output shape and JSIM's consumption
  * of it, so it doesn't silently break before ROADMAP Slice 6 (loops) makes
  * the path reachable for real.
  */

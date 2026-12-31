@@ -14,7 +14,7 @@ import {
 import { createJsimContext } from "./context.js";
 import { collectMethodOwners } from "../semantics/walk.js";
 import type { SemanticFacts } from "../semantics/facts.js";
-import type { FunctionOwnership } from "../ownership/move-check.js";
+import type { FunctionOwnership } from "../ownership/drop-placement.js";
 import { isSome } from "../option.js";
 import type { Token } from "../lexer/token.js";
 import { isPreludeToken } from "../lexer/synthetic-span.js";

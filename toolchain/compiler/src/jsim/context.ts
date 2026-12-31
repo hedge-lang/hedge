@@ -8,7 +8,7 @@ import type {
   ConditionalDrop,
   FunctionOwnership,
   PartialDrop,
-} from "../ownership/move-check.js";
+} from "../ownership/drop-placement.js";
 import type {
   BindingId,
   Declaration,
@@ -59,7 +59,7 @@ export interface JsimContext {
   readonly partialDrops: ReadonlyMap<BindingId, PartialDrop>[];
   /**
    * Per-function stack of that function's own statically-resolved
-   * conditional moves (see `move-check.ts`'s `attributeConditionalMoves`).
+   * conditional moves (see `drop-placement.ts`'s `attributeConditionalMoves`).
    * Looked up by the `if` expression's own tokenId at `jsimIfStatement`.
    */
   readonly branchDrops: (readonly BranchDrop[])[];

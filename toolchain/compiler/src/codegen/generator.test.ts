@@ -4,7 +4,7 @@ import { assert } from "../assert.js";
 
 import { tokenize } from "../lexer/lexer.js";
 import { toJsim } from "../jsim/jsim.js";
-import { analyzeOwnership } from "../ownership/move-check.js";
+import { analyzeOwnership } from "../ownership/drop-placement.js";
 import { isSome, none } from "../option.js";
 import { parse } from "../parser/parser.js";
 import { analyze } from "../semantics/analyzer.js";

@@ -14,7 +14,7 @@ import { jsimFieldAccess } from "./nodes.js";
 import type { JsimContext } from "./context.js";
 import type { Span } from "../span.js";
 import type { DowncastForm } from "../semantics/facts.js";
-import type { ConditionalDrop } from "../ownership/move-check.js";
+import type { ConditionalDrop } from "../ownership/drop-placement.js";
 import {
   type Declaration,
   declarationsOf,
@@ -216,7 +216,7 @@ export function dropFlagClearStatement(
  * itself what would clear the flag this call reads (e.g. a nested
  * conditional move inside it), the guard fires before the clear ever has a
  * chance to happen -- a real correctness bug, not just an ordering nuance.
- * It's currently unreachable: `move-check.ts`'s `attributeConditionalMoves`
+ * It's currently unreachable: `drop-placement.ts`'s `attributeConditionalMoves`
  * resolves every conditional move a loop-free program can express via
  * static duplication before it ever reaches `ConditionalDrop`/this
  * function, regardless of how deeply the move is nested or confined
@@ -310,7 +310,7 @@ export function mismatchedReceiverCleanup(
 
 /**
  * `using <shadow> = <original>;` declarations for every declaration a
- * static duplication (`move-check.ts`'s `attributeConditionalMoves`)
+ * static duplication (`drop-placement.ts`'s `attributeConditionalMoves`)
  * attributed to `branch` of the `if` expression `ifTokenId` names.
  * Prepended to the front of the branch's own statement list (see
  * `jsimIfStatement`) rather than emitted as an explicit dispose call at the
@@ -352,4 +352,24 @@ export function branchAttributedDropDeclarations(
       ),
       dispose: true,
     }));
+}
+
+/**
+ * The flags of values the last expression of a block moves, cleared ahead of
+ * it since nothing runs after. One that forks is left alone: clearing ahead of
+ * it would also clear the flag on the paths that keep the value.
+ */
+export function trailingMoveClears(
+  ctx: JsimContext,
+  trailing: Semantics.Expression,
+): JSIM.Statement[] {
+  const forks =
+    trailing.kind === "IfExpression" ||
+    trailing.kind === "MatchExpression" ||
+    trailing.kind === "Block" ||
+    trailing.kind === "BinaryExpression";
+  if (forks) return [];
+  return allConditionalDrops(ctx)
+    .filter((c) => c.moveStatementTokenId === trailing.tokenId)
+    .map((c) => dropFlagClearStatement(ctx, c.declaration));
 }

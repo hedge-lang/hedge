@@ -1617,7 +1617,7 @@ describe("execution tests", (): void => {
 
     it("rejects a fixed-size array argument whose length does not match the declared element-type parameter", (): void => {
       const result = compileHedgeCode(
-        `fn f<T>(x: [T; 3]) -> T { x[0] } fn main() { print(f([1, 2])); }`,
+        `fn f<T>(x: [T; 3]) -> [T; 3] { x } fn main() { f([1, 2]); }`,
       );
       const errors = result.diagnostics.filter((d) => d.severity === "error");
       expect(errors).toHaveLength(1);

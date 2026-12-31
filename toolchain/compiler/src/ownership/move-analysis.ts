@@ -359,13 +359,21 @@ function join(
     return true;
   }
   let changed = false;
-  for (const local of new Set([...known.keys(), ...from.keys()])) {
+  const merge = (local: number): void => {
     const before = known.get(local);
-    const after = either(before, from.get(local));
-    if (isSameGone(before, after)) continue;
+    const reaching = from.get(local);
+    if (before === reaching) return;
+    const after = either(before, reaching);
+    if (isSameGone(before, after)) return;
     known.set(local, after);
     changed = true;
-  }
+  };
+  known.forEach((_, local) => {
+    merge(local);
+  });
+  from.forEach((_, local) => {
+    if (!known.has(local)) merge(local);
+  });
   return changed;
 }
 
@@ -389,25 +397,64 @@ function atEntry(body: Body): State {
   return state;
 }
 
+/** Each reachable block ahead of those it leads to, loops aside, so that a
+ * join is complete before it is passed on. */
+function flowOrder(body: Body): readonly number[] {
+  const seen = new Set<number>();
+  const finished: number[] = [];
+  const pending = [{ at: 0, leaving: false }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { at, leaving } = next;
+    const block = body.blocks[at];
+    if (leaving) finished.push(at);
+    if (leaving || block === undefined || seen.has(at)) continue;
+    seen.add(at);
+    pending.push({ at, leaving: true });
+    for (const edge of edges(block.terminator)) {
+      pending.push({ at: edge.target.index, leaving: false });
+    }
+  }
+  return finished.reverse();
+}
+
+/** Carries the state leaving a block to each block it leads to, naming those
+ * whose entry that changed. */
+function propagate(
+  flow: Flow,
+  block: BasicBlock,
+  entries: Map<number, State>,
+): readonly number[] {
+  run(flow, block);
+  const changed: number[] = [];
+  for (const edge of edges(block.terminator)) {
+    let reaching = flow.state;
+    const written = writtenOn(block.terminator, edge);
+    if (isSome(written)) {
+      reaching = new Map(reaching);
+      store(reaching, written.value);
+    }
+    const { index } = edge.target;
+    if (join(entries, index, reaching)) changed.push(index);
+  }
+  return changed;
+}
+
 /** The state on entry to each reachable block. */
 function stateOnEntry(
   body: Body,
   hasDropImpl: HasDropImpl,
 ): ReadonlyMap<number, State> {
   const entries = new Map<number, State>([[0, atEntry(body)]]);
-  const pending = [0];
-  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
-    const block = body.blocks[at];
-    if (block === undefined) continue;
-    const state = new Map(entries.get(at));
-    const report = (): void => undefined;
-    run({ body, state, hasDropImpl, report }, block);
-    for (const edge of edges(block.terminator)) {
-      const reaching = new Map(state);
-      const written = writtenOn(block.terminator, edge);
-      if (isSome(written)) store(reaching, written.value);
-      const { index } = edge.target;
-      if (join(entries, index, reaching)) pending.push(index);
+  const order = flowOrder(body);
+  const report = (): void => undefined;
+  const pending = new Set([0]);
+  while (pending.size > 0) {
+    for (const at of order) {
+      const block = body.blocks[at];
+      if (!pending.delete(at) || block === undefined) continue;
+      const state = new Map(entries.get(at));
+      const flow = { body, state, hasDropImpl, report };
+      for (const next of propagate(flow, block, entries)) pending.add(next);
     }
   }
   return entries;
