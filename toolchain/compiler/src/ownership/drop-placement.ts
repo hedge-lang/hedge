@@ -877,6 +877,7 @@ function walkExpression(
       walkExpression(ctx, expression.right, state, bindings);
       return;
     case "UnaryExpression":
+    case "DereferenceExpression":
       walkExpression(ctx, expression.operand, state, bindings);
       return;
     case "ReferenceExpression":
@@ -885,25 +886,9 @@ function walkExpression(
       // use-not-move treatment above.
       walkNonMovingPlace(ctx, expression.operand, state, bindings);
       return;
-    case "DereferenceExpression":
-      walkExpression(ctx, expression.operand, state, bindings);
+    case "MethodCallExpression":
+      walkMethodCall(ctx, expression, state, bindings);
       return;
-    case "MethodCallExpression": {
-      // A `self` (by-value) receiver moves the place it names, exactly like
-      // passing it to a function; a `&self`/`&mut self` receiver only borrows
-      // it.
-      const byValueReceiver =
-        isSome(expression.receiverKind) && !expression.receiverKind.value.byRef;
-      if (byValueReceiver) {
-        walkExpression(ctx, expression.receiver, state, bindings);
-      } else {
-        walkNonMovingPlace(ctx, expression.receiver, state, bindings);
-      }
-      for (const argument of expression.arguments) {
-        walkExpression(ctx, argument, state, bindings);
-      }
-      return;
-    }
     case "IndexExpression":
       walkNonMovingPlace(ctx, expression.object, state, bindings);
       walkExpression(ctx, expression.index, state, bindings);
@@ -953,6 +938,26 @@ function walkExpression(
         expression,
         `Unexpected expression: ${JSON.stringify(expression)}`,
       );
+  }
+}
+
+// A `self` (by-value) receiver moves the place it names, exactly like passing
+// it to a function; a `&self`/`&mut self` receiver only borrows it.
+function walkMethodCall(
+  ctx: Ctx,
+  expression: Semantics.MethodCallExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  const byValueReceiver =
+    isSome(expression.receiverKind) && !expression.receiverKind.value.byRef;
+  if (byValueReceiver) {
+    walkExpression(ctx, expression.receiver, state, bindings);
+  } else {
+    walkNonMovingPlace(ctx, expression.receiver, state, bindings);
+  }
+  for (const argument of expression.arguments) {
+    walkExpression(ctx, argument, state, bindings);
   }
 }
 
