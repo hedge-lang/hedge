@@ -1,0 +1,47 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+struct Triple(Loud, Loud, Loud);
+struct Outer { inner: Pair, last: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn take(x: Loud) {}
+
+fn rest(Pair { a, .. }: Pair) {
+  print(100); print(",");
+}
+
+fn wildcard(Pair { a: _, b }: Pair) {
+  print(200); print(",");
+}
+
+fn bound_and_moved(Pair { a, .. }: Pair) {
+  take(a);
+  print(300); print(",");
+}
+
+fn positions(Triple(_, m, _): Triple) {
+  print(400); print(",");
+}
+
+fn array([first, ..]: [Loud; 3]) {
+  print(500); print(",");
+}
+
+fn nested(Outer { inner: Pair { b, .. }, .. }: Outer) {
+  print(600); print(",");
+}
+
+fn main() {
+  rest(Pair { a: loud(1), b: loud(2) });
+  wildcard(Pair { a: loud(3), b: loud(4) });
+  bound_and_moved(Pair { a: loud(5), b: loud(6) });
+  positions(Triple(loud(7), loud(8), loud(9)));
+  array([loud(10), loud(11), loud(12)]);
+  nested(Outer { inner: Pair { a: loud(13), b: loud(14) }, last: loud(15) });
+}
