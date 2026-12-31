@@ -530,6 +530,7 @@ export interface ArraySliceViewExpression {
   readonly source: Expression;
   readonly start: number;
   readonly length: number;
+  readonly sourceLength: number;
 }
 
 /**

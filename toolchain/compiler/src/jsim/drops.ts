@@ -352,30 +352,118 @@ export function releaseStatements(
 export function patternTakes(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
+  whole: Semantics.Pattern = pattern,
 ): JSIM.Statement[] {
-  return [...patternClears(ctx, pattern), ...patternReleases(ctx, pattern)];
+  return [
+    ...patternClears(ctx, pattern),
+    ...patternReleases(ctx, pattern, whole),
+  ];
 }
 
+/** What `pattern` taking its values changes: the flags of what is released
+ * through one, and the enum slots left empty. */
 export function patternClears(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
 ): JSIM.Statement[] {
-  return declarationsOf(pattern).flatMap((declaration) => {
+  const declarations = declarationsOf(pattern);
+  const flags = declarations.flatMap((declaration) => {
     const cleared = ctx.clears.get(declaration.tokenId) ?? [];
     return cleared.map(({ key }) => clearFlag(ctx, key));
   });
+  return [...flags, ...emptyings(ctx, declarations)];
 }
 
+/** Empties the slots that bindings took values from, where those are in an
+ * enum. A rest binding takes part of an array, so its slot keeps the rest of
+ * the elements. */
+function emptyings(
+  ctx: JsimContext,
+  declarations: readonly { readonly tokenId: number }[],
+): JSIM.Statement[] {
+  const inside: JSIM.Statement[] = [];
+  const views: JSIM.ArraySliceViewExpression[] = [];
+  for (const { tokenId } of declarations) {
+    if (!ctx.drops.emptied.has(tokenId)) continue;
+    const slot = ctx.boundFrom.get(tokenId);
+    assert(slot !== undefined, "Expected to know what a binding was read from");
+    if (slot.kind === "ArraySliceViewExpression") {
+      views.push(slot);
+    } else {
+      inside.push(assignment(slot, { kind: "TupleExpression", elements: [] }));
+    }
+  }
+  // An array nested in another is reached through it, so it goes first.
+  views.sort((a, b) => depthOf(b.source) - depthOf(a.source));
+  const arrays = views.map((view) => assignment(view.source, leftOutOf(view)));
+  return [...inside, ...arrays];
+}
+
+function depthOf(place: JSIM.Expression): number {
+  if (
+    place.kind === "IndexExpression" ||
+    place.kind === "FieldAccessExpression"
+  ) {
+    return 1 + depthOf(place.object);
+  }
+  return 0;
+}
+
+function positionsFrom(start: number, end: number): readonly number[] {
+  return Array.from({ length: end - start }, (_, offset) => start + offset);
+}
+
+/** A new array of the elements `view` does not cover. */
+function leftOutOf(view: JSIM.ArraySliceViewExpression): JSIM.Expression {
+  // Never the whole length: an array type can be far too long to list.
+  const end = view.start + view.length;
+  const outside = [
+    ...positionsFrom(0, view.start),
+    ...positionsFrom(end, view.sourceLength),
+  ];
+  return {
+    kind: "ArrayExpression",
+    elements: outside.map((at) => ({
+      kind: "IndexExpression",
+      object: view.source,
+      index: { kind: "NumberLiteral", value: String(at) },
+      isArrayIndex: true,
+    })),
+    numericKind: none(),
+  };
+}
+
+function assignment(
+  lhs: JSIM.Expression,
+  rhs: JSIM.Expression,
+): JSIM.AssignExpression {
+  return {
+    kind: "AssignExpression",
+    operator: "Assign",
+    lhs,
+    rhs,
+    numericKind: none(),
+    span: none(),
+  };
+}
+
+/** `whole` is the pattern `pattern` is an alternative of. A name bound by
+ * several alternatives is planned once, under only one of its declarations. */
 export function patternReleases(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
+  whole: Semantics.Pattern = pattern,
 ): JSIM.Statement[] {
+  const planned = declarationsOf(whole).filter(({ tokenId }) =>
+    ctx.drops.locals.has(tokenId),
+  );
   return declarationsOf(pattern).flatMap((declaration) => {
-    if (!ctx.drops.locals.has(declaration.tokenId)) return [];
+    const release = planned.find(({ name }) => name === declaration.name);
+    if (release === undefined) return [];
     return releaseStatements(ctx, {
       source: declaration.name,
       emitted: emittedNameForBinding(ctx, declaration),
-      tokenId: declaration.tokenId,
+      tokenId: release.tokenId,
     });
   });
 }

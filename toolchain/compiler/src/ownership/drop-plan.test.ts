@@ -633,18 +633,21 @@ describe("planning drops of values on their way into something", () => {
     {
       from: "an enum",
       source: "fn f(e: E) { match e { E::One(x) => {} E::None => {} } }",
-      expected: [["x", "Direct"]],
+      expected: [
+        ["e", "Direct"],
+        ["x", "Direct"],
+      ],
     },
     {
       from: "an enum held in a struct",
       source: "fn f(h: H) { match h { H { e: E::One(x), .. } => {} _ => {} } }",
       expected: [
-        ["h", "h.b"],
+        ["h", "h.e, h.b"],
         ["x", "Direct"],
       ],
     },
   ])(
-    "leaves out the enum when a payload is moved out of $from",
+    "releases the enum when a payload is moved out of $from",
     ({ source, expected }) => {
       expect(leftovers(enums + source)).toEqual(expected);
     },

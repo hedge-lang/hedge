@@ -1,3 +1,4 @@
+import type * as JSIM from "./ast.js";
 import type {
   SemanticFacts,
   WitnessMethod,
@@ -38,6 +39,8 @@ export interface JsimContext {
    * through an accessor cell instead of copying the value out.
    */
   readonly patternBindings: { mutRef: boolean };
+  /** What each pattern binding was last read from, by its declaring token. */
+  readonly boundFrom: Map<number, JSIM.Expression>;
   /** How each planned local is released, by where it is declared. */
   readonly drops: DropPlan;
   /** The flags to clear at each use that takes a value, by its token. */
@@ -191,6 +194,7 @@ export function createJsimContext(
     pendingNames: new Map(),
     rename: [],
     patternBindings: { mutRef: false },
+    boundFrom: new Map(),
     emittedNameByBindingId: [],
     useNameByBindingId: [],
     witnessParamNames: [],

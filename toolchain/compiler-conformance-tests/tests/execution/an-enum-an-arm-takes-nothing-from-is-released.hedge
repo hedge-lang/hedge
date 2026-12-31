@@ -1,0 +1,64 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+enum Holder { One(Loud), Other(Loud), Empty }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+fn yes() -> bool { true }
+
+fn another_arm_would_bind() {
+  let e = Holder::One(loud(1));
+  match e { Holder::Other(x) => say(10), _ => say(11) }
+  say(100);
+}
+
+fn guard_fails() {
+  let c = yes();
+  let e = Holder::One(loud(2));
+  match e { Holder::One(x) if !c => say(20), _ => say(21) }
+  say(200);
+}
+
+fn wildcard_payload() {
+  let e = Holder::One(loud(3));
+  match e { Holder::One(_) => say(30), _ => {} }
+  say(300);
+}
+
+fn if_let_misses() {
+  let e = Holder::One(loud(4));
+  if let Holder::Empty = e { say(40); } else { say(41); }
+  say(400);
+}
+
+fn unit_variant() {
+  let e = Holder::Empty;
+  match e { Holder::One(x) => say(50), _ => say(51) }
+  say(500);
+}
+
+fn through_a_reference() {
+  let e = Holder::One(loud(6));
+  match &e { Holder::One(x) => say(60), _ => {} }
+  say(600);
+}
+
+fn through_a_mutable_reference() {
+  let mut e = Holder::One(loud(7));
+  match &mut e { Holder::One(x) => say(70), _ => {} }
+  say(700);
+}
+
+fn main() {
+  another_arm_would_bind();
+  guard_fails();
+  wildcard_payload();
+  if_let_misses();
+  unit_variant();
+  through_a_reference();
+  through_a_mutable_reference();
+}

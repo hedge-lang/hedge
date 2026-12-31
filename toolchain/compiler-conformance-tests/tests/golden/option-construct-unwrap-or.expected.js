@@ -16,13 +16,15 @@ function __hedgeDisposeArray(arr) {
 }
 
 function Option$unwrap_or(self, default$1) {
+  using self$1 = self;
   let dropFlag_default = true;
   using dropGuard_default = ({ [Symbol.dispose]() { if (dropFlag_default) __hedgeDisposableOrNull(default$1)?.[Symbol.dispose](); } });
   return (() => {
-    const matchScrutinee = self;
+    const matchScrutinee = self$1;
     switch (matchScrutinee.tag) {
       case "Some": {
         const x = matchScrutinee.data[0];
+        matchScrutinee.data[0] = void 0;
         return x;
       }
       case "None": {

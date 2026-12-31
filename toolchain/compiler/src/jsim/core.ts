@@ -1477,7 +1477,7 @@ function lowerMatchArmChain(
       // only an arm whose guard passed takes anything.
       const guard = mapSome(arm.guard, (expr) => fullExpression(ctx, expr));
       const taken: JSIM.Statement[] = [
-        ...patternTakes(ctx, arm.pattern),
+        ...patternTakes(ctx, arm.pattern, arm.armPattern),
         {
           kind: "ReturnStatement",
           value: some(fullExpression(ctx, arm.body)),
@@ -1695,7 +1695,12 @@ function compileSlicePatternInto(
     // Anonymous rest (`..`) - nothing to bind.
     if (!isSome(el.name)) return (rest) => rest;
     const restLength = totalLength - beforeCount - afterCount;
-    const viewExpr = jsimArraySliceView(valueExpr, beforeCount, restLength);
+    const viewExpr = jsimArraySliceView(
+      valueExpr,
+      beforeCount,
+      restLength,
+      totalLength,
+    );
     const restMutable = el.mutable || ambientMutable;
     // Only a `&mut` rest binding's accessor cell needs a real lvalue
     // to close over (the view expression itself isn't assignable) -

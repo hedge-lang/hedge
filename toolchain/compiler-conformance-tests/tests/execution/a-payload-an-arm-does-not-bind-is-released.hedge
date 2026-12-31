@@ -1,0 +1,42 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+enum Two { Both(Loud, Loud), Named { a: Loud, b: Loud } }
+enum Outer { Wrap(Two) }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+
+fn first() {
+  let e = Two::Both(loud(1), loud(2));
+  match e { Two::Both(x, _) => say(10), _ => {} }
+  say(100);
+}
+
+fn conditional() {
+  let e = Two::Both(loud(3), loud(4));
+  if let Two::Both(_, y) = e { say(20); }
+  say(200);
+}
+
+fn by_name() {
+  let e = Two::Named { a: loud(5), b: loud(6) };
+  match e { Two::Named { a, .. } => say(30), _ => {} }
+  say(300);
+}
+
+fn nested() {
+  let e = Outer::Wrap(Two::Both(loud(7), loud(8)));
+  match e { Outer::Wrap(Two::Both(x, _)) => say(40), _ => {} }
+  say(400);
+}
+
+fn main() {
+  first();
+  conditional();
+  by_name();
+  nested();
+}
