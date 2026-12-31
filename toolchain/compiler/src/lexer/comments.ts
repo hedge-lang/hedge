@@ -150,9 +150,14 @@ export function isBlockComment(
   return ok(
     ch === "/" &&
       source.at(index + 1) === "*" &&
-      source.at(index + 2) !== "*" &&
-      source.at(index + 2) !== "!",
+      (isEmptyBlockComment(source, index) ||
+        (source.at(index + 2) !== "*" && source.at(index + 2) !== "!")),
   );
+}
+
+/** The second `*` of an empty comment also closes it, so it marks no doc. */
+function isEmptyBlockComment(source: string, index: number): boolean {
+  return source.startsWith("/**/", index);
 }
 
 /**
