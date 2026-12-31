@@ -47,6 +47,12 @@ fn through_a_reference() {
   say(600);
 }
 
+fn through_a_mutable_reference() {
+  let mut e = Holder::One(loud(7));
+  match &mut e { Holder::One(x) => say(70), _ => {} }
+  say(700);
+}
+
 fn main() {
   another_arm_would_bind();
   guard_fails();
@@ -54,4 +60,5 @@ fn main() {
   if_let_misses();
   unit_variant();
   through_a_reference();
+  through_a_mutable_reference();
 }
