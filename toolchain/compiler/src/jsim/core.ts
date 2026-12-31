@@ -23,6 +23,8 @@ import {
   peelReferences,
   readSharedBindingThroughMutRef,
   throughMutableReferenceCell,
+  isNewValuePlace,
+  namesPlace,
 } from "./types.js";
 import {
   emitFunctionParams,
@@ -37,8 +39,6 @@ import {
   recordEmittedName,
   reserveLocalName,
   withFunctionCtx,
-  redirectUses,
-  emittedNameForBinding,
 } from "./rename.js";
 import {
   type DispatchedArm,
@@ -55,6 +55,8 @@ import {
   topLevelPatternDispatch,
   truncateAtFirstUnconditionalArm,
   variantTagOf,
+  matchScrutineeOf,
+  redirectOrPatternUses,
 } from "./patterns.js";
 import {
   findExpressionEndTokenId,
@@ -72,9 +74,9 @@ import {
   compoundAssignMethodName,
   eitherOperandTraitDispatched,
   isTraitDispatchOperandType,
-  orderingTagsFor,
   traitDispatchCall,
   unaryTraitDispatchCall,
+  orderingResult,
 } from "./operators.js";
 import {
   ENUM_PAYLOAD_DISPOSABLE_FIELDS,
@@ -88,7 +90,6 @@ import {
   jsimFieldAccess,
   jsimIntLiteral,
   makeSpread,
-  tagComparison,
   variantTagCondition,
   withDefenseInDepthThrow,
   withRefutablePatternThrow,
@@ -98,30 +99,28 @@ import {
   mismatchedReceiverCleanup,
   paramReleases,
   patternTakes,
+  patternClears,
+  patternReleases,
   releasedByDeclaration,
   releaseStatements,
+  discardRelease,
+  held,
+  holding,
+  holdingStatements,
   replacement,
+  holdingOperands,
+  operand,
+  unnamedReleases,
+  scrutineeReleases,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
-import { declarationsOf } from "../ownership/control-flow-graph.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type { MethodTarget, UnsizeCoercion } from "../semantics/facts.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
-
-/** Releases what is planned for a new value held in the temporary `name`.
- * They declare the flags that the pattern's bindings clear, so lower them
- * before the pattern. `tokenId` is the one the plan records the value by. */
-function unnamedReleases(
-  ctx: JsimContext,
-  name: string,
-  tokenId: number,
-): JSIM.LetStatement[] {
-  return releaseStatements(ctx, { source: name, emitted: name, tokenId });
-}
 
 /**
  * `let Wrapper::Only(x) = w;` - evaluates the initializer once into a
@@ -136,7 +135,7 @@ function lowerDestructuringLetStatement(
   statement: Semantics.LetStatement,
 ): JSIM.Statement[] {
   const value = mapSome(statement.initializer, (expr) =>
-    parseExpression(ctx, expr),
+    fullExpression(ctx, expr),
   );
   assert(isSome(value), "A destructuring let must have an initializer");
   const tempName = reserveLocalName(ctx, "letDestructure");
@@ -179,12 +178,21 @@ function lowerDestructuringLetStatement(
   ctx.patternBindings.mutRef = false;
   const bound = withRefutablePatternThrow(continuation([]));
   const left = unnamedReleases(ctx, tempName, statement.pattern.tokenId);
+  const matched = [tempDecl, ...predecls, ...bound];
+  const planned = ctx.drops.locals.get(statement.pattern.tokenId);
+  if (planned?.endsWithStatement !== true) {
+    return [...matched, ...left, ...patternTakes(ctx, statement.pattern)];
+  }
+  if (left.length === 0) {
+    return [...matched, ...patternTakes(ctx, statement.pattern)];
+  }
+  // What is left of a new value is released here, in a block of its own, once
+  // the names that took the rest are protected.
+  const clears = patternClears(ctx, statement.pattern);
   return [
-    tempDecl,
-    ...predecls,
-    ...bound,
-    ...left,
-    ...patternTakes(ctx, statement.pattern),
+    ...matched,
+    ...patternReleases(ctx, statement.pattern),
+    { kind: "BlockStatement", body: [...left, ...clears] },
   ];
 }
 
@@ -192,7 +200,17 @@ function lowerStatements(
   ctx: JsimContext,
   statements: readonly Semantics.Statement[],
 ): JSIM.Statement[] {
-  return statements.flatMap((statement) => parseStatement(ctx, statement));
+  return statements.flatMap((statement) => {
+    const lower = (): JSIM.Statement[] => parseStatement(ctx, statement);
+    // A declaration keeps its names, so it gets no block of its own.
+    if (statement.kind === "LetStatement") {
+      const { tokenId } = statement.pattern;
+      return holdingStatements(ctx, { tokenId, lasting: true }, lower);
+    }
+    if (statement.kind !== "ExpressionStatement") return lower();
+    const { tokenId } = statement.expression;
+    return holdingStatements(ctx, { tokenId, lasting: false }, lower);
+  });
 }
 
 function parseCallee(
@@ -289,7 +307,7 @@ function parseFunctionBody(
     if (isSome(declaredReturnType)) {
       statements.push(...jsimTailStatements(ctx, trailing));
     } else {
-      statements.push(parseExpression(ctx, trailing));
+      statements.push(fullExpression(ctx, trailing));
     }
   }
 
@@ -309,56 +327,76 @@ function parseFunctionBody(
   };
 }
 
+/** A `let` of a plain name, or of `_`. */
+function lowerSimpleLetStatement(
+  ctx: JsimContext,
+  statement: Semantics.LetStatement,
+): JSIM.Statement[] {
+  // Evaluate the initializer BEFORE binding the name so that
+  // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
+  const value = mapSome(statement.initializer, (expr) =>
+    readSharedBindingThroughMutRef(
+      statement.pattern,
+      expr,
+      fullExpression(ctx, expr),
+    ),
+  );
+  const identity = simpleBindingIdentity(statement.pattern);
+  // `_` keeps nothing, so a new value bound to it is a discarded one.
+  if (
+    statement.pattern.kind === "WildcardPattern" &&
+    isSome(value) &&
+    ctx.drops.locals.has(identity.tokenId)
+  ) {
+    return [discardRelease(ctx, identity.tokenId, value.value)];
+  }
+  const mutable = simpleBindingMutable(statement.pattern);
+  const name = bindLocalName(ctx, identity.text);
+  recordEmittedName(ctx, identity.tokenId, name);
+  const planned = ctx.drops.locals.get(identity.tokenId);
+  const dispose = releasedByDeclaration(planned);
+  return [
+    {
+      kind: "LetStatement",
+      name,
+      mutable,
+      value,
+      docComment: toDocComment(statement.attributes),
+      span: resolveSpan(
+        ctx.tokens,
+        statement.tokenId,
+        findStatementEndTokenId(ctx.tokens, statement.tokenId),
+      ),
+      dispose,
+    },
+    ...(dispose
+      ? []
+      : releaseStatements(ctx, {
+          source: identity.text,
+          emitted: name,
+          tokenId: identity.tokenId,
+          late: !isSome(statement.initializer),
+        })),
+  ];
+}
+
 // eslint-disable-next-line complexity -- Routing function
 export function parseStatement(
   ctx: JsimContext,
   statement: Semantics.Statement,
 ): JSIM.Statement[] {
   switch (statement.kind) {
-    case "LetStatement": {
+    case "LetStatement":
       if (!isSimpleBindingPattern(statement.pattern)) {
         return lowerDestructuringLetStatement(ctx, statement);
       }
-      // Evaluate the initializer BEFORE binding the name so that
-      // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
-      const value = mapSome(statement.initializer, (expr) =>
-        readSharedBindingThroughMutRef(
-          statement.pattern,
-          expr,
-          parseExpression(ctx, expr),
-        ),
-      );
-      const identity = simpleBindingIdentity(statement.pattern);
-      const mutable = simpleBindingMutable(statement.pattern);
-      const name = bindLocalName(ctx, identity.text);
-      recordEmittedName(ctx, identity.tokenId, name);
-      const planned = ctx.drops.locals.get(identity.tokenId);
-      const dispose = releasedByDeclaration(planned);
-      return [
-        {
-          kind: "LetStatement",
-          name,
-          mutable,
-          value,
-          docComment: toDocComment(statement.attributes),
-          span: resolveSpan(
-            ctx.tokens,
-            statement.tokenId,
-            findStatementEndTokenId(ctx.tokens, statement.tokenId),
-          ),
-          dispose,
-        },
-        ...(dispose
-          ? []
-          : releaseStatements(ctx, {
-              source: identity.text,
-              emitted: name,
-              tokenId: identity.tokenId,
-              late: !isSome(statement.initializer),
-            })),
-      ];
-    }
+      return lowerSimpleLetStatement(ctx, statement);
     case "ExpressionStatement":
+      if (ctx.drops.locals.has(statement.expression.tokenId)) {
+        const { expression } = statement;
+        const value = parseExpression(ctx, expression);
+        return [discardRelease(ctx, expression.tokenId, value)];
+      }
       if (statement.expression.kind === "Block") {
         return [jsimBlockStatement(ctx, statement.expression)];
       }
@@ -438,19 +476,31 @@ function jsimIfExpressionAsStatement(
   return jsimIfStatement(ctx, ifExpr);
 }
 
-function namesPlace(expression: Semantics.Expression): boolean {
-  return (
-    expression.kind === "PathExpression" ||
-    expression.kind === "FieldAccessExpression" ||
-    expression.kind === "IndexExpression"
+function operandList(
+  ctx: JsimContext,
+  key: number,
+  expressions: readonly Semantics.Expression[],
+): JSIM.Expression[] {
+  return expressions.map((each, index) =>
+    operand(ctx, { key, index }, parseExpression(ctx, each)),
   );
+}
+
+/** An expression that stands alone, so what it holds is released with it. */
+function fullExpression(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): JSIM.Expression {
+  return holding(ctx, () => parseExpression(ctx, expression));
 }
 
 export function parseExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const value = deferClears(lowerExpression(ctx, expression));
+  const lower = (): JSIM.Expression =>
+    deferClears(lowerExpression(ctx, expression));
+  const value = holdingOperands(ctx, expression, lower);
   // A method call or an operator shares its token with its first operand, and
   // only the operand is where the value is taken.
   const cleared = ctx.clears.get(expression.tokenId);
@@ -573,7 +623,7 @@ function parseExpressionDispatch(
         return jsimEnumTupleVariantConstruction(
           ctx,
           expression.callee.path.segments,
-          expression.arguments,
+          expression,
         );
       }
       // A tuple struct constructor call - checked on the *callee's* type,
@@ -594,7 +644,7 @@ function parseExpressionDispatch(
         kind: "CallExpression",
         callee: parseCallee(ctx, expression),
         arguments: [
-          ...expression.arguments.map((arg) => parseExpression(ctx, arg)),
+          ...operandList(ctx, expression.tokenId, expression.arguments),
           ...witnessArguments(ctx, expression.tokenId),
         ],
       };
@@ -665,23 +715,31 @@ function selfArgument(
   ctx: JsimContext,
   call: Semantics.MethodCallExpression,
 ): JSIM.Expression {
-  const receiver = parseExpression(ctx, call.receiver);
+  const lowered = parseExpression(ctx, call.receiver);
+  const receiver = held(ctx, call.method.tokenId, lowered);
   const wantsMutCell =
     isSome(call.receiverKind) &&
     call.receiverKind.value.byRef &&
     call.receiverKind.value.mutable &&
     call.receiver.type.kind !== "ReferenceType";
-  return wantsMutCell
-    ? { kind: "RefCellExpression", place: receiver }
-    : receiver;
+  if (!wantsMutCell) {
+    return operand(ctx, { key: call.method.tokenId, index: 0 }, receiver);
+  }
+  // A new value has nowhere to be written back to, so the cell holds it.
+  if (isNewValuePlace(call.receiver)) {
+    return { kind: "ValueCellExpression", value: receiver };
+  }
+  return { kind: "RefCellExpression", place: receiver };
 }
 
 function jsimMethodCallExpression(
   ctx: JsimContext,
   methodCallExpression: Semantics.MethodCallExpression,
 ): JSIM.Expression {
-  const loweredArgs = methodCallExpression.arguments.map((arg) =>
-    parseExpression(ctx, arg),
+  const key = methodCallExpression.method.tokenId;
+  // The receiver is the first operand.
+  const loweredArgs = methodCallExpression.arguments.map((arg, at) =>
+    operand(ctx, { key, index: at + 1 }, parseExpression(ctx, arg)),
   );
   const target = ctx.facts.methodTargets.get(
     methodCallExpression.method.tokenId,
@@ -727,7 +785,11 @@ function jsimMethodCallExpression(
   // No resolved target - keep the plain JS method call.
   return {
     kind: "MethodCallExpression",
-    receiver: parseExpression(ctx, methodCallExpression.receiver),
+    receiver: held(
+      ctx,
+      methodCallExpression.method.tokenId,
+      parseExpression(ctx, methodCallExpression.receiver),
+    ),
     method: methodCallExpression.method.text,
     arguments: loweredArgs,
   };
@@ -881,7 +943,7 @@ function jsimBranchBody(
     if (isSome(block.trailingExpression)) {
       stmts.push({
         kind: "ReturnStatement",
-        value: some(parseExpression(ctx, block.trailingExpression.value)),
+        value: some(fullExpression(ctx, block.trailingExpression.value)),
       });
     }
     return stmts;
@@ -905,7 +967,7 @@ function jsimIfStatement(
   if (ifExpr.condition.kind === "LetExpression") {
     return jsimIfLetStatement(ctx, ifExpr, ifExpr.condition);
   }
-  const condition = parseExpression(ctx, ifExpr.condition);
+  const condition = fullExpression(ctx, ifExpr.condition);
   const thenBranch = jsimBranchBody(ctx, ifExpr.thenBranch);
   return [
     {
@@ -996,7 +1058,11 @@ function jsimIfLetStatement(
       type: none(),
     };
 
-    const left = unnamedReleases(ctx, scrutineeName, letExpr.scrutinee.tokenId);
+    const left = scrutineeReleases(
+      ctx,
+      scrutineeName,
+      letExpr.scrutinee.tokenId,
+    );
     const compiled = jsimIfLetThenBranch(
       ctx,
       ifExpr,
@@ -1051,14 +1117,19 @@ function jsimTailStatements(
 ): JSIM.Statement[] {
   if (expr.kind === "IfExpression") return jsimIfStatement(ctx, expr);
   if (expr.kind === "Block") return jsimBranchBody(ctx, expr);
-  return [{ kind: "ReturnStatement", value: some(parseExpression(ctx, expr)) }];
+  return [{ kind: "ReturnStatement", value: some(fullExpression(ctx, expr)) }];
 }
 
 function jsimIndexExpression(
   ctx: JsimContext,
   indexExpression: Semantics.IndexExpression,
 ): JSIM.Expression {
-  const object = parseExpression(ctx, indexExpression.object);
+  const { index } = indexExpression;
+  const object = held(
+    ctx,
+    index.tokenId,
+    parseExpression(ctx, indexExpression.object),
+  );
   // Indexing reaches through a borrow automatically (spec 0005), mirroring
   // field access.
   return {
@@ -1100,8 +1171,10 @@ function jsimArrayExpression(
   );
   return {
     kind: "ArrayExpression",
-    elements: arrayExpression.elements.map((elem) =>
-      parseExpression(ctx, elem),
+    elements: operandList(
+      ctx,
+      arrayExpression.tokenId,
+      arrayExpression.elements,
     ),
     numericKind: arrayElementNumericKind(arrayExpression.type.elementType),
   };
@@ -1143,7 +1216,12 @@ function jsimStructExpression(
     .filter(isSome)
     .map((b) => parseExpression(ctx, b.value))
     .map(makeSpread);
-  const ownFields = [...spreads, ...fields.map((f) => makeStructField(ctx, f))];
+  const ownFields = [
+    ...spreads,
+    ...fields.map((f, index) => {
+      return makeStructField(ctx, f, { key: tokenId, index });
+    }),
+  ];
   const disposableFields = nonCopyFieldNames(fields);
   if (path.segments.length === 2 && type.kind === "EnumType") {
     const variantName = path.segments[1];
@@ -1174,11 +1252,11 @@ function jsimStructExpression(
 function jsimEnumTupleVariantConstruction(
   ctx: JsimContext,
   segments: readonly string[],
-  args: readonly Semantics.Expression[],
+  { arguments: args, tokenId }: Semantics.CallExpression,
 ): JSIM.Expression {
   return jsimEnumPayloadVariant(
     segments,
-    args.map((arg) => parseExpression(ctx, arg)),
+    operandList(ctx, tokenId, args),
     args.some((arg) => arg.type.kind !== "ReferenceType"),
   );
 }
@@ -1197,7 +1275,9 @@ function jsimTupleStructConstruction(
     fields: args.map((arg, i): JSIM.StructField => ({
       kind: "StructField",
       name: String(i),
-      value: some(parseExpression(ctx, arg)),
+      value: some(
+        operand(ctx, { key: tokenId, index: i }, parseExpression(ctx, arg)),
+      ),
     })),
     disposableFields: args
       .map((arg, i) => ({ arg, name: String(i) }))
@@ -1220,21 +1300,6 @@ function jsimMatchExpression(
       body: jsimMatchBody(ctx, matchExpr),
     },
     arguments: [],
-  };
-}
-
-/** How a pattern reads a scrutinee held in the local `ident`: a `&mut` one is
- * an accessor cell, so its place is behind `.v`, except that a `&mut dyn` one
- * is the trait object's own box. */
-function matchScrutineeOf(
-  ident: JSIM.Expression,
-  type: Semantics.Type,
-): MatchScrutinee {
-  const bindsMutRef =
-    isMutableReferenceType(type) && peelReferences(type).kind !== "DynType";
-  return {
-    expr: bindsMutRef ? jsimFieldAccess(ident, "v") : ident,
-    bindsMutRef,
   };
 }
 
@@ -1266,7 +1331,7 @@ function jsimMatchBody(
     };
     const scrutineeType = matchExpr.scrutinee.type;
     const scrutinee = matchScrutineeOf(scrutineeIdent, scrutineeType);
-    const left = unnamedReleases(
+    const left = scrutineeReleases(
       ctx,
       scrutineeName,
       matchExpr.scrutinee.tokenId,
@@ -1410,12 +1475,12 @@ function lowerMatchArmChain(
       redirectOrPatternUses(ctx, arm);
       // Lowered in source order: the guard reads what the pattern bound, and
       // only an arm whose guard passed takes anything.
-      const guard = mapSome(arm.guard, (expr) => parseExpression(ctx, expr));
+      const guard = mapSome(arm.guard, (expr) => fullExpression(ctx, expr));
       const taken: JSIM.Statement[] = [
         ...patternTakes(ctx, arm.pattern),
         {
           kind: "ReturnStatement",
-          value: some(parseExpression(ctx, arm.body)),
+          value: some(fullExpression(ctx, arm.body)),
         },
       ];
       const rest: JSIM.Statement[] = isSome(guard)
@@ -1434,19 +1499,6 @@ function lowerMatchArmChain(
     }
   }
   return stmts;
-}
-
-/** A name bound by several alternatives has one declaration in each, and uses
- * are recorded against only one of them, so every declaration of the name has
- * to read whatever the emitted alternative bound. */
-function redirectOrPatternUses(ctx: JsimContext, arm: DispatchedArm): void {
-  if (arm.armPattern.kind !== "OrPattern") return;
-  const bound = declarationsOf(arm.pattern);
-  for (const declaration of declarationsOf(arm.armPattern)) {
-    const emitted = bound.find(({ name }) => name === declaration.name);
-    if (emitted === undefined) continue;
-    redirectUses(ctx, declaration.id, emittedNameForBinding(ctx, emitted));
-  }
 }
 
 function compileRangePatternInto(
@@ -1887,11 +1939,13 @@ function literalPatternExpression(
 function makeStructField(
   ctx: JsimContext,
   field: Semantics.FieldInit,
+  at: { key: number; index: number },
 ): JSIM.StructField {
+  const value = parseExpression(ctx, field.value);
   return {
     kind: "StructField",
     name: field.name.text,
-    value: some(parseExpression(ctx, field.value)),
+    value: some(operand(ctx, at, value)),
   };
 }
 
@@ -1949,13 +2003,21 @@ function shiftAmount(
   );
 }
 
+/** A comparison only borrows its operands, so a new value is held. */
+function comparisonOperand(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): JSIM.Expression {
+  return held(ctx, expression.tokenId, parseExpression(ctx, expression));
+}
+
 function parseTraitEqualityComparison(
   ctx: JsimContext,
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const left = comparisonOperand(ctx, binExp.left);
+  const right = comparisonOperand(ctx, binExp.right);
   const call = traitDispatchCall(
     ctx,
     target,
@@ -1980,8 +2042,8 @@ function parseTraitOrderingComparison(
   binExp: Semantics.BinaryExpression,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const left = comparisonOperand(ctx, binExp.left);
+  const right = comparisonOperand(ctx, binExp.right);
   const call = traitDispatchCall(
     ctx,
     target,
@@ -1990,32 +2052,7 @@ function parseTraitOrderingComparison(
     right,
     binExp.tokenId,
   );
-  const tags = orderingTagsFor(binExp.operator);
-  if (tags.length === 1) {
-    return tagComparison(ctx, call, tags, binExp.tokenId);
-  }
-  const ordName = reserveLocalName(ctx, "ord");
-  return {
-    kind: "CallExpression",
-    callee: {
-      kind: "ArrowFunctionExpression",
-      params: [ordName],
-      body: [
-        {
-          kind: "ReturnStatement",
-          value: some(
-            tagComparison(
-              ctx,
-              { kind: "Identifier", value: ordName, type: none() },
-              tags,
-              binExp.tokenId,
-            ),
-          ),
-        },
-      ],
-    },
-    arguments: [call],
-  };
+  return orderingResult(ctx, call, binExp);
 }
 
 /** The `x.<method>(y)`-shaped call a trait-dispatched arithmetic/bitwise/
@@ -2028,8 +2065,11 @@ function parseTraitArithmeticOperator(
   methodName: string,
 ): JSIM.Expression {
   const target = ctx.facts.methodTargets.get(binExp.tokenId);
-  const left = parseExpression(ctx, binExp.left);
-  const right = parseExpression(ctx, binExp.right);
+  const [left, right] = operandList(ctx, binExp.tokenId, [
+    binExp.left,
+    binExp.right,
+  ]);
+  assert(left !== undefined && right !== undefined, "Expected two operands");
   return traitDispatchCall(
     ctx,
     target,
@@ -2232,7 +2272,9 @@ function parseFieldAccessExpression(
   ctx: JsimContext,
   fieldAccessExp: Semantics.FieldAccessExpression,
 ): JSIM.Expression {
-  const object = parseExpression(ctx, fieldAccessExp.object);
+  const { field } = fieldAccessExp;
+  const lowered = parseExpression(ctx, fieldAccessExp.object);
+  const object = held(ctx, field.tokenId, lowered);
   // Field access reaches through a borrow automatically (spec 0005).
   return {
     kind: "FieldAccessExpression",

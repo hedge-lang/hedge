@@ -1,5 +1,16 @@
-import { isMutableDynReference } from "./types.js";
-import { bindLocalName, recordEmittedName } from "./rename.js";
+import { declarationsOf } from "../ownership/control-flow-graph.js";
+import { jsimFieldAccess } from "./nodes.js";
+import {
+  isMutableDynReference,
+  isMutableReferenceType,
+  peelReferences,
+} from "./types.js";
+import {
+  bindLocalName,
+  recordEmittedName,
+  redirectUses,
+  emittedNameForBinding,
+} from "./rename.js";
 import { resolveSpan } from "./parts/span.js";
 import type { JsimContext } from "./context.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -261,4 +272,35 @@ export function declarePatternBinding(
     numericKind: none(),
     span: none(),
   };
+}
+
+/** How a pattern reads a scrutinee held in the local `ident`: a `&mut` one is
+ * an accessor cell, so its place is behind `.v`, except that a `&mut dyn` one
+ * is the trait object's own box. */
+export function matchScrutineeOf(
+  ident: JSIM.Expression,
+  type: Semantics.Type,
+): MatchScrutinee {
+  const bindsMutRef =
+    isMutableReferenceType(type) && peelReferences(type).kind !== "DynType";
+  return {
+    expr: bindsMutRef ? jsimFieldAccess(ident, "v") : ident,
+    bindsMutRef,
+  };
+}
+
+/** A name bound by several alternatives has one declaration in each, and uses
+ * are recorded against only one of them, so every declaration of the name has
+ * to read whatever the emitted alternative bound. */
+export function redirectOrPatternUses(
+  ctx: JsimContext,
+  arm: DispatchedArm,
+): void {
+  if (arm.armPattern.kind !== "OrPattern") return;
+  const bound = declarationsOf(arm.pattern);
+  for (const declaration of declarationsOf(arm.armPattern)) {
+    const emitted = bound.find(({ name }) => name === declaration.name);
+    if (emitted === undefined) continue;
+    redirectUses(ctx, declaration.id, emittedNameForBinding(ctx, emitted));
+  }
 }

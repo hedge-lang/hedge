@@ -1,3 +1,5 @@
+import { reserveLocalName } from "./rename.js";
+import { tagComparison } from "./nodes.js";
 import {
   methodCallWitnessArgs,
   resolvedMethodFreeFnName,
@@ -5,7 +7,7 @@ import {
 } from "./witnesses.js";
 import type { JsimContext } from "./context.js";
 import type { MethodTarget } from "../semantics/facts.js";
-import { none } from "../option.js";
+import { none, some } from "../option.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
@@ -98,7 +100,7 @@ const ORDERING_OPERATOR_TAGS: ReadonlyMap<
   ["Ge", ["Greater", "Equal"]],
 ]);
 
-export function orderingTagsFor(
+function orderingTagsFor(
   operator: Semantics.BinaryExpression["operator"],
 ): readonly string[] {
   const tags = ORDERING_OPERATOR_TAGS.get(operator);
@@ -210,4 +212,30 @@ export function compoundAssignMethodName(
     throw new Error(`ICE: no method name for compound-assign operator ${op}`);
   }
   return name;
+}
+
+/** Turns what `partial_cmp` returned into what the operator asks. */
+export function orderingResult(
+  ctx: JsimContext,
+  call: JSIM.Expression,
+  { operator, tokenId }: Semantics.BinaryExpression,
+): JSIM.Expression {
+  const tags = orderingTagsFor(operator);
+  if (tags.length === 1) return tagComparison(ctx, call, tags, tokenId);
+  const name = reserveLocalName(ctx, "ord");
+  const result: JSIM.Expression = {
+    kind: "Identifier",
+    value: name,
+    type: none(),
+  };
+  const test = tagComparison(ctx, result, tags, tokenId);
+  return {
+    kind: "CallExpression",
+    callee: {
+      kind: "ArrowFunctionExpression",
+      params: [name],
+      body: [{ kind: "ReturnStatement", value: some(test) }],
+    },
+    arguments: [call],
+  };
 }

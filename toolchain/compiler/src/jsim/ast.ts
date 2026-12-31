@@ -308,6 +308,10 @@ export type Expression =
   | ArraySliceViewExpression
   | ArraySliceCellExpression
   | DisposableOrNullExpression
+  | HeldTemporaryExpression
+  | TemporaryScopeExpression
+  | TemporaryStackExpression
+  | ValueCellExpression
   | DropGuardExpression
   | ClearFlagsExpression
   | ReplaceExpression
@@ -534,6 +538,39 @@ export interface ArraySliceViewExpression {
  * number, a string, or a disposable object depending on the instantiation,
  * and `using` rejects anything that is neither an object nor `null`.
  */
+/** `value`, once `holder` has what of it is released. With nothing to release,
+ * `value`, once `holder` has given up everything it held. */
+export interface HeldTemporaryExpression {
+  readonly kind: "HeldTemporaryExpression";
+  readonly holder: string;
+  readonly value: Expression;
+  /** The name `releases` reaches `value` by. */
+  readonly parameter: string;
+  readonly releases: readonly {
+    readonly target: Expression;
+    /** Whether it may have nothing to release. */
+    readonly abstract: boolean;
+  }[];
+}
+
+/** `{ v: value }`, a cell for a value that is not stored anywhere. */
+interface ValueCellExpression {
+  readonly kind: "ValueCellExpression";
+  readonly value: Expression;
+}
+
+/** `value`, with what `holder` was handed released once it is known. */
+interface TemporaryScopeExpression {
+  readonly kind: "TemporaryScopeExpression";
+  readonly holder: string;
+  readonly value: Expression;
+}
+
+/** A new `DisposableStack`. */
+interface TemporaryStackExpression {
+  readonly kind: "TemporaryStackExpression";
+}
+
 interface DisposableOrNullExpression {
   readonly kind: "DisposableOrNullExpression";
   readonly value: Expression;

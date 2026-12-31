@@ -9,7 +9,7 @@ import type {
   PlannedPart,
 } from "../ownership/drop-plan.js";
 import type { BindingId } from "../ownership/control-flow-graph.js";
-import { isSome } from "../option.js";
+import { type Option, isSome } from "../option.js";
 import { assert } from "../assert.js";
 import type { Projection } from "../mir/ast.js";
 import type { Token } from "../lexer/token.js";
@@ -17,6 +17,13 @@ import type { Token } from "../lexer/token.js";
 interface SpecializedCopy {
   readonly calleeName: string;
   readonly name: string;
+}
+
+/** Named once something needs holding. */
+export interface TemporaryHolder {
+  name: Option<string>;
+  /** Whether it holds for the scope, what a reference reaches into. */
+  readonly lasting: boolean;
 }
 
 /**
@@ -37,6 +44,12 @@ export interface JsimContext {
   readonly clears: ReadonlyMap<number, readonly Cleared[]>;
   /** Per-function emitted name of each flag, by the place it is for. */
   readonly flagNames: Map<string, string>[];
+  /** One for each expression or statement being lowered that can hold new
+   * values until it ends, innermost last. */
+  readonly temporaries: TemporaryHolder[];
+  /** The holder of each call or literal being lowered that keeps its operands
+   * until it has them all. */
+  readonly pendingNames: Map<number, string>;
   /**
    * Per-function map from a binding's own `BindingId` to the emitted
    * (alpha-renamed) name it was originally bound to, recorded once at its
@@ -135,7 +148,9 @@ interface Cleared {
 
 function clearsOf(drops: DropPlan): ReadonlyMap<number, readonly Cleared[]> {
   const clears = new Map<number, Cleared[]>();
-  for (const { declaredAt, release } of drops.locals.values()) {
+  for (const { declaredAt, release, reached } of drops.locals.values()) {
+    // A part taken from a new value is held by what takes it, with no flag.
+    if (reached) continue;
     const flagged =
       release.kind === "FlaggedGuard"
         ? [{ path: [], clearedAt: release.clearedAt }]
@@ -172,6 +187,8 @@ export function createJsimContext(
     drops,
     clears: clearsOf(drops),
     flagNames: [],
+    temporaries: [],
+    pendingNames: new Map(),
     rename: [],
     patternBindings: { mutRef: false },
     emittedNameByBindingId: [],

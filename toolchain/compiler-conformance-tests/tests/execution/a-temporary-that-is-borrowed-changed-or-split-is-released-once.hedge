@@ -1,0 +1,38 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+impl Loud {
+  fn me(&self) -> &Loud { self }
+  fn bump(&mut self) { self.id = self.id + 10; }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn pair() -> Pair { Pair { a: loud(3), b: loud(4) } }
+fn show(n: i32) { print(n); print(","); }
+
+fn borrowed() {
+  let r = loud(1).me();
+  show(100);
+  show(r.id);
+}
+
+fn changed() {
+  loud(2).bump();
+  show(200);
+}
+
+fn split() {
+  let k = pair().a;
+  show(300);
+}
+
+fn main() {
+  borrowed();
+  changed();
+  split();
+}

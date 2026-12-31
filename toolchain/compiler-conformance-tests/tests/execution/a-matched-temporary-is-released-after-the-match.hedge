@@ -1,0 +1,21 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+
+fn main() {
+  match loud(1) { _ => say(10) }
+  say(100);
+  match loud(2) { x => say(20) }
+  say(200);
+  match loud(3) { Loud { id } => say(id + 30) }
+  say(300);
+  if let Loud { id: 0 } = loud(4) { say(99); } else { say(40); }
+  say(400);
+  let n = match loud(5) { _ => 7 };
+  say(n);
+}

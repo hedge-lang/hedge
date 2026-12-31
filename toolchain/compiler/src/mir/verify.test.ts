@@ -72,6 +72,10 @@ function body(blocks: readonly BasicBlock[]): Body {
     ],
     parameterCount: 0,
     reassignable: new Set(),
+    statementEnd: new Set(),
+    extended: new Set(),
+    reached: new Set(),
+    pending: new Map(),
     blocks,
   };
 }

@@ -28,6 +28,7 @@ import type {
   DisposeCallStatement,
   DocComment,
   DropGuardExpression,
+  HeldTemporaryExpression,
   EnumDecl,
   EnumDeclVariant,
   Expression,
@@ -139,6 +140,10 @@ type PrecKey =
   | "ArraySliceViewExpression"
   | "ArraySliceCellExpression"
   | "DisposableOrNullExpression"
+  | "HeldTemporaryExpression"
+  | "TemporaryScopeExpression"
+  | "TemporaryStackExpression"
+  | "ValueCellExpression"
   | "DropGuardExpression"
   | "ClearFlagsExpression"
   | "ReplaceExpression"
@@ -753,6 +758,17 @@ function emitExpression(expression: Expression): string {
       return emitArraySliceCellExpression(expression);
     case "DisposableOrNullExpression":
       return `${DISPOSABLE_OR_NULL_HELPER_NAME}(${emitExpression(expression.value)})`;
+    case "HeldTemporaryExpression":
+      return emitHeld(expression);
+    case "TemporaryScopeExpression": {
+      const { holder, value } = expression;
+      const declaration = `using ${holder} = new DisposableStack();`;
+      return `(() => { ${declaration} return ${emitExpression(value)}; })()`;
+    }
+    case "TemporaryStackExpression":
+      return "new DisposableStack()";
+    case "ValueCellExpression":
+      return `({ v: ${emitExpression(expression.value)} })`;
     case "DropGuardExpression":
       return emitDropGuard(expression);
     case "ClearFlagsExpression":
@@ -851,6 +867,29 @@ function emitLet(statement: LetStatement): string {
   return isSome(value)
     ? `${letKeyword(statement)} ${statement.name} = ${emitExpression(value.value)};`
     : `let ${statement.name};`;
+}
+
+function emitHeld({
+  holder,
+  value,
+  parameter,
+  releases,
+}: HeldTemporaryExpression): string {
+  const emitted = emitExpression(value);
+  const [first] = releases;
+  if (first === undefined) {
+    return `((${parameter}) => (${holder}.move(), ${parameter}))(${emitted})`;
+  }
+  if (releases.length === 1 && !first.abstract) {
+    const whole = emitExpression(first.target) === parameter;
+    if (whole) return `${holder}.use(${emitted})`;
+  }
+  const uses = releases.map(({ target, abstract }) => {
+    const place = emitExpression(target);
+    if (!abstract) return `${holder}.use(${place})`;
+    return `${holder}.use(${DISPOSABLE_OR_NULL_HELPER_NAME}(${place}))`;
+  });
+  return `((${parameter}) => (${uses.join(", ")}, ${parameter}))(${emitted})`;
 }
 
 function emitDropGuard(guard: DropGuardExpression): string {
@@ -985,6 +1024,10 @@ function emitStatement(statement: Statement): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "HeldTemporaryExpression":
+    case "TemporaryScopeExpression":
+    case "TemporaryStackExpression":
+    case "ValueCellExpression":
     case "DropGuardExpression":
     case "ClearFlagsExpression":
     case "ReplaceExpression":
@@ -1212,6 +1255,10 @@ function emitItem(item: Item): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "HeldTemporaryExpression":
+    case "TemporaryScopeExpression":
+    case "TemporaryStackExpression":
+    case "ValueCellExpression":
     case "DropGuardExpression":
     case "ClearFlagsExpression":
     case "ReplaceExpression":

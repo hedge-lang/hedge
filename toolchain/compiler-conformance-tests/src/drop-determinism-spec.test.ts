@@ -246,7 +246,19 @@ describe("releasing values around receivers, payloads and names", (): void => {
   const prelude = `
     struct Loud { id: i32 }
     impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
-    impl Loud { fn eat(self, n: i32) {} }
+    impl Loud {
+      fn eat(self, n: i32) {}
+      fn turn(self) -> Loud { loud(self.id + 1) }
+    }
+    impl PartialEq for Loud {
+      fn eq(&self, other: &Loud) -> bool { true }
+    }
+    impl Add for Loud {
+      type Output = Loud;
+      fn add(self, other: Loud) -> Loud { self }
+    }
+    fn take2(x: Loud, n: i32) {}
+    fn pick(x: Loud, y: Loud) -> Loud { x }
     struct Pair { a: Loud, b: Loud }
     enum E { V(Loud, i32) }
     fn loud(id: i32) -> Loud { Loud { id: id } }
@@ -269,6 +281,71 @@ describe("releasing values around receivers, payloads and names", (): void => {
       value: "a value going into an enum payload",
       body: "let x = loud(1); let e = E::V(x, at(5));",
       released: "1",
+    },
+    {
+      value: "a new value passed to a function",
+      body: "take2(loud(1), at(5));",
+      released: "1",
+    },
+    {
+      value: "a literal passed to a function",
+      body: "take2(Loud { id: 1 }, at(5));",
+      released: "1",
+    },
+    {
+      value: "the value of an if",
+      body: "take2(if true { loud(1) } else { loud(2) }, at(5));",
+      released: "1",
+    },
+    {
+      value: "a new receiver taken by value",
+      body: "loud(1).eat(at(5));",
+      released: "1",
+    },
+    {
+      value: "the result of a method taking the value",
+      body: "let x = loud(1); x.turn().eat(at(5));",
+      released: "12",
+    },
+    {
+      value: "a field moved out of a new value",
+      body: "take2(Pair { a: loud(1), b: loud(2) }.a, at(5));",
+      released: "12",
+    },
+    {
+      value: "an earlier element of an array",
+      body: "let k = [loud(1), loud(at(5))];",
+      released: "1",
+    },
+    {
+      value: "an earlier field of a struct",
+      body: "let p = Pair { a: loud(1), b: loud(at(5)) };",
+      released: "1",
+    },
+    {
+      value: "an argument of an inner call",
+      body: "take2(pick(loud(1), loud(2)), at(5));",
+      released: "21",
+    },
+    {
+      value: "the left side of a comparison",
+      body: "let k = loud(1) == loud(at(5));",
+      released: "1",
+    },
+    {
+      value: "the left side of an operator",
+      body: "let k = loud(1) + loud(at(5));",
+      released: "1",
+    },
+    {
+      value: "the result of an earlier operator",
+      body: "let k = loud(1) + loud(2) + loud(at(5));",
+      released: "21",
+    },
+    {
+      value: "a matched temporary and the argument before it",
+      body: "take2(loud(2), match loud(1) { _ => at(5) });",
+      released: "21",
     },
   ])("releases $value when an argument after it throws", (row) => {
     const result = executeHedgeCode(`${prelude} fn main() { ${row.body} }`);

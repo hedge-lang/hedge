@@ -1,0 +1,24 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn main() {
+  let _ = loud(1);
+  print(100); print(",");
+  let _ = Loud { id: 2 };
+  print(200); print(",");
+  let kept = loud(3);
+  let _ = kept;
+  print(300); print(",");
+  let Pair { a: _, b } = Pair { a: loud(4), b: loud(5) };
+  print(400); print(",");
+  let [&first, ..] = [loud(6), loud(7)];
+  print(600); print(",");
+  print(first.id); print(",");
+}

@@ -27,6 +27,7 @@ import {
   type Bound,
   type Check,
   eachName,
+  expandPattern,
   type PatternBinding,
   restrict,
   type Selection,
@@ -258,4 +259,69 @@ export function readBeforeGuard(
     }
   }
   return { bound, aliased };
+}
+
+/** Says how long a new value that `pattern` takes apart lasts: as long as the
+ * scope where a name borrows from it, and otherwise to the end of the
+ * statement. */
+export function keepNewValue(
+  builder: Builder,
+  pattern: Semantics.Pattern,
+  place: Place,
+  type: Semantics.Type,
+): void {
+  const borrowed = expandPattern(pattern, place, type).some((each) =>
+    namedBindings(each).some((binding) => binding.byReference),
+  );
+  if (!borrowed) {
+    builder.statementEnd.add(place.local.index);
+    return;
+  }
+  const at = builder.temporaries.indexOf(place.local);
+  builder.scope.push(...builder.temporaries.splice(at, 1));
+  builder.extended.add(place.local.index);
+}
+
+/** Says how long a new value reached into lasts. One that what the statement
+ * yields may point into is not released with the statement: a `let` keeps it
+ * for the scope, and anywhere else nothing releases it. */
+export function holdForStatement(builder: Builder, local: LocalId): void {
+  builder.reached.add(local.index);
+  if (builder.escaping) {
+    builder.borrowed.add(local.index);
+    return;
+  }
+  builder.statementEnd.add(local.index);
+}
+
+/** Keeps for the scope what a `let` of a reference reached into, from the
+ * temporaries made since there were `mark` of them. */
+export function extendBorrowed(
+  builder: Builder,
+  mark: number,
+  scopeMark: number,
+): void {
+  const made = builder.temporaries.splice(mark);
+  const kept = made.filter(({ index }) => builder.borrowed.has(index));
+  builder.temporaries.push(...made.filter((local) => !kept.includes(local)));
+  builder.scope.splice(scopeMark, 0, ...kept);
+  for (const { index } of kept) builder.extended.add(index);
+}
+
+export function isPlainBinding(pattern: Semantics.Pattern): boolean {
+  return (
+    pattern.kind === "BindingPattern" &&
+    !pattern.byRef &&
+    !isSome(pattern.subpattern)
+  );
+}
+
+/** Lowers what is no part of what the surrounding expression yields, so a
+ * reference cannot leave through it. */
+export function yieldingNothing<T>(builder: Builder, lower: () => T): T {
+  const { escaping } = builder;
+  builder.escaping = false;
+  const lowered = lower();
+  builder.escaping = escaping;
+  return lowered;
 }

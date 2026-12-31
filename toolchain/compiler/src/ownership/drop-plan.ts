@@ -80,6 +80,10 @@ export interface PlannedLocal {
    * release. */
   readonly abstract: boolean;
   readonly release: Release;
+  /** Released as its statement ends, not with its scope. */
+  readonly endsWithStatement: boolean;
+  /** Released by what holds it where it is used, so without flags. */
+  readonly reached: boolean;
 }
 
 /** What each temporary is assigned from, over every assignment to it. */
@@ -379,14 +383,23 @@ export interface DropContext {
 }
 
 /**
- * An unnamed local holds a parameter that was destructured, or what a pattern
- * left behind. Any other is a temporary, which is not planned here.
+ * An unnamed local holds a parameter that was destructured, what a pattern
+ * left behind, a discarded result, or a borrowed new value. Any other is a
+ * temporary, which is not planned here.
  */
 function isPlanned(body: Body, index: number, release: Release): boolean {
   const name = body.locals[index]?.name;
   if (name !== undefined && isSome(name)) return true;
   if (index > 0 && index <= body.parameterCount) return true;
+  if (body.statementEnd.has(index) || body.extended.has(index)) return true;
   return release.kind === "Parts";
+}
+
+interface PlannedPending {
+  /** The operands to hold, and whether each may have nothing to release. */
+  readonly held: ReadonlyMap<number, boolean>;
+  /** The operand after which all of them are handed over. */
+  readonly passAt: number;
 }
 
 /** Every planned local of a program, by where it is declared. */
@@ -394,6 +407,8 @@ export interface DropPlan {
   readonly locals: ReadonlyMap<number, PlannedLocal>;
   /** Keyed by the assignment in the source. */
   readonly assignments: ReadonlyMap<number, PlannedReplacement>;
+  /** Keyed by the call or literal whose operands they are. */
+  readonly pending: ReadonlyMap<number, PlannedPending>;
   /** Every place released through a runtime flag. */
   readonly flags: readonly FlaggedPlace[];
 }
@@ -435,7 +450,12 @@ interface PlannedReplacement {
 }
 
 export function emptyPlan(): DropPlan {
-  return { locals: new Map(), assignments: new Map(), flags: [] };
+  return {
+    locals: new Map(),
+    assignments: new Map(),
+    pending: new Map(),
+    flags: [],
+  };
 }
 
 function replacementsIn(
@@ -470,7 +490,15 @@ export function planProgram(
   const locals = new Map<number, PlannedLocal>();
   const assignments = new Map<number, PlannedReplacement>();
   const flags: FlaggedPlace[] = [];
+  const pending = new Map<number, PlannedPending>();
   for (const body of bodies) {
+    for (const [key, { held, passAt }] of body.pending) {
+      const each = held.map(({ index, type }): [number, boolean] => [
+        index,
+        isAbstract(type),
+      ]);
+      pending.set(key, { held: new Map(each), passAt });
+    }
     const planned = planDrops(body, context);
     for (const each of planned) {
       locals.set(each.declaredAt, each);
@@ -479,7 +507,7 @@ export function planProgram(
     const replaced = replacementsIn(body, context.hasDropImpl, planned);
     for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
   }
-  return { locals, assignments, flags };
+  return { locals, assignments, pending, flags };
 }
 
 export function planDrops(
@@ -504,6 +532,8 @@ export function planDrops(
       local: localId(index),
       declaredAt: declaredAt.value,
       abstract: isAbstract(local.type),
+      endsWithStatement: body.statementEnd.has(index),
+      reached: body.reached.has(index),
     };
     return [{ ...planned, release: release.value }];
   });
