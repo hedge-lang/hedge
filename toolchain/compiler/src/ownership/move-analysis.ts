@@ -1,6 +1,6 @@
 /** Move checking as a dataflow over the places of each MIR body. */
 
-import { assertNever } from "../assert.js";
+import { assert, assertNever } from "../assert.js";
 import {
   errorDiagnostic,
   type Diagnostic,
@@ -68,7 +68,7 @@ function fieldOperands(fields: Fields): readonly Operand[] {
   return fields.fields.map((field) => field.operand);
 }
 
-function operandsOf(value: Rvalue): readonly Operand[] {
+export function operandsOf(value: Rvalue): readonly Operand[] {
   switch (value.kind) {
     case "Use":
     case "Unary":
@@ -566,6 +566,24 @@ export interface ReleaseSite {
   /** The places within the local that have been moved on some path. */
   readonly moved: readonly (readonly Projection[])[];
   readonly gone: Gone | undefined;
+  /** Reached only because something threw. */
+  readonly unwinding: boolean;
+}
+
+/** The blocks reached without anything having thrown. */
+function ordinaryBlocks(body: Body): ReadonlySet<number> {
+  const reached = new Set([0]);
+  for (const at of reached) {
+    const terminator = body.blocks[at]?.terminator;
+    assert(terminator !== undefined, "Expected a block");
+    for (const { target } of edges(terminator)) {
+      const thrown =
+        terminator.kind === "MayThrow" &&
+        target.index === terminator.unwind.index;
+      if (!thrown) reached.add(target.index);
+    }
+  }
+  return reached;
 }
 
 function holdingOf(gone: Gone | undefined): Holding {
@@ -597,6 +615,7 @@ export function releaseSites(
   hasDropImpl: HasDropImpl,
 ): readonly ReleaseSite[] {
   const report = (): void => undefined;
+  const ordinary = ordinaryBlocks(body);
   return [...stateOnEntry(body, hasDropImpl)].flatMap(
     ([at, entry]): ReleaseSite[] => {
       const block = body.blocks[at];
@@ -609,7 +628,9 @@ export function releaseSites(
       const gone = state.get(place.local.index);
       const holding = holdingOf(gone);
       const moved = partsOf(gone).map((part) => part.path);
-      return [{ operation: kind, tokenId, place, holding, moved, gone }];
+      const unwinding = !ordinary.has(at);
+      const site = { operation: kind, tokenId, place, holding, moved, gone };
+      return [{ ...site, unwinding }];
     },
   );
 }

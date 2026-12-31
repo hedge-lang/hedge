@@ -49,9 +49,9 @@ function remaining(source: string): readonly string[] {
     const name = body.locals[local.index]?.name;
     if (name?.kind !== "Some" || name.value !== "p") return [];
     assert(release.kind === "Parts", "Expected `p` to be released in parts");
-    return release.parts.map(({ path, flagged }) => {
+    return release.parts.map(({ path, flag }) => {
       const place = describePath("p", path);
-      if (flagged) return `${place}?`;
+      if (flag.kind === "Some") return `${place}?`;
       return place;
     });
   });
@@ -456,6 +456,201 @@ describe("planning drops of `mut` bindings given a value late", () => {
     "plans the release of a binding given its value $given",
     ({ body, expected }) => {
       expect(plan(`${late}fn f(c: bool) { ${body} }`)).toEqual(expected);
+    },
+  );
+});
+
+/** Each planned local of `fn f`, with the places left to release where it is
+ * released in parts. */
+function leftovers(source: string): readonly (readonly [string, string])[] {
+  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planDrops(body, {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  }).map(({ local, release }) => {
+    const declared = body.locals[local.index]?.name;
+    let name = "_";
+    if (declared?.kind === "Some") name = declared.value;
+    if (release.kind !== "Parts") return [name, release.kind];
+    const places = release.parts.map(({ path, flag }) => {
+      const place = describePath(name, path);
+      if (flag.kind === "Some") return `${place}?`;
+      return place;
+    });
+    return [name, places.join(", ")];
+  });
+}
+
+describe("planning drops of names and leftovers from patterns", () => {
+  const declared =
+    "struct W { a: L, n: i32 } enum E { One(L), None } fn make() -> P { P { a: L { id: 1 }, b: L { id: 2 } } } ";
+
+  it.each([
+    {
+      shape: "a parameter pattern that names one field",
+      source: "fn f(P { a, .. }: P) {}",
+      expected: [
+        ["_", "_.b"],
+        ["a", "Direct"],
+      ],
+    },
+    {
+      shape: "a parameter pattern that names nothing droppable",
+      source: "fn f(W { n, .. }: W) {}",
+      expected: [["_", "Direct"]],
+    },
+    {
+      shape: "a `let` over a temporary that names one field",
+      source: "fn f() { let P { a, .. } = make(); }",
+      expected: [
+        ["_", "_.b"],
+        ["a", "Direct"],
+      ],
+    },
+    {
+      shape: "a match arm that binds a field and never reads it",
+      source:
+        "fn f(p: P, c: bool) { match p { P { a, .. } if c => {} _ => {} } }",
+      expected: [
+        ["p", "p.a?, p.b"],
+        ["a", "Direct"],
+      ],
+    },
+    {
+      shape: "a match arm that moves a field out",
+      source: "fn f(p: P) { match p { P { a, .. } => {} } }",
+      expected: [
+        ["p", "p.b"],
+        ["a", "Direct"],
+      ],
+    },
+  ])("plans every release for $shape", ({ source, expected }) => {
+    expect(leftovers(declared + source)).toEqual(expected);
+  });
+});
+
+/** Why each flag in `fn f` is needed, against the place it is for. */
+function flagCauses(source: string): [string, string][] {
+  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planDrops(body, {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  }).flatMap(({ local, release }): [string, string][] => {
+    const declared = body.locals[local.index]?.name;
+    assert(declared?.kind === "Some", "Expected a named local");
+    const name = declared.value;
+    if (release.kind === "FlaggedGuard") {
+      return [[name, release.cause]];
+    }
+    if (release.kind !== "Parts") return [];
+    return release.parts.flatMap(({ path, flag }): [string, string][] => {
+      if (flag.kind !== "Some") return [];
+      return [[describePath(name, path), flag.value]];
+    });
+  });
+}
+
+describe("planning why a drop needs a flag", () => {
+  const declared =
+    "fn take(x: L) {} fn g() {} fn make() -> L { L { id: 2 } } struct H { n: i32 } ";
+  const pair = "let p = P { a: L { id: 1 }, b: L { id: 2 } };";
+
+  it.each([
+    { when: "a call comes before the move", body: "g(); take(x);" },
+    {
+      when: "the value it is given can throw",
+      body: "let mut y: L; y = make(); take(x);",
+      name: "y",
+    },
+  ])("blames a throw alone when $when", ({ body, name = "x" }) => {
+    expect(flagCauses(`${declared}fn f(x: L) { ${body} }`)).toContainEqual([
+      name,
+      "Throws",
+    ]);
+  });
+
+  it.each([
+    { when: "only one branch moves it", body: "if c { take(x); }" },
+    {
+      when: "one branch moves it after a call",
+      body: "if c { g(); take(x); }",
+    },
+  ])("blames the paths when $when", ({ body }) => {
+    expect(flagCauses(`${declared}fn f(x: L, c: bool) { ${body} }`)).toEqual([
+      ["x", "Paths"],
+    ]);
+  });
+
+  it.each([
+    { cause: "Throws", body: `${pair} g(); take(p.a);` },
+    { cause: "Paths", body: `${pair} if c { take(p.a); }` },
+  ])("records $cause as the cause for a part of a value", ({ cause, body }) => {
+    expect(flagCauses(`${declared}fn f(c: bool) { ${body} }`)).toEqual([
+      ["p.a", cause],
+    ]);
+  });
+});
+
+describe("planning drops of values on their way into something", () => {
+  const declared =
+    "struct W { a: L, n: i32 } struct V { w: W, n: i32 } fn take(x: L) {} fn both(x: L, n: i32) {} fn w(x: W, n: i32) {} fn one() -> i32 { 1 } ";
+
+  it.each([
+    {
+      wrapped: "a struct passed to a call",
+      body: "w(W { a: x, n: 0 }, one());",
+    },
+    {
+      wrapped: "a struct inside another",
+      body: "let v = V { w: W { a: x, n: 0 }, n: one() };",
+    },
+  ])("keeps a value with its name while it sits in $wrapped", ({ body }) => {
+    expect(leftovers(`${declared}fn f(x: L) { ${body} }`)).toContainEqual([
+      "x",
+      "FlaggedGuard",
+    ]);
+  });
+
+  it("keeps a part of a value with its name while it sits in a struct", () => {
+    const source = `${declared}fn f() { let p = P { a: L { id: 1 }, b: L { id: 2 } }; w(W { a: p.a, n: 0 }, one()); }`;
+
+    expect(leftovers(source)).toEqual([["p", "p.a?, p.b"]]);
+  });
+
+  it("releases both values that either branch may pass on", () => {
+    const source = `${declared}fn f(x: L, y: L, c: bool) { both(if c { let q = y; x } else { let q = x; y }, one()); }`;
+
+    const planned = leftovers(source).map(([name]) => name);
+
+    expect(planned).toEqual(expect.arrayContaining(["x", "y"]));
+  });
+
+  const enums = "enum E { One(L), None } struct H { e: E, b: L } ";
+
+  it.each([
+    {
+      from: "an enum",
+      source: "fn f(e: E) { match e { E::One(x) => {} E::None => {} } }",
+      expected: [["x", "Direct"]],
+    },
+    {
+      from: "an enum held in a struct",
+      source: "fn f(h: H) { match h { H { e: E::One(x), .. } => {} _ => {} } }",
+      expected: [
+        ["h", "h.b"],
+        ["x", "Direct"],
+      ],
+    },
+  ])(
+    "leaves out the enum when a payload is moved out of $from",
+    ({ source, expected }) => {
+      expect(leftovers(enums + source)).toEqual(expected);
     },
   );
 });

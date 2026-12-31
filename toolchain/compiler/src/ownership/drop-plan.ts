@@ -11,6 +11,7 @@ import {
   RETURN_LOCAL,
   type Body,
   type LocalId,
+  type Place,
   type Projection,
 } from "../mir/ast.js";
 import { structsByName } from "../mir/shapes.js";
@@ -24,6 +25,7 @@ import {
 import { substituteGenericType } from "../semantics/substitute.js";
 import {
   holdingAt,
+  operandsOf,
   releaseSites,
   type Holding,
   type ReleaseSite,
@@ -32,19 +34,23 @@ import { overlap } from "./moved-parts.js";
 
 type HasDropImpl = (type: Semantics.StructType) => boolean;
 
+/** Whether the ordinary paths disagree about holding a value, or only an
+ * error path differs from them. */
+type FlagCause = "Paths" | "Throws";
+
 type Release =
   | { readonly kind: "Direct" }
   /** Releases whatever a `mut` binding holds by then. */
   | { readonly kind: "Guard" }
   /** Whether it is still held depends on which release is reached. */
-  | { readonly kind: "FlaggedGuard" }
+  | { readonly kind: "FlaggedGuard"; readonly cause: FlagCause }
   /** What is left of a value that has had places moved out of it. */
   | { readonly kind: "Parts"; readonly parts: readonly PlannedPart[] };
 
 interface PlannedPart {
   readonly path: readonly Projection[];
-  /** Held at only some of the releases. */
-  readonly flagged: boolean;
+  /** Why it needs a flag, where it is held at only some of the releases. */
+  readonly flag: Option<FlagCause>;
 }
 
 export interface PlannedLocal {
@@ -52,49 +58,60 @@ export interface PlannedLocal {
   readonly release: Release;
 }
 
-interface WaitingPlace {
-  readonly local: number;
-  readonly path: readonly Projection[];
+/** What each temporary is assigned from, over every assignment to it. */
+function movedIntoTemporaries(body: Body): ReadonlyMap<number, Place[]> {
+  const movedInto = new Map<number, Place[]>();
+  for (const statement of body.blocks.flatMap((block) => block.statements)) {
+    if (statement.kind !== "Assign") continue;
+    const { local, projections } = statement.place;
+    const name = body.locals[local.index]?.name;
+    if (projections.length > 0 || isSameLocal(local, RETURN_LOCAL)) continue;
+    if (name === undefined || isSome(name)) continue;
+    const moves = operandsOf(statement.value).flatMap((operand) =>
+      operand.kind === "Move" ? [operand.place] : [],
+    );
+    const known = movedInto.get(local.index) ?? [];
+    movedInto.set(local.index, [...known, ...moves]);
+  }
+  return movedInto;
 }
 
 /**
- * The temporaries a named value, or a part of one, waits in until something
- * takes it. It stays with the name until then, so releasing the temporary
- * releases it. The result is not one: a value moved there has left its name.
+ * The named places whose values a temporary may hold, itself or wrapped in
+ * what it was built from. A value stays with its name until something takes
+ * it, so releasing the temporary releases it. The result is not a temporary: a
+ * value moved there has left its name.
  */
-function waitingIn(body: Body): ReadonlyMap<number, WaitingPlace> {
-  const waiting = body.blocks
-    .flatMap((block) => block.statements)
-    .flatMap((statement): [number, WaitingPlace][] => {
-      if (statement.kind !== "Assign" || statement.value.kind !== "Use") {
-        return [];
-      }
-      const { operand } = statement.value;
-      if (operand.kind !== "Move") return [];
-      const from = operand.place;
-      const into = statement.place;
-      if (into.projections.length > 0) return [];
-      if (isSameLocal(into.local, RETURN_LOCAL)) return [];
-      const temporary = body.locals[into.local.index]?.name;
-      if (temporary === undefined || isSome(temporary)) return [];
-      const source = { local: from.local.index, path: from.projections };
-      return [[into.local.index, source]];
-    });
-  return new Map(waiting);
+function waitingIn(
+  body: Body,
+  movedInto: ReadonlyMap<number, Place[]>,
+  temporary: number,
+): readonly Place[] {
+  return (movedInto.get(temporary) ?? []).flatMap((from) => {
+    const name = body.locals[from.local.index]?.name;
+    if (name !== undefined && isSome(name)) return [from];
+    if (from.projections.length > 0) return [];
+    return waitingIn(body, movedInto, from.local.index);
+  });
+}
+
+interface Waited {
+  readonly path: readonly Projection[];
+  readonly unwinding: boolean;
 }
 
 /** What the releases of one local find. */
 interface Found {
   readonly sites: ReleaseSite[];
   /** The places a temporary still held for it when released. */
-  readonly waiting: (readonly Projection[])[];
+  readonly waiting: Waited[];
 }
 
 function foundPerLocal(
   body: Body,
   hasDropImpl: HasDropImpl,
 ): ReadonlyMap<number, Found> {
-  const waiting = waitingIn(body);
+  const movedInto = movedIntoTemporaries(body);
   const found = new Map<number, Found>();
   const of = (local: number): Found => {
     const known = found.get(local) ?? { sites: [], waiting: [] };
@@ -105,9 +122,13 @@ function foundPerLocal(
     const { operation, place, holding } = site;
     if (operation !== "Drop" || place.projections.length > 0) continue;
     of(place.local.index).sites.push(site);
-    const source = waiting.get(place.local.index);
-    if (source !== undefined && holding !== "Empty") {
-      of(source.local).waiting.push(source.path);
+    if (holding === "Empty") continue;
+    for (const source of waitingIn(body, movedInto, place.local.index)) {
+      const { unwinding } = site;
+      of(source.local.index).waiting.push({
+        path: source.projections,
+        unwinding,
+      });
     }
   }
   return found;
@@ -119,7 +140,7 @@ function holdingsOf(
   path: readonly Projection[],
 ): ReadonlySet<Holding> {
   const holdings = new Set(found.sites.map((site) => holdingAt(site, path)));
-  const waits = found.waiting.some((held) => {
+  const waits = found.waiting.some(({ path: held }) => {
     const met = overlap(path, held);
     return met === "Inside" || met === "Same";
   });
@@ -127,16 +148,44 @@ function holdingsOf(
   return holdings;
 }
 
-function releaseOf(
+type ReleaseKind = "Direct" | "Guard" | "FlaggedGuard";
+
+function kindOf(
   found: ReadonlySet<Holding>,
   reassignable: boolean,
-): Option<Release> {
+): Option<ReleaseKind> {
   if (!found.has("Held") && !found.has("EmptyOnSomePaths")) return none();
   if (found.size > 1 || !found.has("Held")) {
-    return some({ kind: "FlaggedGuard" });
+    return some("FlaggedGuard");
   }
-  if (reassignable) return some({ kind: "Guard" });
-  return some({ kind: "Direct" });
+  if (reassignable) return some("Guard");
+  return some("Direct");
+}
+
+function causeOf(found: Found, path: readonly Projection[]): FlagCause {
+  const ordinary = {
+    sites: found.sites.filter((site) => !site.unwinding),
+    waiting: found.waiting.filter((waited) => !waited.unwinding),
+  };
+  const kind = kindOf(holdingsOf(ordinary, path), false);
+  if (isSome(kind) && kind.value === "FlaggedGuard") return "Paths";
+  return "Throws";
+}
+
+function releaseOf(
+  found: Found,
+  path: readonly Projection[],
+  reassignable: boolean,
+): Option<Release> {
+  const kind = kindOf(holdingsOf(found, path), reassignable);
+  if (!isSome(kind)) return none();
+  if (kind.value !== "FlaggedGuard") return some({ kind: kind.value });
+  return some({ kind: kind.value, cause: causeOf(found, path) });
+}
+
+function flagOf(release: Release): Option<FlagCause> {
+  if (release.kind !== "FlaggedGuard") return none();
+  return some(release.cause);
 }
 
 interface Types {
@@ -190,13 +239,15 @@ function partsAt(
 ): readonly PlannedPart[] {
   if (!split.types.needsDrop(type)) return [];
   if (split.moved.some((part) => overlap(path, part) === "Holds")) {
+    // Which payload is left of an enum is known only where it is matched.
+    if (type.kind === "EnumType") return [];
     return membersOf(split.types, type).flatMap((member) =>
       partsAt(split, [...path, member.projection], member.type),
     );
   }
-  const release = releaseOf(holdingsOf(split.found, path), false);
+  const release = releaseOf(split.found, path, false);
   if (!isSome(release)) return [];
-  return [{ path, flagged: release.value.kind === "FlaggedGuard" }];
+  return [{ path, flag: flagOf(release.value) }];
 }
 
 function releaseOfLocal(
@@ -207,11 +258,11 @@ function releaseOfLocal(
 ): Option<Release> {
   const moved = [
     ...found.sites.flatMap((site) => site.moved),
-    ...found.waiting.filter((path) => path.length > 0),
+    ...found.waiting.map(({ path }) => path).filter((path) => path.length > 0),
   ];
   const type = body.locals[index]?.type;
   if (moved.length === 0 || type === undefined) {
-    return releaseOf(holdingsOf(found, []), body.reassignable.has(index));
+    return releaseOf(found, [], body.reassignable.has(index));
   }
   const parts = partsAt({ types, found, moved }, [], type);
   if (parts.length === 0) return none();
@@ -223,6 +274,17 @@ export interface DropContext {
   readonly hasDropImpl: HasDropImpl;
 }
 
+/**
+ * An unnamed local holds a parameter that was destructured, or what a pattern
+ * left behind. Any other is a temporary, which is not planned here.
+ */
+function isPlanned(body: Body, index: number, release: Release): boolean {
+  const name = body.locals[index]?.name;
+  if (name !== undefined && isSome(name)) return true;
+  if (index > 0 && index <= body.parameterCount) return true;
+  return release.kind === "Parts";
+}
+
 export function planDrops(
   body: Body,
   { decls, hasDropImpl }: DropContext,
@@ -232,11 +294,11 @@ export function planDrops(
     structs: structsByName(decls),
   };
   const found = foundPerLocal(body, hasDropImpl);
-  return body.locals.flatMap((local, index): PlannedLocal[] => {
+  return body.locals.flatMap((_, index): PlannedLocal[] => {
     const releases = found.get(index);
-    if (!isSome(local.name) || releases === undefined) return [];
+    if (releases === undefined) return [];
     const release = releaseOfLocal(types, body, index, releases);
-    if (!isSome(release)) return [];
+    if (!isSome(release) || !isPlanned(body, index, release.value)) return [];
     return [{ local: localId(index), release: release.value }];
   });
 }
