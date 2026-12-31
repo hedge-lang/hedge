@@ -353,6 +353,9 @@ export interface SemanticFacts {
    * field-only disposer instead of attaching a call missing its required
    * witness argument. */
   readonly dropBoundsUnsatisfied: ReadonlySet<number>;
+  /** The fields the result of each struct update releases, in declaration
+   * order, keyed by the literal's own `tokenId`. */
+  readonly updateReleases: ReadonlyMap<number, readonly string[]>;
 }
 
 /** {@link SemanticFacts} while analysis is still filling it in. */
@@ -372,6 +375,7 @@ export interface FactTables {
   readonly methodCallWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropBoundsUnsatisfied: Set<number>;
+  readonly updateReleases: Map<number, readonly string[]>;
 }
 
 export function emptyFacts(): FactTables {
@@ -391,5 +395,6 @@ export function emptyFacts(): FactTables {
     methodCallWitnesses: new Map(),
     dropWitnesses: new Map(),
     dropBoundsUnsatisfied: new Set(),
+    updateReleases: new Map(),
   };
 }

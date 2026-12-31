@@ -1,0 +1,64 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { n: i32, a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+fn eat(p: Pair) { say(30); }
+fn pair(a: i32, b: i32) -> Pair { Pair { n: 0, a: loud(a), b: loud(b) } }
+
+fn released_with_the_result() {
+  let p = pair(1, 2);
+  {
+    let q = Pair { n: 1, ..p };
+    say(10);
+  }
+  say(100);
+}
+
+fn base_keeps_what_is_replaced() {
+  let p = pair(3, 4);
+  {
+    let q = Pair { a: loud(5), ..p };
+    say(20);
+  }
+  say(200);
+}
+
+fn passed_on() {
+  let p = pair(6, 7);
+  eat(Pair { n: 1, ..p });
+  say(300);
+}
+
+fn make() -> Pair {
+  let p = pair(8, 9);
+  Pair { n: 1, ..p }
+}
+
+fn returned() {
+  let q = make();
+  say(400);
+}
+
+fn on_one_path(c: bool) {
+  let p = pair(11, 12);
+  if c {
+    let q = Pair { n: 1, ..p };
+    say(50);
+  }
+  say(500);
+}
+
+fn main() {
+  released_with_the_result();
+  base_keeps_what_is_replaced();
+  passed_on();
+  returned();
+  on_one_path(true);
+  on_one_path(false);
+}

@@ -468,6 +468,19 @@ export function patternReleases(
   });
 }
 
+/** An update takes the carried fields from its base only once the result is
+ * built, so the base stops releasing them after that. */
+export function givingUp(
+  ctx: JsimContext,
+  tokenId: number,
+  value: JSIM.Expression,
+): JSIM.Expression {
+  const cleared = ctx.clears.get(tokenId);
+  if (cleared === undefined) return value;
+  const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
+  return { kind: "ClearFlagsExpression", flags, value, after: true };
+}
+
 function clearFlag(ctx: JsimContext, key: string): JSIM.AssignExpression {
   return {
     kind: "AssignExpression",

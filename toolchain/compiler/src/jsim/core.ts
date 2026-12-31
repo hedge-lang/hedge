@@ -100,6 +100,7 @@ import {
   paramReleases,
   patternTakes,
   patternClears,
+  givingUp,
   patternReleases,
   releasedByDeclaration,
   releaseStatements,
@@ -1222,7 +1223,8 @@ function jsimStructExpression(
       return makeStructField(ctx, f, { key: tokenId, index });
     }),
   ];
-  const disposableFields = nonCopyFieldNames(fields);
+  const disposableFields =
+    ctx.facts.updateReleases.get(tokenId) ?? nonCopyFieldNames(fields);
   if (path.segments.length === 2 && type.kind === "EnumType") {
     const variantName = path.segments[1];
     assert(variantName !== undefined, "Unexpected undefined segment");
@@ -1241,12 +1243,14 @@ function jsimStructExpression(
       dropFn: none(),
     };
   }
-  return {
+  const literal: JSIM.StructExpression = {
     kind: "StructExpression",
     fields: ownFields,
     disposableFields,
     dropFn: structDropFn(ctx, type, tokenId),
   };
+  if (!isSome(base)) return literal;
+  return givingUp(ctx, tokenId, literal);
 }
 
 function jsimEnumTupleVariantConstruction(

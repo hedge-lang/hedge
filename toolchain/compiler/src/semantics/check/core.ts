@@ -1974,7 +1974,12 @@ function analyzeStructExpression(
     );
   }
 
-  checkUpdateBase(ctx, analyzedBase, resolvedType, structExpression.tokenId);
+  checkUpdateBase(
+    ctx,
+    analyzedBase,
+    { decl: structDecl, built: resolvedType },
+    structExpression.tokenId,
+  );
   recordDropWitnesses(ctx, structExpression.tokenId, resolvedType);
   return {
     ...structExpression,
