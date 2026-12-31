@@ -4,8 +4,7 @@
 
 A module is a file, and a directory of files is a module tree nested the way the
 directories are. There are no `mod` blocks and no separate module declarations;
-the file system is the module structure, matching the ES modules that Hedge
-compiles to.
+the file system is the module structure.
 
 ## Packages
 
@@ -51,7 +50,7 @@ pub use client::Request;
 
 ## Generated code
 
-Each module compiles to one ES module. `use` becomes `import`, `pub use` becomes
-a re-export, and items visible across modules become `export`s in the emitted
-JavaScript. Module privacy is enforced at compile time; the published `.d.ts`
-surfaces only the package's intended API, not its internal cross-module exports.
+A package compiles to ES modules. How items are divided among files is not part
+of the package's interface. `use` emits no code within a package. Private items
+are not exported, and the published `.d.ts` describes only the package's intended
+API.
