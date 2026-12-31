@@ -654,3 +654,58 @@ describe("planning drops of values on their way into something", () => {
     },
   );
 });
+
+/** Each planned local of `fn f`, with the source from where it is declared to
+ * the next `;` or `)`. */
+function declarations(source: string): readonly (readonly string[])[] {
+  const text = PRELUDE + source;
+  const { program, facts, dropImplApplies, tokens } = analyzeSource(text);
+  const mir = buildMir(program, facts, dropImplApplies);
+  const body = mir.bodies.find((each) => each.name === "f");
+  assert(body !== undefined, "Expected a body for `f`");
+  return planDrops(body, {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  }).map(({ declaredAt }) => {
+    const token = tokens[declaredAt];
+    assert(token !== undefined, "Expected a token");
+    return /^[^;)]*/.exec(text.slice(token.span.start)) ?? [];
+  });
+}
+
+describe("planning where each dropped local is declared", () => {
+  const make =
+    "fn make() -> P { P { a: L { id: 1 }, b: L { id: 2 } } } fn g() {} ";
+
+  it.each([
+    {
+      locals: "two bindings that share a name",
+      source: "fn f() { let x = L { id: 1 }; let x = L { id: 2 }; }",
+      expected: ["x = L { id: 1 }", "x = L { id: 2 }"],
+    },
+    {
+      locals: "a parameter",
+      source: "fn f(x: L) {}",
+      expected: ["x: L"],
+    },
+    {
+      locals: "a binding made by a pattern",
+      source: "fn f(p: P) { match p { P { a, .. } => {} } }",
+      expected: ["p: P", "a, .. } => {} } }"],
+    },
+    {
+      locals: "a destructured parameter",
+      source: "fn f(P { a, .. }: P) {}",
+      expected: ["P { a, .. }: P", "a, .. }: P"],
+    },
+    {
+      locals: "what a `let` leaves of a temporary",
+      source: "fn f() { let P { a, .. } = make(); }",
+      expected: ["P { a, .. } = make(", "a, .. } = make("],
+    },
+  ])("records the declaration of $locals", ({ source, expected }) => {
+    expect(declarations(make + source).map(([found]) => found)).toEqual(
+      expected,
+    );
+  });
+});

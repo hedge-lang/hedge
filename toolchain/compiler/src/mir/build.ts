@@ -157,6 +157,16 @@ function lowerStaticPlace(
 }
 
 /** The place `expression` names. A value that is not one gets a temporary. */
+/** Says where to find the unnamed local at `place`, which a pattern may
+ * leave something in. */
+function declaredBy(builder: Builder, place: Place, tokenId: number): void {
+  const { index } = place.local;
+  const local = builder.locals[index];
+  if (place.projections.length > 0 || local === undefined) return;
+  if (isSome(local.name)) return;
+  builder.locals[index] = { ...local, declaredAt: some(tokenId) };
+}
+
 function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
   if (expression.kind === "PathExpression") {
     const place = boundPlace(builder, expression);
@@ -181,6 +191,7 @@ function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
     return lowerIndexPlace(builder, expression);
   }
   const temporary = localPlace(declareTemporary(builder, expression.type));
+  declaredBy(builder, temporary, expression.tokenId);
   lowerInto(builder, temporary, expression);
   return temporary;
 }
@@ -934,6 +945,7 @@ function destructure(
   place: Place,
   type: Semantics.Type,
 ): void {
+  declaredBy(builder, place, pattern.tokenId);
   const alternatives = expandPattern(pattern, place, type);
   const names = namesOf(alternatives);
   bindMatched(builder, alternatives, names, pattern.tokenId);
@@ -1329,7 +1341,8 @@ function lowerParameters(
       bind(builder, pattern, allocateBinding(builder, pattern));
       continue;
     }
-    const local = addLocal(builder, { name: none(), type });
+    const declaredAt = some(pattern.tokenId);
+    const local = addLocal(builder, { name: none(), type, declaredAt });
     builder.scope.push(local);
     rank(builder, local);
     patterned.push([param, local]);
@@ -1357,7 +1370,7 @@ function lowerFunction(
   const builder: Builder = {
     facts,
     ...context,
-    locals: [{ name: none(), type: returnType }],
+    locals: [{ name: none(), type: returnType, declaredAt: none() }],
     localsByBinding: new Map(),
     aliases: new Map(),
     choices: new Map(),

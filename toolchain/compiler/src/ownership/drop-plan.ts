@@ -55,6 +55,8 @@ interface PlannedPart {
 
 export interface PlannedLocal {
   readonly local: LocalId;
+  /** Where the source declares it. See `Local.declaredAt`. */
+  readonly declaredAt: number;
   readonly release: Release;
 }
 
@@ -294,12 +296,15 @@ export function planDrops(
     structs: structsByName(decls),
   };
   const found = foundPerLocal(body, hasDropImpl);
-  return body.locals.flatMap((_, index): PlannedLocal[] => {
+  return body.locals.flatMap((local, index): PlannedLocal[] => {
     const releases = found.get(index);
     if (releases === undefined) return [];
     const release = releaseOfLocal(types, body, index, releases);
     if (!isSome(release) || !isPlanned(body, index, release.value)) return [];
-    return [{ local: localId(index), release: release.value }];
+    const { declaredAt } = local;
+    assert(isSome(declaredAt), "Expected a planned local to be declared");
+    const planned = { local: localId(index), declaredAt: declaredAt.value };
+    return [{ ...planned, release: release.value }];
   });
 }
 
