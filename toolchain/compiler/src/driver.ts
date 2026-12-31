@@ -1,6 +1,11 @@
 import type { Code } from "./codegen/output.js";
 import { generate } from "./codegen/generator.js";
-import type { Diagnostic } from "./diagnostics/index.js";
+import {
+  warningDiagnostic,
+  type Diagnostic,
+  type DiagnosticKind,
+} from "./diagnostics/index.js";
+import { isPreludeToken } from "./lexer/synthetic-span.js";
 import { toJsim } from "./jsim/jsim.js";
 import { optimize } from "./optimization/optimizer.js";
 import { none, some, type Option, isSome } from "./option.js";
@@ -28,8 +33,6 @@ export interface CompileOptions {
    * Report a warning diagnostic at every site that needs a runtime drop flag
    * (see specification/0007-drop-and-raii.md's "Conditional moves" section).
    * Defaults to false.
-   *
-   * TODO(Hedge-541): not reported yet.
    */
   readonly warnDropFlags?: boolean;
 }
@@ -66,6 +69,25 @@ function checkOwnership(
   return { diagnostics, drops: planProgram(mir.bodies, context) };
 }
 
+function dropFlagWarnings(
+  { flags }: DropPlan,
+  tokens: readonly Token[],
+  { warnDropFlags = false }: CompileOptions,
+): readonly Diagnostic[] {
+  if (!warnDropFlags) return [];
+  return flags.flatMap(({ place, declaredAt, cause }) => {
+    const span = tokens[declaredAt]?.span;
+    if (span === undefined || isPreludeToken(tokens, declaredAt)) return [];
+    const onlyIfThrown = cause === "Throws";
+    const kind: DiagnosticKind = {
+      kind: "OwnConditionalDropFlag",
+      name: place,
+      onlyIfThrown,
+    };
+    return [warningDiagnostic(kind, some(span))];
+  });
+}
+
 /**
  * Compile Hedge source to JavaScript. Runs the full pipeline - lex, parse,
  * resolve, borrow-check, optimize, generate - and collects diagnostics. `code`
@@ -73,7 +95,7 @@ function checkOwnership(
  */
 export function compile(
   source: string,
-  _options: CompileOptions = {},
+  options: CompileOptions = {},
 ): CompileResult {
   const {
     program: programOpt,
@@ -95,12 +117,14 @@ export function compile(
     analysis.facts.bindings,
   );
   const ownership = checkOwnership(analysis, tokens);
+  const warnings = dropFlagWarnings(ownership.drops, tokens, options);
   const diagnostics = [
     ...lexDiagnostics,
     ...parseDiagnostics,
     ...analysis.diagnostics,
     ...borrowChecked,
     ...ownership.diagnostics,
+    ...warnings,
   ];
   if (hasError(diagnostics)) {
     return { diagnostics, code: none() };

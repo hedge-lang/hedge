@@ -358,7 +358,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "OwnCannotMoveOutOfElement", place: "a[_]" },
   { kind: "OwnCannotMoveOutOfReference", place: "*r" },
   { kind: "OwnCannotMoveInGuard", name: "s" },
-  { kind: "OwnConditionalDropFlag", name: "x" },
+  { kind: "OwnConditionalDropFlag", name: "x", onlyIfThrown: false },
   { kind: "OwnAmbiguousDrop", name: "x" },
 ];
 

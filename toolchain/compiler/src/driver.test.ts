@@ -807,6 +807,61 @@ describe("driver", (): void => {
       expect(isSome(result.code)).toBe(true);
     });
 
+    const prelude = `
+      struct Loud { id: i32 }
+      impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+      struct Pair { a: Loud, b: Loud }
+      fn loud(id: i32) -> Loud { Loud { id: id } }
+      fn take(x: Loud) {}
+    `;
+
+    it.each([
+      {
+        flag: "a value moved on some paths",
+        body: "fn f(c: bool) { let x = loud(1); if c { take(x); } }",
+        warnings: [
+          "`x` needs a runtime drop flag: it is moved on some paths but not others",
+        ],
+      },
+      {
+        flag: "a value moved after something that can throw",
+        body: "fn f() { let x = loud(1); print(0); take(x); }",
+        warnings: [
+          "`x` needs a runtime drop flag, only so that it is released if an operation throws",
+        ],
+      },
+      {
+        flag: "a field moved on some paths",
+        body: "fn f(c: bool) { let p = Pair { a: loud(1), b: loud(2) }; if c { take(p.a); } }",
+        warnings: [
+          "`p.a` needs a runtime drop flag: it is moved on some paths but not others",
+        ],
+      },
+      {
+        flag: "nothing, for a value never moved",
+        body: "fn f() { let x = loud(1); print(x.id); }",
+        warnings: [],
+      },
+    ])("reports $flag", ({ body, warnings }) => {
+      const result = compile(`${prelude} ${body} fn main() {}`, {
+        warnDropFlags: true,
+      });
+
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual(warnings);
+      expect(result.diagnostics.map((d) => d.severity)).toEqual(
+        warnings.map(() => "warning"),
+      );
+      expect(isSome(result.code)).toBe(true);
+    });
+
+    it("reports no flag unless asked to", (): void => {
+      const result = compile(
+        `${prelude} fn f(c: bool) { let x = loud(1); if c { take(x); } } fn main() {}`,
+      );
+
+      expect(result.diagnostics).toEqual([]);
+    });
+
     it("defaults to false when options is omitted entirely", (): void => {
       const result = compile(`
         fn main() {

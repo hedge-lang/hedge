@@ -668,7 +668,12 @@ export type DiagnosticKind =
       readonly place: string;
       readonly name: string;
     }
-  | { readonly kind: "OwnConditionalDropFlag"; readonly name: string }
+  | {
+      readonly kind: "OwnConditionalDropFlag";
+      readonly name: string;
+      /** Only an error path disagrees about whether the value is owned. */
+      readonly onlyIfThrown: boolean;
+    }
   | { readonly kind: "OwnAmbiguousDrop"; readonly name: string };
 
 export type RadixName = "hex" | "octal" | "binary";

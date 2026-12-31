@@ -17,7 +17,7 @@ import {
   type Projection,
 } from "../mir/ast.js";
 import { structsByName } from "../mir/shapes.js";
-import { isSome, none, some, type Option } from "../option.js";
+import { isSome, none, some, unwrapSomeOr, type Option } from "../option.js";
 import type * as Semantics from "../semantics/ast.js";
 import {
   genericBindings,
@@ -274,8 +274,14 @@ function releaseOf(
   if (held.value !== "FlaggedGuard" && !isUnsure(found, path)) {
     return some({ kind: held.value });
   }
-  const cause = causeOf(found, path);
   const clearedAt = takenAt(taken, path);
+  // A flag nothing clears stays set. An error path from before the value was
+  // stored is all that could ask for one.
+  if (clearedAt.length === 0) {
+    if (reassignable) return some({ kind: "Guard" });
+    return some({ kind: "Direct" });
+  }
+  const cause = causeOf(found, path);
   return some({ kind: "FlaggedGuard", cause, clearedAt });
 }
 
@@ -388,6 +394,38 @@ export interface DropPlan {
   readonly locals: ReadonlyMap<number, PlannedLocal>;
   /** Keyed by the assignment in the source. */
   readonly assignments: ReadonlyMap<number, PlannedReplacement>;
+  /** Every place released through a runtime flag. */
+  readonly flags: readonly FlaggedPlace[];
+}
+
+interface FlaggedPlace {
+  /** The place as the source would name it. */
+  readonly place: string;
+  readonly declaredAt: number;
+  readonly cause: FlagCause;
+}
+
+function flaggedPlaces(
+  body: Body,
+  { local, declaredAt, release }: PlannedLocal,
+): readonly FlaggedPlace[] {
+  const declared = body.locals[local.index]?.name ?? none();
+  const name = unwrapSomeOr(declared, "the destructured value");
+  if (release.kind === "FlaggedGuard") {
+    return [{ place: name, declaredAt, cause: release.cause }];
+  }
+  if (release.kind !== "Parts") return [];
+  return release.parts.flatMap(({ path, flag }): FlaggedPlace[] => {
+    if (!isSome(flag)) return [];
+    const place = [name, ...path.map(memberName)].join(".");
+    return [{ place, declaredAt, cause: flag.value.cause }];
+  });
+}
+
+function memberName(projection: Projection): string {
+  if (projection.kind === "Field") return projection.name;
+  assert(projection.kind === "Element", "Expected a field or an element");
+  return String(projection.position);
 }
 
 interface PlannedReplacement {
@@ -397,7 +435,7 @@ interface PlannedReplacement {
 }
 
 export function emptyPlan(): DropPlan {
-  return { locals: new Map(), assignments: new Map() };
+  return { locals: new Map(), assignments: new Map(), flags: [] };
 }
 
 function replacementsIn(
@@ -431,13 +469,17 @@ export function planProgram(
 ): DropPlan {
   const locals = new Map<number, PlannedLocal>();
   const assignments = new Map<number, PlannedReplacement>();
+  const flags: FlaggedPlace[] = [];
   for (const body of bodies) {
     const planned = planDrops(body, context);
-    for (const each of planned) locals.set(each.declaredAt, each);
+    for (const each of planned) {
+      locals.set(each.declaredAt, each);
+      flags.push(...flaggedPlaces(body, each));
+    }
     const replaced = replacementsIn(body, context.hasDropImpl, planned);
     for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
   }
-  return { locals, assignments };
+  return { locals, assignments, flags };
 }
 
 export function planDrops(
