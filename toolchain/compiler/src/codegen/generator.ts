@@ -840,8 +840,13 @@ function emitDropGuard(guard: DropGuardExpression): string {
   return `({ [Symbol.dispose]() { ${body} } })`;
 }
 
-function emitClearFlags({ flags, value }: ClearFlagsExpression): string {
+function emitClearFlags(expression: ClearFlagsExpression): string {
+  const { flags, value, after } = expression;
   const cleared = flags.map((flag) => `${flag} = false`);
+  if (after) {
+    const marked = [...cleared, "value"].join(", ");
+    return `((value) => (${marked}))(${emitExpression(value)})`;
+  }
   return `(${[...cleared, emitExpression(value)].join(", ")})`;
 }
 

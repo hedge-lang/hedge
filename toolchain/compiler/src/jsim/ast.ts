@@ -198,11 +198,14 @@ export interface DropGuardExpression {
   readonly abstract: boolean;
 }
 
-/** `value`, after marking each of `flags` as no longer owned. */
+/** `value`, with each of `flags` marked as no longer owned. */
 export interface ClearFlagsExpression {
   readonly kind: "ClearFlagsExpression";
   readonly flags: readonly string[];
   readonly value: Expression;
+  /** Marked once `value` is evaluated, so that nothing is marked if that
+   * throws. Otherwise marked first. */
+  readonly after: boolean;
 }
 
 export interface DisposeCallStatement {

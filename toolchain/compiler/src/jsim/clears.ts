@@ -1,0 +1,139 @@
+/**
+ * @module
+ *
+ * A value is handed over only once everything it is handed over with has been
+ * evaluated: a later operand may throw, and the value is still owned then.
+ */
+
+import { isSome, mapSome } from "../option.js";
+import type * as JSIM from "./ast.js";
+
+function cannotThrow(expression: JSIM.Expression): boolean {
+  switch (expression.kind) {
+    case "BooleanLiteral":
+    case "StringLiteral":
+    case "NumberLiteral":
+    case "Identifier":
+      return true;
+    case "FieldAccessExpression":
+      return cannotThrow(expression.object);
+    case "ClearFlagsExpression":
+      return !expression.after && cannotThrow(expression.value);
+    default:
+      return false;
+  }
+}
+
+interface Lifted {
+  readonly flags: readonly string[];
+  readonly value: JSIM.Expression;
+}
+
+/** Takes out the clears of the values `expression` is built from. A call has
+ * already been handed its own. */
+function lift(expression: JSIM.Expression): Lifted {
+  if (expression.kind === "ClearFlagsExpression") {
+    const inner = lift(expression.value);
+    const flags = [...expression.flags, ...inner.flags];
+    return { flags, value: inner.value };
+  }
+  const flags: string[] = [];
+  const value = overOperands(expression, (operands) =>
+    operands.map((operand) => {
+      const lifted = lift(operand);
+      flags.push(...lifted.flags);
+      return lifted.value;
+    }),
+  );
+  return { flags, value };
+}
+
+type OnOperands = (
+  operands: readonly JSIM.Expression[],
+) => readonly JSIM.Expression[];
+
+/** Rebuilds a literal from its operands, in the order they are evaluated.
+ * Anything else is left as it is. */
+function overOperands(
+  expression: JSIM.Expression,
+  rebuild: OnOperands,
+): JSIM.Expression {
+  if (expression.kind === "ArrayExpression") {
+    return { ...expression, elements: rebuild(expression.elements) };
+  }
+  if (expression.kind === "TupleExpression") {
+    return { ...expression, elements: rebuild(expression.elements) };
+  }
+  if (expression.kind === "StructExpression") {
+    return overFields(expression, rebuild);
+  }
+  return expression;
+}
+
+function fieldValue(
+  field: JSIM.StructExpression["fields"][number],
+): JSIM.Expression[] {
+  if (field.kind === "SpreadExpression") return [field.expression];
+  return isSome(field.value) ? [field.value.value] : [];
+}
+
+function overFields(
+  expression: JSIM.StructExpression,
+  rebuild: OnOperands,
+): JSIM.StructExpression {
+  const rebuilt = rebuild(expression.fields.flatMap(fieldValue)).values();
+  const next = (old: JSIM.Expression): JSIM.Expression =>
+    rebuilt.next().value ?? old;
+  const fields = expression.fields.map((field) => {
+    if (field.kind === "SpreadExpression") {
+      return { ...field, expression: next(field.expression) };
+    }
+    return { ...field, value: mapSome(field.value, next) };
+  });
+  return { ...expression, fields };
+}
+
+function lastThatMayThrow(operands: readonly JSIM.Expression[]): number {
+  return operands.reduce((found, operand, at) => {
+    if (cannotThrow(operand)) return found;
+    return at;
+  }, -1);
+}
+
+/** Moves each operand's clears past the last operand, where a later one may
+ * throw. */
+function defer(
+  operands: readonly JSIM.Expression[],
+): readonly JSIM.Expression[] {
+  const unsafe = lastThatMayThrow(operands);
+  const flags: string[] = [];
+  const held = operands.map((operand, at) => {
+    if (at >= unsafe) return operand;
+    const lifted = lift(operand);
+    flags.push(...lifted.flags);
+    return lifted.value;
+  });
+  const last = held.at(-1);
+  if (flags.length === 0 || last === undefined) return operands;
+  const cleared: JSIM.ClearFlagsExpression = {
+    kind: "ClearFlagsExpression",
+    flags,
+    value: last,
+    after: !cannotThrow(last),
+  };
+  return [...held.slice(0, -1), cleared];
+}
+
+export function deferClears(expression: JSIM.Expression): JSIM.Expression {
+  if (expression.kind === "CallExpression") {
+    return { ...expression, arguments: defer(expression.arguments) };
+  }
+  if (expression.kind === "MethodCallExpression") {
+    const [receiver = expression.receiver, ...rest] = defer([
+      expression.receiver,
+      ...expression.arguments,
+    ]);
+    return { ...expression, receiver, arguments: rest };
+  }
+  return overOperands(expression, defer);
+}

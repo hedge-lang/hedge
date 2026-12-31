@@ -886,6 +886,22 @@ function runEmittedJs(javascript: string): string[] {
   return stdout;
 }
 
+/** What `javascript` prints before it throws, which it is expected to. */
+function outputBeforeThrow(javascript: string): string[] {
+  const stdout: string[] = [];
+  const print = (value: unknown): void => {
+    stdout.push(String(value));
+  };
+  const body = javascript.startsWith("#!") ? `// ${javascript}` : javascript;
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const run = new Function("print", body);
+  expect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    run(print);
+  }).toThrow();
+  return stdout;
+}
+
 function emittedJs(source: string): string {
   const result = compile(source);
   expect(result.diagnostics).toEqual([]);
@@ -3987,6 +4003,45 @@ describe("partial moves by destructuring a struct", (): void => {
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
       "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
     ]);
+  });
+});
+
+describe("releasing a value when a later operand throws", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    struct Holder { v: Loud, n: i32 }
+    struct Sink { n: i32 }
+    impl Sink { fn put(&self, x: Loud, n: i32) {} }
+    fn loud(id: i32) -> Loud { Loud { id: id } }
+    fn at(i: usize) -> i32 { let a = [0]; a[i] }
+    fn eat(x: Loud, n: i32) {}
+    fn hold(h: Holder, n: i32) {}
+    fn two(x: Loud, y: Loud, n: i32) {}
+  `;
+
+  it.each([
+    { taker: "a method call", body: "Sink { n: 0 }.put(x, at(5));" },
+    { taker: "a struct literal", body: "let h = Holder { v: x, n: at(5) };" },
+    {
+      taker: "a literal in a call",
+      body: "hold(Holder { v: x, n: 0 }, at(5));",
+    },
+    { taker: "a call in an if", body: "eat(x, if true { at(5) } else { 0 });" },
+  ])("releases what $taker had not yet taken", ({ body }) => {
+    const js = emittedJs(`${prelude}
+        fn main() { let x = loud(1); ${body} }
+      `);
+
+    expect(outputBeforeThrow(js)).toEqual(["1"]);
+  });
+
+  it("releases two values handed over together", (): void => {
+    const js = emittedJs(`${prelude}
+      fn main() { let x = loud(1); let y = loud(2); two(x, y, at(5)); }
+    `);
+
+    expect(outputBeforeThrow(js)).toEqual(["2", "1"]);
   });
 });
 

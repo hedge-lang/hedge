@@ -101,6 +101,7 @@ import {
   releasedByDeclaration,
   releaseStatements,
 } from "./drops.js";
+import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
 import { declarationsOf } from "../ownership/control-flow-graph.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
@@ -426,11 +427,11 @@ export function parseExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const value = lowerExpression(ctx, expression);
+  const value = deferClears(lowerExpression(ctx, expression));
   const cleared = ctx.clears.get(expression.tokenId);
   if (cleared === undefined) return value;
   const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
-  return { kind: "ClearFlagsExpression", flags, value };
+  return { kind: "ClearFlagsExpression", flags, value, after: false };
 }
 
 function lowerExpression(
