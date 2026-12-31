@@ -74,9 +74,9 @@ import {
   compoundAssignMethodName,
   eitherOperandTraitDispatched,
   isTraitDispatchOperandType,
-  orderingTagsFor,
   traitDispatchCall,
   unaryTraitDispatchCall,
+  orderingResult,
 } from "./operators.js";
 import {
   ENUM_PAYLOAD_DISPOSABLE_FIELDS,
@@ -90,7 +90,6 @@ import {
   jsimFieldAccess,
   jsimIntLiteral,
   makeSpread,
-  tagComparison,
   variantTagCondition,
   withDefenseInDepthThrow,
   withRefutablePatternThrow,
@@ -112,6 +111,7 @@ import {
   holdingOperands,
   operand,
   unnamedReleases,
+  scrutineeReleases,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
@@ -1051,7 +1051,11 @@ function jsimIfLetStatement(
       type: none(),
     };
 
-    const left = unnamedReleases(ctx, scrutineeName, letExpr.scrutinee.tokenId);
+    const left = scrutineeReleases(
+      ctx,
+      scrutineeName,
+      letExpr.scrutinee.tokenId,
+    );
     const compiled = jsimIfLetThenBranch(
       ctx,
       ifExpr,
@@ -1320,7 +1324,7 @@ function jsimMatchBody(
     };
     const scrutineeType = matchExpr.scrutinee.type;
     const scrutinee = matchScrutineeOf(scrutineeIdent, scrutineeType);
-    const left = unnamedReleases(
+    const left = scrutineeReleases(
       ctx,
       scrutineeName,
       matchExpr.scrutinee.tokenId,
@@ -2041,32 +2045,7 @@ function parseTraitOrderingComparison(
     right,
     binExp.tokenId,
   );
-  const tags = orderingTagsFor(binExp.operator);
-  if (tags.length === 1) {
-    return tagComparison(ctx, call, tags, binExp.tokenId);
-  }
-  const ordName = reserveLocalName(ctx, "ord");
-  return {
-    kind: "CallExpression",
-    callee: {
-      kind: "ArrowFunctionExpression",
-      params: [ordName],
-      body: [
-        {
-          kind: "ReturnStatement",
-          value: some(
-            tagComparison(
-              ctx,
-              { kind: "Identifier", value: ordName, type: none() },
-              tags,
-              binExp.tokenId,
-            ),
-          ),
-        },
-      ],
-    },
-    arguments: [call],
-  };
+  return orderingResult(ctx, call, binExp);
 }
 
 /** The `x.<method>(y)`-shaped call a trait-dispatched arithmetic/bitwise/

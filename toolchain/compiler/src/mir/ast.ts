@@ -291,8 +291,7 @@ export interface Body {
   readonly reassignable: ReadonlySet<number>;
   /** The positions of the temporaries released as their statement ends. */
   readonly statementEnd: ReadonlySet<number>;
-  /** The positions of the temporaries that outlast their statement's own: those
-   * a binding borrows, and those a `match` or `if let` tests. */
+  /** The positions of the temporaries that last as long as a borrow of them. */
   readonly extended: ReadonlySet<number>;
   /** The positions of the new values a field or method is reached through. */
   readonly reached: ReadonlySet<number>;

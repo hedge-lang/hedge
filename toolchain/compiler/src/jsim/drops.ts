@@ -118,17 +118,25 @@ export function held(
     ? ctx.temporaries.at(-1)
     : [...ctx.temporaries].reverse().find((each) => each.lasting);
   assert(holder !== undefined, "Expected somewhere to hold a new value");
-  let name: string;
-  if (isSome(holder.name)) {
-    name = holder.name.value;
-  } else {
-    name = reserveLocalName(ctx, "temporaries");
-    holder.name = some(name);
-  }
+  return use(holderName(ctx, holder), value, releases);
+}
+
+function holderName(ctx: JsimContext, holder: TemporaryHolder): string {
+  if (isSome(holder.name)) return holder.name.value;
+  const name = reserveLocalName(ctx, "temporaries");
+  holder.name = some(name);
+  return name;
+}
+
+function use(
+  holder: string,
+  value: JSIM.Expression,
+  releases: JSIM.HeldTemporaryExpression["releases"],
+): JSIM.Expression {
   const parameter = HELD_PARAMETER;
   return {
     kind: "HeldTemporaryExpression",
-    holder: name,
+    holder,
     value,
     parameter,
     releases,
@@ -532,4 +540,30 @@ export function unnamedReleases(
   tokenId: number,
 ): JSIM.LetStatement[] {
   return releaseStatements(ctx, { source: name, emitted: name, tokenId });
+}
+
+/** What releases a matched value, which `key` identifies. A new one is released
+ * as the statement ends, so the statement's holder takes what would otherwise
+ * be released where the match is. */
+export function scrutineeReleases(
+  ctx: JsimContext,
+  name: string,
+  key: number,
+): JSIM.Statement[] {
+  const releases = unnamedReleases(ctx, name, key);
+  const holder = ctx.temporaries.at(-1);
+  const planned = ctx.drops.locals.get(key);
+  if (holder === undefined || planned?.endsWithStatement !== true) {
+    return releases;
+  }
+  const whole: JSIM.Expression = {
+    kind: "Identifier",
+    value: HELD_PARAMETER,
+    type: none(),
+  };
+  return releases.map((statement) => {
+    if (!statement.dispose || !isSome(statement.value)) return statement;
+    const release = [{ target: whole, abstract: false }];
+    return use(holderName(ctx, holder), statement.value.value, release);
+  });
 }

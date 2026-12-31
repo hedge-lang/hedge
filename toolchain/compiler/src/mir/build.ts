@@ -1144,15 +1144,15 @@ function readScrutinee(
   builder.statements.push({ kind: "Read", tokenId, place });
 }
 
-/** A new value that is matched lasts through the arms. Where a reference may
- * leave them, it is left alone. */
+/** A new value that is matched lasts to the end of the statement. Where a
+ * reference may leave the arms, it is left alone. */
 function releaseAfterMatch(
   builder: Builder,
   scrutinee: Semantics.Expression,
   place: Place,
 ): void {
   if (builder.escaping || isPlaceExpression(builder, scrutinee)) return;
-  builder.extended.add(place.local.index);
+  builder.statementEnd.add(place.local.index);
 }
 
 function lowerArms(
