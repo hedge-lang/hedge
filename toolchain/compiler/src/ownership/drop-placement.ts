@@ -1058,9 +1058,8 @@ function collectPatternDeclarations(
 }
 
 /**
- * Special-cased like LetStatement (see walkLetInitializer) - moves only if
- * some arm binds a non-Copy name, checked across all arms up front since
- * this runs once before the fork.
+ * Moves a named scrutinee only if some arm binds a non-Copy name, checked
+ * across all arms up front since this runs once before the fork.
  */
 function walkMatchScrutinee(
   ctx: Ctx,

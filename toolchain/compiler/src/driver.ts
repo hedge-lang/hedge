@@ -42,8 +42,9 @@ function hasError(diagnostics: readonly Diagnostic[]): boolean {
 
 /**
  * Moves are checked in every function that analyzed cleanly. Drop placement
- * needs the whole program to have, and follows the same moves, so where the
- * checker has spoken its errors would only repeat them.
+ * needs the whole program to have. It follows the same moves, so its errors are
+ * held back once the checker has reported one: most would repeat it, and the
+ * rest show when that is fixed.
  */
 function checkOwnership(
   analysis: AnalysisResult,

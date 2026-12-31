@@ -2285,7 +2285,7 @@ describe("execution tests", (): void => {
       // [T; N] is move-only, not Copy (even with Copy elements - a JS
       // Array/TypedArray is itself a reference type, so a naive copy would
       // alias rather than duplicate). This exercises the move (only `b` is
-      // used afterward, matching move-check.ts's own compile-time rules)
+      // used afterward, as the move checker requires)
       // and confirms the array-disposer helper doesn't crash at scope exit.
       assertRunsTo(
         `
