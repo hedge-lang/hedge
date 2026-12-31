@@ -460,3 +460,75 @@ export function replacement(
     span: none(),
   });
 }
+
+/** What identifies `expression` to the plan, if it has operands. */
+function operandsKey(expression: Semantics.Expression): number | undefined {
+  if (expression.kind === "MethodCallExpression") {
+    return expression.method.tokenId;
+  }
+  if (
+    expression.kind === "CallExpression" ||
+    expression.kind === "StructExpression" ||
+    expression.kind === "ArrayExpression"
+  ) {
+    return expression.tokenId;
+  }
+  return undefined;
+}
+
+/** Lowers `expression`, with somewhere to keep its operands where the plan
+ * holds any. */
+export function holdingOperands(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+  lower: () => JSIM.Expression,
+): JSIM.Expression {
+  const key = operandsKey(expression);
+  if (key === undefined || !ctx.drops.pending.has(key)) return lower();
+  const holder = reserveLocalName(ctx, "pending");
+  ctx.pendingNames.set(key, holder);
+  const value = lower();
+  return { kind: "TemporaryScopeExpression", holder, value };
+}
+
+/** An operand as its call or literal takes it: held until the rest are there,
+ * or the one that hands them all over. */
+export function operand(
+  ctx: JsimContext,
+  { key, index }: { key: number; index: number },
+  value: JSIM.Expression,
+): JSIM.Expression {
+  const planned = ctx.drops.pending.get(key);
+  if (planned === undefined) return value;
+  const abstract = planned.held.get(index);
+  if (abstract === undefined && index !== planned.passAt) return value;
+  const holder = ctx.pendingNames.get(key);
+  assert(holder !== undefined, "Expected somewhere to hold an operand");
+  const parameter = HELD_PARAMETER;
+  const target: JSIM.Expression = {
+    kind: "Identifier",
+    value: parameter,
+    type: none(),
+  };
+  // With nothing to release, this hands over what is held.
+  let releases: { target: JSIM.Expression; abstract: boolean }[] = [];
+  if (abstract !== undefined) releases = [{ target, abstract }];
+  return {
+    kind: "HeldTemporaryExpression",
+    holder,
+    value,
+    parameter,
+    releases,
+  };
+}
+
+/** Releases what is planned for a new value held in the temporary `name`.
+ * They declare the flags that the pattern's bindings clear, so lower them
+ * before the pattern. `tokenId` is the one the plan records the value by. */
+export function unnamedReleases(
+  ctx: JsimContext,
+  name: string,
+  tokenId: number,
+): JSIM.LetStatement[] {
+  return releaseStatements(ctx, { source: name, emitted: name, tokenId });
+}

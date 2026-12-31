@@ -271,6 +271,17 @@ export interface BasicBlock {
   readonly terminator: Terminator;
 }
 
+/** The operands a call or literal does not have yet while a later one is being
+ * evaluated, and can throw. */
+export interface PendingOperands {
+  readonly held: readonly {
+    readonly index: number;
+    readonly type: Semantics.Type;
+  }[];
+  /** The last operand that runs code, after which all are handed over. */
+  readonly passAt: number;
+}
+
 export interface Body {
   readonly name: string;
   readonly tokenId: number;
@@ -282,6 +293,10 @@ export interface Body {
   readonly statementEnd: ReadonlySet<number>;
   /** The positions of the temporaries that last as long as a borrow of them. */
   readonly extended: ReadonlySet<number>;
+  /** The positions of the new values a field or method is reached through. */
+  readonly reached: ReadonlySet<number>;
+  /** Keyed by the call or literal whose operands they are. */
+  readonly pending: ReadonlyMap<number, PendingOperands>;
   readonly blocks: readonly BasicBlock[];
 }
 

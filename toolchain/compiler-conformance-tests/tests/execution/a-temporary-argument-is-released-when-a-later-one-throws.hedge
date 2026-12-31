@@ -1,0 +1,18 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn at(i: usize) -> i32 { let a = [0]; a[i] }
+fn wrap(x: Loud) -> Loud { x }
+fn two(x: Loud, n: i32) {}
+
+fn main() {
+  two(loud(1), 0);
+  print(100); print(",");
+  two(wrap(loud(2)), 0);
+  print(200); print(",");
+  two(wrap(loud(3)), at(5));
+}

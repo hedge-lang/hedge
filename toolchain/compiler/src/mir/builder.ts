@@ -24,6 +24,7 @@ import {
   isSameLocal,
   localId,
 } from "./ast.js";
+import type { PendingOperands } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** A block to be named before it is started. */
@@ -92,6 +93,8 @@ export interface Builder {
   escaping: boolean;
   /** The new values made while `escaping`. */
   readonly borrowed: Set<number>;
+  readonly reached: Set<number>;
+  readonly pending: Map<number, PendingOperands>;
   /** Keyed by the `tokenId` of the identifier that declared the binding. */
   readonly localsByBinding: Map<number, LocalId>;
   /** Names a guard reads where they were matched, before they are bound. */
@@ -583,4 +586,39 @@ export function holdsReference(type: Semantics.Type): boolean {
   if (type.kind !== "StructType" && type.kind !== "EnumType") return false;
   if (type.lifetimeArguments.length > 0) return true;
   return type.typeArguments.some(holdsReference);
+}
+
+export function isStaticRead(
+  builder: Builder,
+  expression: Semantics.Expression,
+): expression is Semantics.CallExpression {
+  return (
+    expression.kind === "CallExpression" &&
+    builder.facts.staticReads.has(expression.tokenId)
+  );
+}
+
+/** Whether evaluating `expression` can change what an earlier operand read. */
+export function runsCode(
+  builder: Builder,
+  expression: Semantics.Expression,
+): boolean {
+  if (constant(builder, expression) !== undefined) return false;
+  if (expression.kind !== "PathExpression") return true;
+  return boundPlace(builder, expression) === undefined;
+}
+
+export function isPlaceExpression(
+  builder: Builder,
+  expression: Semantics.Expression,
+): boolean {
+  if (isStaticRead(builder, expression)) return true;
+  if (expression.kind === "PathExpression") {
+    return boundPlace(builder, expression) !== undefined;
+  }
+  return (
+    expression.kind === "FieldAccessExpression" ||
+    expression.kind === "DereferenceExpression" ||
+    expression.kind === "IndexExpression"
+  );
 }

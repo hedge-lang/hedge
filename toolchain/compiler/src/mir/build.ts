@@ -56,7 +56,11 @@ import {
   declaredBy,
   unkept,
   holdsReference,
+  isStaticRead,
+  runsCode,
+  isPlaceExpression,
 } from "./builder.js";
+import { notePending } from "./pending.js";
 import { lowerTests } from "./checks.js";
 import {
   bindMatched,
@@ -133,16 +137,6 @@ function lowerIndexPlace(
   return project(object, { kind: "Index", index: operand.place.local });
 }
 
-function isStaticRead(
-  builder: Builder,
-  expression: Semantics.Expression,
-): expression is Semantics.CallExpression {
-  return (
-    expression.kind === "CallExpression" &&
-    builder.facts.staticReads.has(expression.tokenId)
-  );
-}
-
 /** A static is reached through a reference returned by a call, which also
  * runs its initializer on first use. */
 function lowerStaticPlace(
@@ -208,21 +202,6 @@ function lowerBase(
   holdForStatement(builder, temporary.local);
   lowerInto(builder, temporary, object);
   return temporary;
-}
-
-function isPlaceExpression(
-  builder: Builder,
-  expression: Semantics.Expression,
-): boolean {
-  if (isStaticRead(builder, expression)) return true;
-  if (expression.kind === "PathExpression") {
-    return boundPlace(builder, expression) !== undefined;
-  }
-  return (
-    expression.kind === "FieldAccessExpression" ||
-    expression.kind === "DereferenceExpression" ||
-    expression.kind === "IndexExpression"
-  );
 }
 
 function lowerOperand(
@@ -326,6 +305,7 @@ function evaluateStructLiteral(
   expression: Semantics.StructExpression,
 ): Evaluated {
   const values = expression.fields.map((field) => field.value);
+  notePending(builder, expression.tokenId, values);
   let operands = lowerOperands(builder, values);
   let spread: NamedOperand[] = [];
   if (isSome(expression.base)) {
@@ -378,6 +358,8 @@ function lowerReceiver(
       moved = save(builder, moved, { type: base.type, tokenId });
     }
     const args = lowerOperands(builder, expression.arguments);
+    const { method, receiver: self } = expression;
+    notePending(builder, method.tokenId, [self, ...expression.arguments]);
     return { operands: [moved, ...args], owner };
   }
   let place = base.place;
@@ -404,6 +386,9 @@ function lowerReceiver(
     mutable,
     expression.tokenId,
   );
+  const { method, receiver: self } = expression;
+  const all = [self, ...expression.arguments];
+  notePending(builder, method.tokenId, all, { borrowed: 0 });
   return { operands: [reference, ...args], owner };
 }
 
@@ -420,6 +405,7 @@ function evaluateCall(
   builder: Builder,
   call: Semantics.CallExpression,
 ): Evaluated {
+  notePending(builder, call.tokenId, call.arguments);
   const constructed = constructorPath(call);
   if (isSome(constructed)) {
     const operands = lowerOperands(builder, call.arguments);
@@ -571,6 +557,7 @@ function evaluateLiteral(
     return evaluateRange(builder, expression);
   }
   if (expression.kind === "ArrayExpression") {
+    notePending(builder, expression.tokenId, expression.elements);
     const elements = lowerOperands(builder, expression.elements);
     const value: Rvalue = { kind: "Array", elements };
     return { kind: "Rvalue", value, mayThrow: false };
@@ -893,13 +880,6 @@ function assignTo(
   const operand = lowerOperand(builder, rhs);
   writeInto(builder, lhs, place);
   store(builder, place, tokenId, use(operand, false));
-}
-
-/** Whether evaluating `expression` can change what an earlier operand read. */
-function runsCode(builder: Builder, expression: Semantics.Expression): boolean {
-  if (constant(builder, expression) !== undefined) return false;
-  if (expression.kind !== "PathExpression") return true;
-  return boundPlace(builder, expression) === undefined;
 }
 
 /** Moves `operand` into a temporary of its own, so that it is read here. */
@@ -1453,6 +1433,8 @@ function lowerFunction(
     extended: new Set(),
     escaping: false,
     borrowed: new Set(),
+    reached: new Set(),
+    pending: new Map(),
     blocks: [],
     labels: new Map(),
     labelCount: 0,
@@ -1474,6 +1456,8 @@ function lowerFunction(
     reassignable: builder.reassignable,
     statementEnd: builder.statementEnd,
     extended: builder.extended,
+    reached: builder.reached,
+    pending: builder.pending,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };
 }

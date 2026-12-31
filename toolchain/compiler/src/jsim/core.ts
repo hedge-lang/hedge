@@ -39,8 +39,6 @@ import {
   recordEmittedName,
   reserveLocalName,
   withFunctionCtx,
-  redirectUses,
-  emittedNameForBinding,
 } from "./rename.js";
 import {
   type DispatchedArm,
@@ -57,6 +55,8 @@ import {
   topLevelPatternDispatch,
   truncateAtFirstUnconditionalArm,
   variantTagOf,
+  matchScrutineeOf,
+  redirectOrPatternUses,
 } from "./patterns.js";
 import {
   findExpressionEndTokenId,
@@ -109,27 +109,18 @@ import {
   holding,
   holdingStatements,
   replacement,
+  holdingOperands,
+  operand,
+  unnamedReleases,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
-import { declarationsOf } from "../ownership/control-flow-graph.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type { MethodTarget, UnsizeCoercion } from "../semantics/facts.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
-
-/** Releases what is planned for a new value held in the temporary `name`.
- * They declare the flags that the pattern's bindings clear, so lower them
- * before the pattern. `tokenId` is the one the plan records the value by. */
-function unnamedReleases(
-  ctx: JsimContext,
-  name: string,
-  tokenId: number,
-): JSIM.LetStatement[] {
-  return releaseStatements(ctx, { source: name, emitted: name, tokenId });
-}
 
 /**
  * `let Wrapper::Only(x) = w;` - evaluates the initializer once into a
@@ -478,6 +469,16 @@ function jsimIfExpressionAsStatement(
   return jsimIfStatement(ctx, ifExpr);
 }
 
+function operandList(
+  ctx: JsimContext,
+  key: number,
+  expressions: readonly Semantics.Expression[],
+): JSIM.Expression[] {
+  return expressions.map((each, index) =>
+    operand(ctx, { key, index }, parseExpression(ctx, each)),
+  );
+}
+
 /** An expression that stands alone, so what it holds is released with it. */
 function fullExpression(
   ctx: JsimContext,
@@ -490,7 +491,9 @@ export function parseExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const value = deferClears(lowerExpression(ctx, expression));
+  const lower = (): JSIM.Expression =>
+    deferClears(lowerExpression(ctx, expression));
+  const value = holdingOperands(ctx, expression, lower);
   // A method call or an operator shares its token with its first operand, and
   // only the operand is where the value is taken.
   const cleared = ctx.clears.get(expression.tokenId);
@@ -613,7 +616,7 @@ function parseExpressionDispatch(
         return jsimEnumTupleVariantConstruction(
           ctx,
           expression.callee.path.segments,
-          expression.arguments,
+          expression,
         );
       }
       // A tuple struct constructor call - checked on the *callee's* type,
@@ -634,7 +637,7 @@ function parseExpressionDispatch(
         kind: "CallExpression",
         callee: parseCallee(ctx, expression),
         arguments: [
-          ...expression.arguments.map((arg) => parseExpression(ctx, arg)),
+          ...operandList(ctx, expression.tokenId, expression.arguments),
           ...witnessArguments(ctx, expression.tokenId),
         ],
       };
@@ -712,7 +715,9 @@ function selfArgument(
     call.receiverKind.value.byRef &&
     call.receiverKind.value.mutable &&
     call.receiver.type.kind !== "ReferenceType";
-  if (!wantsMutCell) return receiver;
+  if (!wantsMutCell) {
+    return operand(ctx, { key: call.method.tokenId, index: 0 }, receiver);
+  }
   // A new value has nowhere to be written back to, so the cell holds it.
   if (isNewValuePlace(call.receiver)) {
     return { kind: "ValueCellExpression", value: receiver };
@@ -724,8 +729,10 @@ function jsimMethodCallExpression(
   ctx: JsimContext,
   methodCallExpression: Semantics.MethodCallExpression,
 ): JSIM.Expression {
-  const loweredArgs = methodCallExpression.arguments.map((arg) =>
-    parseExpression(ctx, arg),
+  const key = methodCallExpression.method.tokenId;
+  // The receiver is the first operand.
+  const loweredArgs = methodCallExpression.arguments.map((arg, at) =>
+    operand(ctx, { key, index: at + 1 }, parseExpression(ctx, arg)),
   );
   const target = ctx.facts.methodTargets.get(
     methodCallExpression.method.tokenId,
@@ -1153,8 +1160,10 @@ function jsimArrayExpression(
   );
   return {
     kind: "ArrayExpression",
-    elements: arrayExpression.elements.map((elem) =>
-      parseExpression(ctx, elem),
+    elements: operandList(
+      ctx,
+      arrayExpression.tokenId,
+      arrayExpression.elements,
     ),
     numericKind: arrayElementNumericKind(arrayExpression.type.elementType),
   };
@@ -1196,7 +1205,12 @@ function jsimStructExpression(
     .filter(isSome)
     .map((b) => parseExpression(ctx, b.value))
     .map(makeSpread);
-  const ownFields = [...spreads, ...fields.map((f) => makeStructField(ctx, f))];
+  const ownFields = [
+    ...spreads,
+    ...fields.map((f, index) => {
+      return makeStructField(ctx, f, { key: tokenId, index });
+    }),
+  ];
   const disposableFields = nonCopyFieldNames(fields);
   if (path.segments.length === 2 && type.kind === "EnumType") {
     const variantName = path.segments[1];
@@ -1227,11 +1241,11 @@ function jsimStructExpression(
 function jsimEnumTupleVariantConstruction(
   ctx: JsimContext,
   segments: readonly string[],
-  args: readonly Semantics.Expression[],
+  { arguments: args, tokenId }: Semantics.CallExpression,
 ): JSIM.Expression {
   return jsimEnumPayloadVariant(
     segments,
-    args.map((arg) => parseExpression(ctx, arg)),
+    operandList(ctx, tokenId, args),
     args.some((arg) => arg.type.kind !== "ReferenceType"),
   );
 }
@@ -1250,7 +1264,9 @@ function jsimTupleStructConstruction(
     fields: args.map((arg, i): JSIM.StructField => ({
       kind: "StructField",
       name: String(i),
-      value: some(parseExpression(ctx, arg)),
+      value: some(
+        operand(ctx, { key: tokenId, index: i }, parseExpression(ctx, arg)),
+      ),
     })),
     disposableFields: args
       .map((arg, i) => ({ arg, name: String(i) }))
@@ -1273,21 +1289,6 @@ function jsimMatchExpression(
       body: jsimMatchBody(ctx, matchExpr),
     },
     arguments: [],
-  };
-}
-
-/** How a pattern reads a scrutinee held in the local `ident`: a `&mut` one is
- * an accessor cell, so its place is behind `.v`, except that a `&mut dyn` one
- * is the trait object's own box. */
-function matchScrutineeOf(
-  ident: JSIM.Expression,
-  type: Semantics.Type,
-): MatchScrutinee {
-  const bindsMutRef =
-    isMutableReferenceType(type) && peelReferences(type).kind !== "DynType";
-  return {
-    expr: bindsMutRef ? jsimFieldAccess(ident, "v") : ident,
-    bindsMutRef,
   };
 }
 
@@ -1487,19 +1488,6 @@ function lowerMatchArmChain(
     }
   }
   return stmts;
-}
-
-/** A name bound by several alternatives has one declaration in each, and uses
- * are recorded against only one of them, so every declaration of the name has
- * to read whatever the emitted alternative bound. */
-function redirectOrPatternUses(ctx: JsimContext, arm: DispatchedArm): void {
-  if (arm.armPattern.kind !== "OrPattern") return;
-  const bound = declarationsOf(arm.pattern);
-  for (const declaration of declarationsOf(arm.armPattern)) {
-    const emitted = bound.find(({ name }) => name === declaration.name);
-    if (emitted === undefined) continue;
-    redirectUses(ctx, declaration.id, emittedNameForBinding(ctx, emitted));
-  }
 }
 
 function compileRangePatternInto(
@@ -1940,11 +1928,13 @@ function literalPatternExpression(
 function makeStructField(
   ctx: JsimContext,
   field: Semantics.FieldInit,
+  at: { key: number; index: number },
 ): JSIM.StructField {
+  const value = parseExpression(ctx, field.value);
   return {
     kind: "StructField",
     name: field.name.text,
-    value: some(parseExpression(ctx, field.value)),
+    value: some(operand(ctx, at, value)),
   };
 }
 

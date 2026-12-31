@@ -74,6 +74,8 @@ function body(blocks: readonly BasicBlock[]): Body {
     reassignable: new Set(),
     statementEnd: new Set(),
     extended: new Set(),
+    reached: new Set(),
+    pending: new Map(),
     blocks,
   };
 }

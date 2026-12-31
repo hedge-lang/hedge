@@ -877,7 +877,10 @@ function emitHeld({
 }: HeldTemporaryExpression): string {
   const emitted = emitExpression(value);
   const [first] = releases;
-  if (releases.length === 1 && first?.abstract === false) {
+  if (first === undefined) {
+    return `((${parameter}) => (${holder}.move(), ${parameter}))(${emitted})`;
+  }
+  if (releases.length === 1 && !first.abstract) {
     const whole = emitExpression(first.target) === parameter;
     if (whole) return `${holder}.use(${emitted})`;
   }

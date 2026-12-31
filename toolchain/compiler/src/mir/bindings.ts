@@ -286,6 +286,7 @@ export function keepNewValue(
  * yields may point into is not released with the statement: a `let` keeps it
  * for the scope, and anywhere else nothing releases it. */
 export function holdForStatement(builder: Builder, local: LocalId): void {
+  builder.reached.add(local.index);
   if (builder.escaping) {
     builder.borrowed.add(local.index);
     return;

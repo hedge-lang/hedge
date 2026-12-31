@@ -47,6 +47,9 @@ export interface JsimContext {
   /** One for each expression or statement being lowered that can hold new
    * values until it ends, innermost last. */
   readonly temporaries: TemporaryHolder[];
+  /** The holder of each call or literal being lowered that keeps its operands
+   * until it has them all. */
+  readonly pendingNames: Map<number, string>;
   /**
    * Per-function map from a binding's own `BindingId` to the emitted
    * (alpha-renamed) name it was originally bound to, recorded once at its
@@ -145,7 +148,9 @@ interface Cleared {
 
 function clearsOf(drops: DropPlan): ReadonlyMap<number, readonly Cleared[]> {
   const clears = new Map<number, Cleared[]>();
-  for (const { declaredAt, release } of drops.locals.values()) {
+  for (const { declaredAt, release, reached } of drops.locals.values()) {
+    // A part taken from a new value is held by what takes it, with no flag.
+    if (reached) continue;
     const flagged =
       release.kind === "FlaggedGuard"
         ? [{ path: [], clearedAt: release.clearedAt }]
@@ -183,6 +188,7 @@ export function createJsimContext(
     clears: clearsOf(drops),
     flagNames: [],
     temporaries: [],
+    pendingNames: new Map(),
     rename: [],
     patternBindings: { mutRef: false },
     emittedNameByBindingId: [],

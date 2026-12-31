@@ -538,7 +538,8 @@ export interface ArraySliceViewExpression {
  * number, a string, or a disposable object depending on the instantiation,
  * and `using` rejects anything that is neither an object nor `null`.
  */
-/** `value`, once `holder` has what of it is released. */
+/** `value`, once `holder` has what of it is released. With nothing to release,
+ * `value`, once `holder` has given up everything it held. */
 export interface HeldTemporaryExpression {
   readonly kind: "HeldTemporaryExpression";
   readonly holder: string;
