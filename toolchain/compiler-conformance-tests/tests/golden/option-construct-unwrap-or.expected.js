@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+function __hedgeDisposableOrNull(value) {
+  return value != null && typeof value[Symbol.dispose] === "function" ? value : null;
+}
+
 function __hedgeDisposeArray(arr) {
   arr[Symbol.dispose] = function () {
     for (const el of arr) {
@@ -12,6 +16,8 @@ function __hedgeDisposeArray(arr) {
 }
 
 function Option$unwrap_or(self, default$1) {
+  let dropFlag_default = true;
+  using dropGuard_default = ({ [Symbol.dispose]() { if (dropFlag_default) __hedgeDisposableOrNull(default$1)?.[Symbol.dispose](); } });
   return (() => {
     const matchScrutinee = self;
     switch (matchScrutinee.tag) {
@@ -20,7 +26,7 @@ function Option$unwrap_or(self, default$1) {
         return x;
       }
       case "None": {
-        return default$1;
+        return (dropFlag_default = false, default$1);
       }
       default: {
         throw new Error("unreachable");

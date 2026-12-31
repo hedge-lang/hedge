@@ -5,8 +5,8 @@ function Point$Clone$clone(self) {
 }
 
 function main() {
-  using a = ({x: 1, y: 2, [Symbol.dispose]() {}});
-  using b = Point$Clone$clone(a);
+  const a = ({x: 1, y: 2, [Symbol.dispose]() {}});
+  const b = Point$Clone$clone(a);
   print(((b.x + b.y)|0));
 }
 

@@ -4,15 +4,14 @@ import type {
   WitnessRef,
 } from "../semantics/facts.js";
 import type {
-  BranchDrop,
-  ConditionalDrop,
-  FunctionOwnership,
-  PartialDrop,
-} from "../ownership/drop-placement.js";
-import type {
-  BindingId,
-  Declaration,
-} from "../ownership/control-flow-graph.js";
+  DropPlan,
+  PlannedLocal,
+  PlannedPart,
+} from "../ownership/drop-plan.js";
+import type { BindingId } from "../ownership/control-flow-graph.js";
+import { isSome } from "../option.js";
+import { assert } from "../assert.js";
+import type { Projection } from "../mir/ast.js";
 import type { Token } from "../lexer/token.js";
 
 interface SpecializedCopy {
@@ -25,7 +24,6 @@ interface SpecializedCopy {
  */
 export interface JsimContext {
   readonly tokens: readonly Token[];
-  readonly ownership: ReadonlyMap<string, FunctionOwnership>;
   readonly rename: RenameCtx[];
   /**
    * True only while a `match` arm's pattern over a `&mut` scrutinee is being
@@ -33,44 +31,12 @@ export interface JsimContext {
    * through an accessor cell instead of copying the value out.
    */
   readonly patternBindings: { mutRef: boolean };
-  /**
-   * Per-function stack of that function's own scope-end drop map,
-   * keyed by block tokenId.
-   */
-  readonly drops: ReadonlyMap<number, readonly Declaration[]>[];
-  /**
-   * Per-function stack of that function's own conditional-drop map, keyed
-   * the same way as `drops`. A conditionally-dropped binding needs a
-   * synthesized drop-flag guard instead of `using` (see `dropFlagName`,
-   * `dropCheckStatements`).
-   */
-  readonly conditionalDrops: ReadonlyMap<number, readonly ConditionalDrop[]>[];
-  /**
-   * Per-function map from a conditionally-dropped binding's own `BindingId`
-   * to its synthesized flag's emitted name, allocated lazily on first
-   * reference (declare site, move site, or scope-exit guard -- whichever is
-   * lowered first) and reused at every later reference.
-   */
-  readonly dropFlagNames: Map<BindingId, string>[];
-  /**
-   * Per-function map from a partially-moved binding's own `BindingId` to
-   * its remaining-field drop, flattened across every block of the function.
-   */
-  readonly partialDrops: ReadonlyMap<BindingId, PartialDrop>[];
-  /**
-   * Per-function stack of that function's own statically-resolved
-   * conditional moves (see `drop-placement.ts`'s `attributeConditionalMoves`).
-   * Looked up by the `if` expression's own tokenId at `jsimIfStatement`.
-   */
-  readonly branchDrops: (readonly BranchDrop[])[];
-  /**
-   * Per-function stack of `conditionalDrops`, pre-flattened once per
-   * function (see `withFunctionCtx`) rather than on every
-   * `allConditionalDrops` call -- `lowerStatementWithDropFlags` calls it up
-   * to twice per statement, and re-flattening the map's values each time
-   * would scale with statement count for no reason.
-   */
-  readonly allConditionalDrops: (readonly ConditionalDrop[])[];
+  /** How each planned local is released, by where it is declared. */
+  readonly drops: DropPlan;
+  /** The flags to clear at each use that takes a value, by its token. */
+  readonly clears: ReadonlyMap<number, readonly Cleared[]>;
+  /** Per-function emitted name of each flag, by the place it is for. */
+  readonly flagNames: Map<string, string>[];
   /**
    * Per-function map from a binding's own `BindingId` to the emitted
    * (alpha-renamed) name it was originally bound to, recorded once at its
@@ -150,24 +116,64 @@ export interface HoistedWitness {
   readonly boundWitnesses: readonly WitnessRef[];
 }
 
+export function fieldOf(projection: Projection): string {
+  if (projection.kind === "Field") return projection.name;
+  assert(projection.kind === "Element", "Expected a field or an element");
+  return String(projection.position);
+}
+
+export function partKey(
+  declaredAt: number,
+  path: readonly Projection[],
+): string {
+  return [String(declaredAt), ...path.map(fieldOf)].join(".");
+}
+
+interface Cleared {
+  readonly key: string;
+}
+
+function clearsOf(drops: DropPlan): ReadonlyMap<number, readonly Cleared[]> {
+  const clears = new Map<number, Cleared[]>();
+  for (const { declaredAt, release } of drops.locals.values()) {
+    const flagged =
+      release.kind === "FlaggedGuard"
+        ? [{ path: [], clearedAt: release.clearedAt }]
+        : partFlags(release);
+    for (const { path, clearedAt } of flagged) {
+      const cleared = { key: partKey(declaredAt, path) };
+      for (const tokenId of clearedAt) {
+        clears.set(tokenId, [...(clears.get(tokenId) ?? []), cleared]);
+      }
+    }
+  }
+  return clears;
+}
+
+function partFlags(
+  release: PlannedLocal["release"],
+): readonly { path: PlannedPart["path"]; clearedAt: readonly number[] }[] {
+  if (release.kind !== "Parts") return [];
+  return release.parts.flatMap(({ path, flag }) => {
+    if (!isSome(flag)) return [];
+    return [{ path, clearedAt: flag.value.clearedAt }];
+  });
+}
+
 export function createJsimContext(
   tokens: readonly Token[],
-  ownership: ReadonlyMap<string, FunctionOwnership>,
+  drops: DropPlan,
   topLevelNames: Set<string>,
   topLevelFunctionNames: ReadonlyMap<number, string>,
   facts: SemanticFacts,
 ): JsimContext {
   return {
     tokens,
-    ownership,
+    drops,
+    clears: clearsOf(drops),
+    flagNames: [],
     rename: [],
     patternBindings: { mutRef: false },
-    drops: [],
-    conditionalDrops: [],
-    dropFlagNames: [],
-    partialDrops: [],
-    branchDrops: [],
-    allConditionalDrops: [],
     emittedNameByBindingId: [],
     useNameByBindingId: [],
     witnessParamNames: [],

@@ -1,0 +1,24 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); }
+}
+
+fn eat(x: Loud, n: i32) { print(100); }
+
+fn at(i: usize) -> i32 {
+  let a = [0];
+  a[i]
+}
+
+fn run() {
+  let x = Loud { id: 1 };
+  let y = Loud { id: 2 };
+  eat(x, at(5));
+}
+
+fn main() {
+  let z = Loud { id: 3 };
+  run();
+  print(200);
+}

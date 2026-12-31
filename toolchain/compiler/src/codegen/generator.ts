@@ -23,8 +23,11 @@ import type {
   UnaryOperator,
   BlockStatement,
   ConstDecl,
+  ClearFlagsExpression,
+  ReplaceExpression,
   DisposeCallStatement,
   DocComment,
+  DropGuardExpression,
   EnumDecl,
   EnumDeclVariant,
   Expression,
@@ -136,6 +139,9 @@ type PrecKey =
   | "ArraySliceViewExpression"
   | "ArraySliceCellExpression"
   | "DisposableOrNullExpression"
+  | "DropGuardExpression"
+  | "ClearFlagsExpression"
+  | "ReplaceExpression"
   | "RangeExpression"
   | "StructExpression"
   | "RefCellExpression"
@@ -383,16 +389,29 @@ const ARRAY_SLICE_VIEW_HELPER = String.raw`function ${ARRAY_SLICE_VIEW_HELPER_NA
  * read, or a full assignment like `_arr[_i] += v`) so both call sites share
  * one bounds check instead of duplicating the read/write shapes twice each.
  */
-const ARRAY_INDEX_OUT_OF_RANGE_CONDITION = "_i < 0 || _i >= _arr.length";
+function indexOutOfRange(array: string, at: string): string {
+  return `${at} < 0 || ${at} >= ${array}.length`;
+}
 const ARRAY_INDEX_OUT_OF_RANGE_THROW =
   'throw new RangeError("index out of bounds")';
+
+/** What is done with an element once its index is known to be in range. */
+interface ElementAccess {
+  /** The program's own code that runs inside the check, whose names the
+   * check must not take. */
+  readonly evaluated: string;
+  readonly access: (element: string) => string;
+}
 
 function indexBoundsCheck(
   object: string,
   index: string,
-  accessExpr: string,
+  { evaluated, access }: ElementAccess,
 ): string {
-  return `((_arr, _i) => ${ARRAY_INDEX_OUT_OF_RANGE_CONDITION} ? (() => { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; })() : (${accessExpr}))(${object}, ${index})`;
+  const array = unusedName("_arr", evaluated);
+  const at = unusedName("_i", evaluated);
+  const element = `${array}[${at}]`;
+  return `((${array}, ${at}) => ${indexOutOfRange(array, at)} ? (() => { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; })() : (${access(element)}))(${object}, ${index})`;
 }
 
 /**
@@ -458,8 +477,8 @@ function emitUnaryExpression(expression: UnaryExpression): string {
 function emitAssignmentText(
   expression: AssignExpression,
   placeText: string,
+  rhs: string,
 ): string {
-  const rhs = emitExpression(expression.rhs);
   if (isSome(expression.numericKind)) {
     const wrapped = emitWrappedCompoundAssignRhs(
       expression.numericKind.value,
@@ -473,19 +492,18 @@ function emitAssignmentText(
 }
 
 function emitAssignExpression(expression: AssignExpression): string {
+  const rhs = emitExpression(expression.rhs);
   const found = findArrayIndexPlace(expression.lhs);
   if (found !== undefined) {
     const object = emitExpression(found.object);
     const index = emitExpression(found.index);
-    const elementText = found.rebuild("_arr[_i]");
-    return indexBoundsCheck(
-      object,
-      index,
-      emitAssignmentText(expression, elementText),
-    );
+    return indexBoundsCheck(object, index, {
+      evaluated: rhs,
+      access: (element) =>
+        emitAssignmentText(expression, found.rebuild(element), rhs),
+    });
   }
-  const lhs = emitExpression(expression.lhs);
-  return emitAssignmentText(expression, lhs);
+  return emitAssignmentText(expression, emitExpression(expression.lhs), rhs);
 }
 
 function emitArrowFunctionExpression(
@@ -502,7 +520,10 @@ function emitIndexExpression(expression: IndexExpression): string {
   const object = needsAtLeast(expression.object, "IndexExpression");
   const index = emitExpression(expression.index);
   return expression.isArrayIndex
-    ? indexBoundsCheck(object, index, "_arr[_i]")
+    ? indexBoundsCheck(object, index, {
+        evaluated: "",
+        access: (element) => element,
+      })
     : `${object}[${index}]`;
 }
 
@@ -623,7 +644,7 @@ function capturedArrayIndexPlace(
   const object = emitExpression(found.object);
   const index = emitExpression(found.index);
   const body = bodyFor(found.rebuild("_arr[_i]"));
-  return `((_arr, _i) => { if (${ARRAY_INDEX_OUT_OF_RANGE_CONDITION}) { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; } return ${body}; })(${object}, ${index})`;
+  return `((_arr, _i) => { if (${indexOutOfRange("_arr", "_i")}) { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; } return ${body}; })(${object}, ${index})`;
 }
 
 function emitArraySliceCellExpression(
@@ -633,16 +654,21 @@ function emitArraySliceCellExpression(
   return `((_view) => ({ get v() { return _view; }, set v(nv) { for (let _i = 0; _i < ${String(expression.length)}; _i++) _view[_i] = nv[_i]; } }))(${view})`;
 }
 
+/** The getter and setter through which `property` reads and writes `place`. */
+function placeAccessors(property: "v" | "value", place: string): string {
+  const next = unusedName("nv", place);
+  return `get ${property}() { return ${place}; }, set ${property}(${next}) { ${place} = ${next}; }`;
+}
+
 function emitRefCellExpression(expression: RefCellExpression): string {
   const place = expression.place;
   const captured = capturedArrayIndexPlace(
     place,
-    (elementText) =>
-      `{ get v() { return ${elementText}; }, set v(nv) { ${elementText} = nv; } }`,
+    (elementText) => `{ ${placeAccessors("v", elementText)} }`,
   );
   if (captured !== undefined) return captured;
   const placeText = emitExpression(place);
-  return `({ get v() { return ${placeText}; }, set v(nv) { ${placeText} = nv; } })`;
+  return `({ ${placeAccessors("v", placeText)} })`;
 }
 
 function emitDynBoxExpression(expression: DynBoxExpression): string {
@@ -659,11 +685,11 @@ function emitDynBoxExpression(expression: DynBoxExpression): string {
   const captured = capturedArrayIndexPlace(
     expression.place,
     (elementText) =>
-      `{ get value() { return ${elementText}; }, set value(nv) { ${elementText} = nv; }, witness: ${witness}${disposer} }`,
+      `{ ${placeAccessors("value", elementText)}, witness: ${witness}${disposer} }`,
   );
   if (captured !== undefined) return captured;
   const place = emitExpression(expression.place);
-  return `({ get value() { return ${place}; }, set value(nv) { ${place} = nv; }, witness: ${witness}${disposer} })`;
+  return `({ ${placeAccessors("value", place)}, witness: ${witness}${disposer} })`;
 }
 
 function emitRangeExpression(expression: RangeExpression): string {
@@ -727,6 +753,12 @@ function emitExpression(expression: Expression): string {
       return emitArraySliceCellExpression(expression);
     case "DisposableOrNullExpression":
       return `${DISPOSABLE_OR_NULL_HELPER_NAME}(${emitExpression(expression.value)})`;
+    case "DropGuardExpression":
+      return emitDropGuard(expression);
+    case "ClearFlagsExpression":
+      return emitClearFlags(expression);
+    case "ReplaceExpression":
+      return emitReplace(expression);
     case "StructExpression":
       return emitStructExpression(expression);
     case "RefCellExpression":
@@ -821,6 +853,94 @@ function emitLet(statement: LetStatement): string {
     : `let ${statement.name};`;
 }
 
+function emitDropGuard(guard: DropGuardExpression): string {
+  const target = emitExpression(guard.target);
+  const release = guard.abstract
+    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(${target})?.[Symbol.dispose]();`
+    : `${target}[Symbol.dispose]();`;
+  const body = isSome(guard.flag)
+    ? `if (${guard.flag.value}) ${release}`
+    : release;
+  return `({ [Symbol.dispose]() { ${body} } })`;
+}
+
+function emitClearFlags(expression: ClearFlagsExpression): string {
+  const { flags, value, after } = expression;
+  const cleared = flags.map((flag) => `${flag} = false`);
+  if (after) {
+    const marked = [...cleared, "value"].join(", ");
+    return `((value) => (${marked}))(${emitExpression(value)})`;
+  }
+  return `(${[...cleared, emitExpression(value)].join(", ")})`;
+}
+
+/** A name that nothing in `text` uses, which `text` may be evaluated under. */
+function unusedName(base: string, text: string): string {
+  let name = base;
+  let suffix = 0;
+  while (text.includes(name)) {
+    suffix += 1;
+    name = `${base}$${String(suffix)}`;
+  }
+  return name;
+}
+
+/** Stores the new value in `place`, then releases the old one. The flag is set
+ * before the release, which may itself throw. */
+function replaceText(
+  replace: ReplaceExpression,
+  place: string,
+  next: string,
+): string {
+  const { flag, old, abstract, inPlace } = replace;
+  const set = isSome(flag) ? [`${flag.value} = true;`] : [];
+  if (old === "Keep") return [`${place} = ${next};`, ...set].join(" ");
+  const previous = unusedName("_old", place);
+  const release = abstract
+    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(${previous})?.[Symbol.dispose]();`
+    : `${previous}[Symbol.dispose]();`;
+  const asked = old === "ReleaseIfHeld" && isSome(flag);
+  const before = inPlace
+    ? `typeof ${place}?.[Symbol.iterator] === "function" ? ${ARRAY_DISPOSE_HELPER_NAME}([...${place}]) : ${place}`
+    : place;
+  const owned = unusedName("_held", place);
+  const held = asked ? [`const ${owned} = ${flag.value};`] : [];
+  return [
+    ...held,
+    `const ${previous} = ${before};`,
+    `${place} = ${next};`,
+    ...set,
+    asked ? `if (${owned}) ${release}` : release,
+  ].join(" ");
+}
+
+/** The target is read and then written, so what it is reached through is
+ * evaluated once, ahead of the value. */
+function emitReplace(replace: ReplaceExpression): string {
+  const value = emitExpression(replace.value);
+  const store = (place: string): string => {
+    const next = unusedName("_new", place);
+    return `((${next}) => { ${replaceText(replace, place, next)} })(${value})`;
+  };
+  const { target } = replace;
+  const found = findArrayIndexPlace(target);
+  if (found !== undefined) {
+    const object = emitExpression(found.object);
+    const index = emitExpression(found.index);
+    return indexBoundsCheck(object, index, {
+      evaluated: value,
+      access: (element) => store(found.rebuild(element)),
+    });
+  }
+  if (target.kind !== "FieldAccessExpression") {
+    return store(emitExpression(target));
+  }
+  const object = emitExpression(target.object);
+  const held = unusedName("_object", value);
+  const field = `${held}.${target.field}`;
+  return `((${held}) => ${store(field)})(${object})`;
+}
+
 function emitDisposeCall(statement: DisposeCallStatement): string {
   return `${statement.target}[Symbol.dispose]();`;
 }
@@ -865,6 +985,9 @@ function emitStatement(statement: Statement): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "DropGuardExpression":
+    case "ClearFlagsExpression":
+    case "ReplaceExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":
@@ -937,7 +1060,8 @@ function emitFunctionPart(decl: FunctionDef): EmittedPart {
         });
       }
     } else if (
-      entry.stmt.kind === "AssignExpression" &&
+      (entry.stmt.kind === "AssignExpression" ||
+        entry.stmt.kind === "ReplaceExpression") &&
       isSome(entry.stmt.span)
     ) {
       mappings.push({
@@ -1088,6 +1212,9 @@ function emitItem(item: Item): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "DropGuardExpression":
+    case "ClearFlagsExpression":
+    case "ReplaceExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":

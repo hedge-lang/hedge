@@ -807,6 +807,61 @@ describe("driver", (): void => {
       expect(isSome(result.code)).toBe(true);
     });
 
+    const prelude = `
+      struct Loud { id: i32 }
+      impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+      struct Pair { a: Loud, b: Loud }
+      fn loud(id: i32) -> Loud { Loud { id: id } }
+      fn take(x: Loud) {}
+    `;
+
+    it.each([
+      {
+        flag: "a value moved on some paths",
+        body: "fn f(c: bool) { let x = loud(1); if c { take(x); } }",
+        warnings: [
+          "`x` needs a runtime drop flag: it is moved on some paths but not others",
+        ],
+      },
+      {
+        flag: "a value moved after something that can throw",
+        body: "fn f() { let x = loud(1); print(0); take(x); }",
+        warnings: [
+          "`x` needs a runtime drop flag, only so that it is released if an operation throws",
+        ],
+      },
+      {
+        flag: "a field moved on some paths",
+        body: "fn f(c: bool) { let p = Pair { a: loud(1), b: loud(2) }; if c { take(p.a); } }",
+        warnings: [
+          "`p.a` needs a runtime drop flag: it is moved on some paths but not others",
+        ],
+      },
+      {
+        flag: "nothing, for a value never moved",
+        body: "fn f() { let x = loud(1); print(x.id); }",
+        warnings: [],
+      },
+    ])("reports $flag", ({ body, warnings }) => {
+      const result = compile(`${prelude} ${body} fn main() {}`, {
+        warnDropFlags: true,
+      });
+
+      expect(result.diagnostics.map((d) => messageOf(d))).toEqual(warnings);
+      expect(result.diagnostics.map((d) => d.severity)).toEqual(
+        warnings.map(() => "warning"),
+      );
+      expect(isSome(result.code)).toBe(true);
+    });
+
+    it("reports no flag unless asked to", (): void => {
+      const result = compile(
+        `${prelude} fn f(c: bool) { let x = loud(1); if c { take(x); } } fn main() {}`,
+      );
+
+      expect(result.diagnostics).toEqual([]);
+    });
+
     it("defaults to false when options is omitted entirely", (): void => {
       const result = compile(`
         fn main() {
@@ -883,6 +938,22 @@ function runEmittedJs(javascript: string): string[] {
   const fn = new Function(...Object.keys(env), body);
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call
   fn(...Object.values(env));
+  return stdout;
+}
+
+/** What `javascript` prints before it throws, which it is expected to. */
+function outputBeforeThrow(javascript: string): string[] {
+  const stdout: string[] = [];
+  const print = (value: unknown): void => {
+    stdout.push(String(value));
+  };
+  const body = javascript.startsWith("#!") ? `// ${javascript}` : javascript;
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const run = new Function("print", body);
+  expect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    run(print);
+  }).toThrow();
   return stdout;
 }
 
@@ -1240,6 +1311,7 @@ describe("method-call codegen", (): void => {
   it("disposes an owned local declared inside a method body at method-scope end", (): void => {
     const js = emittedJs(`
       struct Res { fd: i32 }
+      impl Drop for Res { fn drop(&mut self) { print(self.fd); } }
       struct Holder { x: i32 }
       impl Holder {
         fn work(&self) -> i32 { let r = Res { fd: 1 }; self.x }
@@ -1247,7 +1319,7 @@ describe("method-call codegen", (): void => {
       fn main() { let h = Holder { x: 5 }; print(h.work()); }
     `);
     expect(js).toMatch(/function Holder\$work\(self\) \{\s*\n\s*using r = /);
-    expect(runEmittedJs(js)).toEqual(["5"]);
+    expect(runEmittedJs(js)).toEqual(["1", "5"]);
   });
 
   it("calls `Trait$m$default` for a trait default method the impl does not override, and runs", (): void => {
@@ -3513,34 +3585,34 @@ describe("releasing values in programs that keep part of a moved value", (): voi
     {
       shape: "a match on it sits in an if",
       body: `${bound} if c { ${matched} }`,
-      output: ["1", "0"],
+      output: ["1", "0", "2"],
     },
     {
       shape: "an if let on it sits in an if",
       body: `${bound} if c { if let Pair { a, .. } = p { take(a); } }`,
-      output: ["1", "0"],
+      output: ["1", "0", "2"],
     },
     {
       shape: "a match on it sits in a match arm",
       body: `${bound} match c { true => ${matched}, false => {} }`,
-      output: ["1", "0"],
+      output: ["1", "0", "2"],
     },
     {
       shape: "a match on it sits in an if that is not taken",
       body: `${bound} if !c { ${matched} }`,
-      output: ["2", "1", "0"],
+      output: ["0", "2", "1"],
     },
     {
       shape: "the else of a match on it reads it",
       body: `${bound} if !c { ${matched} } else { print(p.b.id); }`,
-      output: ["2", "2", "1", "0"],
+      output: ["2", "0", "2", "1"],
     },
     {
       shape: "its arms take different fields",
       body: `${bound} match p { Pair { a, .. } if c => take(a), Pair { b, .. } => take(b) }`,
-      output: ["1", "0"],
+      output: ["1", "0", "2"],
     },
-  ])("still takes all of a value when $shape", ({ body, output }) => {
+  ])("releases each field once when $shape", ({ body, output }) => {
     const js = emittedJs(`${prelude} fn main() { ${body} print(0); }`);
 
     expect(runEmittedJs(js)).toEqual(output);
@@ -3550,19 +3622,25 @@ describe("releasing values in programs that keep part of a moved value", (): voi
     {
       use: "a field is read after a match in an if",
       body: `${bound} if c { ${matched} } print(p.b.id);`,
-      message: "use of moved value `p`",
+      output: ["1", "2", "0", "2"],
     },
     {
       use: "a field is read after a match in a match arm",
       body: `${bound} match c { true => ${matched}, false => {} } print(p.b.id);`,
-      message:
-        "use of possibly-moved value `p`: moved on some paths but not others",
+      output: ["1", "2", "0", "2"],
     },
     {
       use: "a field is read after a match with a catch-all arm",
       body: `${bound} match p { Pair { a, .. } if c => take(a), _ => {} } print(p.b.id);`,
-      message: "use of moved value `p`",
+      output: ["1", "2", "0", "2"],
     },
+  ])("releases each field once when $use", ({ body, output }) => {
+    const js = emittedJs(`${prelude} fn main() { ${body} print(0); }`);
+
+    expect(runEmittedJs(js)).toEqual(output);
+  });
+
+  it.each([
     {
       use: "a match with a catch-all arm takes a value missing a field",
       body: `${bound} take(p.a); match p { Pair { b, .. } if c => take(b), _ => {} }`,
@@ -3983,6 +4061,64 @@ describe("partial moves by destructuring a struct", (): void => {
   });
 });
 
+describe("releasing a value when a later operand throws", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    struct Holder { v: Loud, n: i32 }
+    struct Sink { n: i32 }
+    impl Sink { fn put(&self, x: Loud, n: i32) {} }
+    fn loud(id: i32) -> Loud { Loud { id: id } }
+    fn at(i: usize) -> i32 { let a = [0]; a[i] }
+    fn eat(x: Loud, n: i32) {}
+    fn hold(h: Holder, n: i32) {}
+    fn two(x: Loud, y: Loud, n: i32) {}
+  `;
+
+  it.each([
+    { taker: "a method call", body: "Sink { n: 0 }.put(x, at(5));" },
+    { taker: "a struct literal", body: "let h = Holder { v: x, n: at(5) };" },
+    {
+      taker: "a literal in a call",
+      body: "hold(Holder { v: x, n: 0 }, at(5));",
+    },
+    { taker: "a call in an if", body: "eat(x, if true { at(5) } else { 0 });" },
+  ])("releases what $taker had not yet taken", ({ body }) => {
+    const js = emittedJs(`${prelude}
+        fn main() { let x = loud(1); ${body} }
+      `);
+
+    expect(outputBeforeThrow(js)).toEqual(["1"]);
+  });
+
+  it("releases two values handed over together", (): void => {
+    const js = emittedJs(`${prelude}
+      fn main() { let x = loud(1); let y = loud(2); two(x, y, at(5)); }
+    `);
+
+    expect(outputBeforeThrow(js)).toEqual(["2", "1"]);
+  });
+});
+
+describe("releasing a binding that is given its value late", (): void => {
+  it.each([
+    { paths: "no path taken", condition: "false", output: ["0"] },
+    { paths: "the path taken", condition: "true", output: ["0", "1"] },
+  ])("releases only what was stored, with $paths", ({ condition, output }) => {
+    const js = emittedJs(`
+      struct Loud { id: i32 }
+      impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+      fn main() {
+        let mut x: Loud;
+        if ${condition} { x = Loud { id: 1 }; }
+        print(0);
+      }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(output);
+  });
+});
+
 describe("partial moves on every branch", (): void => {
   it("disposes the unmoved field once when both branches move the same field", (): void => {
     const js = emittedJs(`
@@ -4010,21 +4146,21 @@ describe("partial moves on every branch", (): void => {
     ]);
   });
 
-  it("rejects a field moved on one branch while the other branch moves the whole value", (): void => {
-    const result = compile(`
+  it("releases each field once when one branch moves a field and the other the whole value", (): void => {
+    const js = emittedJs(`
       struct Loud { id: i32 }
       impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
       struct Pair { a: Loud, b: Loud }
-      fn eat(p: Pair) { print(0); }
+      fn eat(p: Pair) { print(10); }
       fn run(c: bool) {
         let o = Pair { a: Loud { id: 1 }, b: Loud { id: 2 } };
         if c { let x = o.a; } else { eat(o); }
+        print(0);
       }
-      fn main() { run(true); }
+      fn main() { run(true); run(false); }
     `);
-    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "`o.a` is moved on some paths but not others, and conditional partial moves are not supported yet",
-    ]);
+
+    expect(runEmittedJs(js)).toEqual(["1", "0", "2", "10", "2", "1", "0"]);
   });
 });
 

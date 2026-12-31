@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 function main() {
-  using m = ({tag: "Quit", [Symbol.dispose]() {}});
+  const m = ({tag: "Quit", [Symbol.dispose]() {}});
   print("constructed");
 }
 

@@ -184,11 +184,47 @@ export interface StaticDecl {
 }
 
 /**
- * The explicit disposer call a conditionally dropped binding needs, since it
- * can't lower to `using` (see ADR 0003: `using` can't express a drop flag).
+ * An explicit disposer call, for a value released ahead of its scope's end.
  * {@link target} is already the emitted (alpha-renamed) name; there is no
  * receiver expression to lower further.
  */
+/** An object whose disposer releases `target` as it is when the scope ends,
+ * unless `flag` says it has been taken. */
+export interface DropGuardExpression {
+  readonly kind: "DropGuardExpression";
+  readonly target: Expression;
+  readonly flag: Option<string>;
+  /** `target` may hold a value with nothing to release. */
+  readonly abstract: boolean;
+}
+
+/** `value`, with each of `flags` marked as no longer owned. */
+export interface ClearFlagsExpression {
+  readonly kind: "ClearFlagsExpression";
+  readonly flags: readonly string[];
+  readonly value: Expression;
+  /** Marked once `value` is evaluated, so that nothing is marked if that
+   * throws. Otherwise marked first. */
+  readonly after: boolean;
+}
+
+/** Stores `value` in `target`, then releases what was there. */
+export interface ReplaceExpression {
+  readonly kind: "ReplaceExpression";
+  readonly target: Expression;
+  readonly value: Expression;
+  /** Set once the new value is stored. */
+  readonly flag: Option<string>;
+  /** `ReleaseIfHeld` asks the flag, where there is one. */
+  readonly old: "Release" | "Keep" | "ReleaseIfHeld";
+  /** The old value may have nothing to release. */
+  readonly abstract: boolean;
+  /** An array written through a reference may be copied into, element by
+   * element, so its old elements are read out first. */
+  readonly inPlace: boolean;
+  readonly span: Option<Span>;
+}
+
 export interface DisposeCallStatement {
   readonly kind: "DisposeCallStatement";
   readonly target: string;
@@ -272,6 +308,9 @@ export type Expression =
   | ArraySliceViewExpression
   | ArraySliceCellExpression
   | DisposableOrNullExpression
+  | DropGuardExpression
+  | ClearFlagsExpression
+  | ReplaceExpression
   | RangeExpression
   | StructExpression
   | RefCellExpression

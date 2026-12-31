@@ -1,0 +1,36 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+fn plain() {
+  let mut a = [0];
+  let _i = 7;
+  a[0] = _i;
+  print(a[0]); print(",");
+  let _arr = 8;
+  a[0] = _arr;
+  print(a[0]); print(",");
+}
+
+fn compound() {
+  let mut a = [1];
+  let _i = 10;
+  a[0] += _i;
+  print(a[0]); print(",");
+}
+
+fn replacing() {
+  let mut a = [Loud { id: 1 }];
+  let _i = 2;
+  let _arr = 3;
+  a[0] = Loud { id: _i };
+  a[0] = Loud { id: _arr };
+}
+
+fn main() {
+  plain();
+  compound();
+  replacing();
+}

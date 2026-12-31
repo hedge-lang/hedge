@@ -12,7 +12,7 @@ function __hedgeDisposeArray(arr) {
 }
 
 function main() {
-  using m = ({tag: "Move", data: __hedgeDisposeArray([1, 2]), [Symbol.dispose]() { using _d0 = this.data; }});
+  const m = ({tag: "Move", data: __hedgeDisposeArray([1, 2]), [Symbol.dispose]() { using _d0 = this.data; }});
   print("constructed");
 }
 

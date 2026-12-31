@@ -14,7 +14,7 @@ import {
 import { createJsimContext } from "./context.js";
 import { collectMethodOwners } from "../semantics/walk.js";
 import type { SemanticFacts } from "../semantics/facts.js";
-import type { FunctionOwnership } from "../ownership/drop-placement.js";
+import type { DropPlan } from "../ownership/drop-plan.js";
 import { isSome } from "../option.js";
 import type { Token } from "../lexer/token.js";
 import { isPreludeToken } from "../lexer/synthetic-span.js";
@@ -24,7 +24,7 @@ import type * as Semantics from "../semantics/ast.js";
 export function toJsim(
   program: Semantics.Program,
   tokens: readonly Token[],
-  ownership: ReadonlyMap<string, FunctionOwnership>,
+  drops: DropPlan,
   facts: SemanticFacts,
 ): JSIM.Program {
   const topLevelNames = new Set<string>();
@@ -45,7 +45,7 @@ export function toJsim(
   }
   const ctx = createJsimContext(
     tokens,
-    ownership,
+    drops,
     topLevelNames,
     topLevelFunctionNames,
     facts,

@@ -424,22 +424,22 @@ describe("planning drops of `mut` bindings given a value late", () => {
     {
       given: "in an if with no else",
       body: "let mut x: L; if c { x = L { id: 1 }; }",
-      expected: [["x", "FlaggedGuard"]],
+      expected: [["x", "Guard"]],
     },
     {
       given: "in one match arm",
       body: "let mut x: L; match c { true => { x = L { id: 1 }; } false => {} }",
-      expected: [["x", "FlaggedGuard"]],
+      expected: [["x", "Guard"]],
     },
     {
       given: "after something that can throw",
       body: "let mut x: L; g(); x = L { id: 1 };",
-      expected: [["x", "FlaggedGuard"]],
+      expected: [["x", "Guard"]],
     },
     {
       given: "by something that can throw",
       body: "let mut x: L; x = make();",
-      expected: [["x", "FlaggedGuard"]],
+      expected: [["x", "Guard"]],
     },
     {
       given: "after its declaration",
@@ -551,7 +551,7 @@ function flagCauses(source: string): [string, string][] {
     if (release.kind !== "Parts") return [];
     return release.parts.flatMap(({ path, flag }): [string, string][] => {
       if (flag.kind !== "Some") return [];
-      return [[describePath(name, path), flag.value]];
+      return [[describePath(name, path), flag.value.cause]];
     });
   });
 }
@@ -561,19 +561,15 @@ describe("planning why a drop needs a flag", () => {
     "fn take(x: L) {} fn g() {} fn make() -> L { L { id: 2 } } struct H { n: i32 } ";
   const pair = "let p = P { a: L { id: 1 }, b: L { id: 2 } };";
 
-  it.each([
-    { when: "a call comes before the move", body: "g(); take(x);" },
-    {
-      when: "the value it is given can throw",
-      body: "let mut y: L; y = make(); take(x);",
-      name: "y",
+  it.each([{ when: "a call comes before the move", body: "g(); take(x);" }])(
+    "blames a throw alone when $when",
+    ({ body }) => {
+      expect(flagCauses(`${declared}fn f(x: L) { ${body} }`)).toContainEqual([
+        "x",
+        "Throws",
+      ]);
     },
-  ])("blames a throw alone when $when", ({ body, name = "x" }) => {
-    expect(flagCauses(`${declared}fn f(x: L) { ${body} }`)).toContainEqual([
-      name,
-      "Throws",
-    ]);
-  });
+  );
 
   it.each([
     { when: "only one branch moves it", body: "if c { take(x); }" },

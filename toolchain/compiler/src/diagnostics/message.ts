@@ -10,6 +10,14 @@ function suppliedPhrase(count: number): string {
   return `${count} were supplied`;
 }
 
+function renderDropFlag(name: string, onlyIfThrown: boolean): string {
+  const needs = `\`${name}\` needs a runtime drop flag`;
+  if (onlyIfThrown) {
+    return `${needs}, only so that it is released if an operation throws`;
+  }
+  return `${needs}: it is moved on some paths but not others`;
+}
+
 /**
  * The sole place a `DiagnosticKind` becomes English. One exhaustive switch, so
  * a new variant fails to compile until it has text here. Imports nothing from
@@ -516,8 +524,6 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot move out of \`${kind.place}\`; borrow it with \`&${kind.place}\` instead`;
     case "OwnCannotMoveOutOfElement":
       return `cannot move out of \`${kind.place}\`; borrow the element with \`&\` or destructure the array with a pattern`;
-    case "OwnConditionalPartialMove":
-      return `\`${kind.place}\` is moved on some paths but not others, and conditional partial moves are not supported yet`;
     case "OwnCannotMoveOutOfDropType":
       return `cannot move \`${kind.place}\` out of \`${kind.typeName}\` because it implements \`Drop\``;
     case "OwnCannotMoveOutOfMutBinding":
@@ -531,9 +537,7 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
     case "OwnCannotMoveOutOfReference":
       return `cannot move ${kind.place} out of a reference`;
     case "OwnConditionalDropFlag":
-      return `\`${kind.name}\` needs a runtime drop flag to decide whether it is still owned at scope exit`;
-    case "OwnAmbiguousDrop":
-      return `\`${kind.name}\` may or may not have been initialized depending on the branch taken, and conditional drops are not yet supported`;
+      return renderDropFlag(kind.name, kind.onlyIfThrown);
     default:
       return assertNever(kind);
   }

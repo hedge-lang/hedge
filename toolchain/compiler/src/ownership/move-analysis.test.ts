@@ -921,7 +921,7 @@ describe("checking moves on the MIR", (): void => {
       shape: "a value initialized in one branch",
       source: "fn f(c: bool) { let mut s: S; if c { s = S { v: 1 }; } }",
     },
-  ])("leaves $shape to drop placement", ({ source }) => {
+  ])("accepts $shape", ({ source }) => {
     expect(reports(source)).toEqual([]);
   });
 

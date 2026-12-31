@@ -1,0 +1,54 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn take(x: Loud) {}
+
+fn whole() {
+  let p = loud(1);
+  let _ = p;
+  print(100); print(",");
+  take(p);
+  print(200); print(",");
+}
+
+fn never_used_again() {
+  let p = loud(2);
+  let _ = p;
+  print(300); print(",");
+}
+
+fn field() {
+  let p = Pair { a: loud(3), b: loud(4) };
+  let _ = p.a;
+  take(p.a);
+  print(400); print(",");
+}
+
+fn destructured() {
+  let p = Pair { a: loud(5), b: loud(6) };
+  let Pair { a: _, b: _ } = p;
+  take(p.b);
+  print(500); print(",");
+}
+
+fn matched() {
+  let p = loud(7);
+  match p { _ => {} }
+  take(p);
+  print(600); print(",");
+}
+
+fn main() {
+  whole();
+  never_used_again();
+  field();
+  destructured();
+  matched();
+}

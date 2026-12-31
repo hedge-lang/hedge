@@ -43,30 +43,13 @@ export function staticInitFlagName(ctx: JsimContext, name: string): string {
   return reserveTopLevelName(ctx, `__hedgeStaticInit_${name}`);
 }
 
-export function withFunctionCtx<T>(
-  ctx: JsimContext,
-  functionName: string,
-  fn: () => T,
-): T {
+export function withFunctionCtx<T>(ctx: JsimContext, fn: () => T): T {
   ctx.rename.push({
     frames: [new Set<string>()],
     counters: new Map<string, number>(),
     emittedNames: new Set<string>(),
   });
-  ctx.drops.push(ctx.ownership.get(functionName)?.drops ?? new Map());
-  const conditionalDrops =
-    ctx.ownership.get(functionName)?.conditionalDrops ?? new Map();
-  ctx.conditionalDrops.push(conditionalDrops);
-  ctx.allConditionalDrops.push([...conditionalDrops.values()].flat());
-  ctx.dropFlagNames.push(new Map());
-  ctx.partialDrops.push(
-    new Map(
-      [...(ctx.ownership.get(functionName)?.partialDrops.values() ?? [])]
-        .flat()
-        .map((drop) => [drop.declaration.id, drop]),
-    ),
-  );
-  ctx.branchDrops.push(ctx.ownership.get(functionName)?.branchDrops ?? []);
+  ctx.flagNames.push(new Map());
   ctx.emittedNameByBindingId.push(new Map());
   ctx.useNameByBindingId.push(new Map());
   ctx.witnessParamNames.push(new Map());
@@ -74,12 +57,7 @@ export function withFunctionCtx<T>(
     return fn();
   } finally {
     ctx.rename.pop();
-    ctx.drops.pop();
-    ctx.conditionalDrops.pop();
-    ctx.allConditionalDrops.pop();
-    ctx.dropFlagNames.pop();
-    ctx.partialDrops.pop();
-    ctx.branchDrops.pop();
+    ctx.flagNames.pop();
     ctx.emittedNameByBindingId.pop();
     ctx.useNameByBindingId.pop();
     ctx.witnessParamNames.pop();

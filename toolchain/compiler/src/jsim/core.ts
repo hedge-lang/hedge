@@ -1,5 +1,3 @@
-import { declarationsOf } from "../ownership/control-flow-graph.js";
-import { methodOwnershipKey } from "../ownership/drop-placement.js";
 import {
   defaultBodyWitnessArg,
   downcastPayload,
@@ -96,22 +94,19 @@ import {
   withRefutablePatternThrow,
 } from "./nodes.js";
 import {
-  allConditionalDrops,
-  branchAttributedDropDeclarations,
-  destructuredPatternDropShadows,
-  dropCheckStatements,
-  dropFlagClearStatement,
-  dropFlagDeclareStatement,
-  trailingMoveClears,
-  dropParamShadows,
+  knownFlagName,
   mismatchedReceiverCleanup,
-  partialDropShadows,
-  scopeDrops,
+  paramReleases,
+  patternTakes,
+  releasedByDeclaration,
+  releaseStatements,
+  replacement,
 } from "./drops.js";
+import { deferClears } from "./clears.js";
 import type { JsimContext } from "./context.js";
+import { declarationsOf } from "../ownership/control-flow-graph.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type { MethodTarget, UnsizeCoercion } from "../semantics/facts.js";
-import type { Declaration } from "../ownership/control-flow-graph.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
@@ -128,7 +123,6 @@ import type * as Semantics from "../semantics/ast.js";
 function lowerDestructuringLetStatement(
   ctx: JsimContext,
   statement: Semantics.LetStatement,
-  scopeDropsForBlock: readonly Declaration[],
 ): JSIM.Statement[] {
   const value = mapSome(statement.initializer, (expr) =>
     parseExpression(ctx, expr),
@@ -176,72 +170,15 @@ function lowerDestructuringLetStatement(
     tempDecl,
     ...predecls,
     ...withRefutablePatternThrow(continuation([])),
-    ...destructuredPatternDropShadows(
-      ctx,
-      statement.pattern,
-      scopeDropsForBlock,
-    ),
+    ...patternTakes(ctx, statement.pattern),
   ];
 }
 
-/**
- * Lowers one source statement to one-or-more JSIM statements: the statement
- * itself, plus any synthesized drop-flag machinery it triggers --
- * `let mut <flag> = true;` right after the declaration of a binding that
- * ends up conditionally dropped, and a `<flag> = false;` right after the
- * statement that actually performed the move making it conditional (see
- * `dropFlagDeclareStatement`/`dropFlagClearStatement`). Depends on
- * `parseStatement` for the lowering of `statement` itself.
- */
-function lowerStatementWithDropFlags(
-  ctx: JsimContext,
-  statement: Semantics.Statement,
-  scopeDropsForBlock: readonly Declaration[],
-): JSIM.Statement[] {
-  const lowered = parseStatement(ctx, statement, scopeDropsForBlock);
-  if (
-    statement.kind === "LetStatement" &&
-    !isSimpleBindingPattern(statement.pattern)
-  ) {
-    // A destructuring `let` - conditional-drop/drop-flag integration for
-    // individual destructured bindings is a known gap (see
-    // `lowerDestructuringLetStatement`), so there's nothing to layer on
-    // top of the statements it already produced.
-    return lowered;
-  }
-  const result: JSIM.Statement[] = [...lowered];
-  const first = lowered[0];
-
-  if (statement.kind === "LetStatement" && first?.kind === "LetStatement") {
-    const conditional = allConditionalDrops(ctx).find(
-      (c) =>
-        c.declaration.id === simpleBindingIdentity(statement.pattern).tokenId,
-    );
-    if (conditional !== undefined) {
-      result.push(
-        dropFlagDeclareStatement(ctx, conditional.declaration, first.span),
-      );
-    }
-  }
-
-  for (const conditional of allConditionalDrops(ctx)) {
-    if (conditional.moveStatementTokenId === statement.tokenId) {
-      result.push(dropFlagClearStatement(ctx, conditional.declaration));
-    }
-  }
-
-  return result;
-}
-
-/** Lowers a statement list, threading drop-flag synthesis through `lowerStatementWithDropFlags`. */
-function lowerStatementsWithDropFlags(
+function lowerStatements(
   ctx: JsimContext,
   statements: readonly Semantics.Statement[],
-  scopeDropsForBlock: readonly Declaration[],
 ): JSIM.Statement[] {
-  return statements.flatMap((stmt) =>
-    lowerStatementWithDropFlags(ctx, stmt, scopeDropsForBlock),
-  );
+  return statements.flatMap((statement) => parseStatement(ctx, statement));
 }
 
 function parseCallee(
@@ -257,9 +194,8 @@ function parseCallee(
 export function parseFunction(
   ctx: JsimContext,
   fn: Semantics.FunctionDef,
-  ownershipKey: string = fn.signature.name.text,
 ): JSIM.FunctionDef {
-  return withFunctionCtx(ctx, ownershipKey, () => {
+  return withFunctionCtx(ctx, () => {
     const emittedParams = emitFunctionParams(ctx, fn.signature.params);
     return parseFunctionBody(ctx, fn, emittedParams);
   });
@@ -325,38 +261,22 @@ function parseFunctionBody(
   const outerDoc = toDocComment(fn.signature.attributes);
   const docComment = isSome(innerDoc) ? innerDoc : outerDoc;
 
-  // Param shadows must be computed (and their `bindLocalName` side effects
-  // applied) before the body is lowered, so a use inside the
-  // body resolves references to the shadow, not the original parameter.
-  const rootDrops = scopeDrops(ctx, block.tokenId);
+  // Parameters are released first: a shadow has to be bound before the body
+  // lowers, so that the body's uses resolve to it.
   const paramDestructures = destructureFunctionParams(ctx, emittedParams);
-  const paramShadows = dropParamShadows(ctx, emittedParams, rootDrops);
+  const released = paramReleases(ctx, emittedParams);
   const statements: JSIM.Statement[] = [
     ...paramDestructures,
-    ...paramShadows,
-    ...lowerStatementsWithDropFlags(ctx, block.statements, rootDrops),
+    ...released,
+    ...lowerStatements(ctx, block.statements),
   ];
-  // The guard-check must run before any `return` the trailing expression
-  // produces, or it would be dead code -- but after everything else, so it
-  // sees whichever branch actually ran. A declared return type turns the
-  // trailing expression into a real `return` (via jsimTailStatements), so
-  // the guard goes immediately before it; otherwise the trailing expression
-  // is just evaluated in place and the guard can safely follow it.
   if (isSome(block.trailingExpression)) {
     const trailing = block.trailingExpression.value;
     if (isSome(declaredReturnType)) {
-      statements.push(
-        ...dropCheckStatements(ctx, block.tokenId),
-        ...jsimTailStatements(ctx, trailing),
-      );
+      statements.push(...jsimTailStatements(ctx, trailing));
     } else {
-      statements.push(
-        parseExpression(ctx, trailing),
-        ...dropCheckStatements(ctx, block.tokenId),
-      );
+      statements.push(parseExpression(ctx, trailing));
     }
-  } else {
-    statements.push(...dropCheckStatements(ctx, block.tokenId));
   }
 
   return {
@@ -375,23 +295,15 @@ function parseFunctionBody(
   };
 }
 
-/**
- * `scopeDrops` is the enclosing block's own scope-end drop list, passed
- * in by the caller (rather than looked up here) because `parseStatement`
- * itself doesn't know which `Semantics.Block` it's being lowered for;
- * only the block-lowering call sites (`parseFunctionBody`,
- * `jsimBlockStatement`, `jsimBranchBody`) do.
- */
 // eslint-disable-next-line complexity -- Routing function
 export function parseStatement(
   ctx: JsimContext,
   statement: Semantics.Statement,
-  scopeDrops: readonly Declaration[] = [],
 ): JSIM.Statement[] {
   switch (statement.kind) {
     case "LetStatement": {
       if (!isSimpleBindingPattern(statement.pattern)) {
-        return lowerDestructuringLetStatement(ctx, statement, scopeDrops);
+        return lowerDestructuringLetStatement(ctx, statement);
       }
       // Evaluate the initializer BEFORE binding the name so that
       // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
@@ -406,8 +318,8 @@ export function parseStatement(
       const mutable = simpleBindingMutable(statement.pattern);
       const name = bindLocalName(ctx, identity.text);
       recordEmittedName(ctx, identity.tokenId, name);
-      const dispose =
-        !mutable && scopeDrops.some((d) => d.id === identity.tokenId);
+      const planned = ctx.drops.locals.get(identity.tokenId);
+      const dispose = releasedByDeclaration(planned);
       return [
         {
           kind: "LetStatement",
@@ -422,7 +334,14 @@ export function parseStatement(
           ),
           dispose,
         },
-        ...partialDropShadows(ctx, identity, name),
+        ...(dispose
+          ? []
+          : releaseStatements(ctx, {
+              source: identity.text,
+              emitted: name,
+              tokenId: identity.tokenId,
+              late: !isSome(statement.initializer),
+            })),
       ];
     }
     case "ExpressionStatement":
@@ -440,9 +359,7 @@ export function parseStatement(
       }
       return [parseExpression(ctx, statement.expression)];
     case "Function":
-      return [
-        parseFunction(ctx, statement, methodOwnershipKey(statement.tokenId)),
-      ];
+      return [parseFunction(ctx, statement)];
     case "FunctionSignature":
       return [parseFunctionSignature(ctx, statement)];
     case "Struct":
@@ -489,11 +406,7 @@ function jsimBlockStatement(
   if (isSome(block.trailingExpression)) return jsimBlockExpression(ctx, block);
   pushRenameFrame(ctx);
   try {
-    const drops = scopeDrops(ctx, block.tokenId);
-    const body = [
-      ...lowerStatementsWithDropFlags(ctx, block.statements, drops),
-      ...dropCheckStatements(ctx, block.tokenId),
-    ];
+    const body = lowerStatements(ctx, block.statements);
     return { kind: "BlockStatement", body };
   } finally {
     popRenameFrame(ctx);
@@ -511,7 +424,28 @@ function jsimIfExpressionAsStatement(
   return jsimIfStatement(ctx, ifExpr);
 }
 
+function namesPlace(expression: Semantics.Expression): boolean {
+  return (
+    expression.kind === "PathExpression" ||
+    expression.kind === "FieldAccessExpression" ||
+    expression.kind === "IndexExpression"
+  );
+}
+
 export function parseExpression(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): JSIM.Expression {
+  const value = deferClears(lowerExpression(ctx, expression));
+  // A method call or an operator shares its token with its first operand, and
+  // only the operand is where the value is taken.
+  const cleared = ctx.clears.get(expression.tokenId);
+  if (cleared === undefined || !namesPlace(expression)) return value;
+  const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
+  return { kind: "ClearFlagsExpression", flags, value, after: false };
+}
+
+function lowerExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
@@ -929,13 +863,9 @@ function jsimBranchBody(
 ): JSIM.Statement[] {
   pushRenameFrame(ctx);
   try {
-    const drops = scopeDrops(ctx, block.tokenId);
-    const stmts: JSIM.Statement[] = [
-      ...lowerStatementsWithDropFlags(ctx, block.statements, drops),
-      ...dropCheckStatements(ctx, block.tokenId),
-    ];
+    const stmts = lowerStatements(ctx, block.statements);
     if (isSome(block.trailingExpression)) {
-      stmts.push(...trailingMoveClears(ctx, block.trailingExpression.value), {
+      stmts.push({
         kind: "ReturnStatement",
         value: some(parseExpression(ctx, block.trailingExpression.value)),
       });
@@ -962,10 +892,7 @@ function jsimIfStatement(
     return jsimIfLetStatement(ctx, ifExpr, ifExpr.condition);
   }
   const condition = parseExpression(ctx, ifExpr.condition);
-  const thenBranch = [
-    ...branchAttributedDropDeclarations(ctx, ifExpr.tokenId, "then"),
-    ...jsimBranchBody(ctx, ifExpr.thenBranch),
-  ];
+  const thenBranch = jsimBranchBody(ctx, ifExpr.thenBranch);
   return [
     {
       kind: "IfStatement",
@@ -976,27 +903,12 @@ function jsimIfStatement(
   ];
 }
 
-/** The `else` branch's own statements (shadows + lowered else-body), shared
- * by the plain-`if` and `if let` lowering paths. `none()` only when there's
- * truly nothing to carry - no source `else` and no attributed shadows. */
+/** The `else` branch's statements, shared by plain `if` and `if let`. */
 function jsimElseBranch(
   ctx: JsimContext,
   ifExpr: Semantics.IfExpression,
 ): Option<JSIM.Statement[]> {
-  const elseShadows = branchAttributedDropDeclarations(
-    ctx,
-    ifExpr.tokenId,
-    "else",
-  );
-
-  if (isSome(ifExpr.elseBranch)) {
-    return some([
-      ...elseShadows,
-      ...jsimBranchElse(ctx, ifExpr.elseBranch.value),
-    ]);
-  }
-
-  return elseShadows.length > 0 ? some(elseShadows) : none();
+  return mapSome(ifExpr.elseBranch, (branch) => jsimBranchElse(ctx, branch));
 }
 
 /** The pattern test and bindings of an `if let` around its then-branch, in a
@@ -1019,7 +931,7 @@ function jsimIfLetThenBranch(
     );
     ctx.patternBindings.mutRef = false;
     const thenBranch = [
-      ...branchAttributedDropDeclarations(ctx, ifExpr.tokenId, "then"),
+      ...patternTakes(ctx, pattern),
       ...jsimBranchBody(ctx, ifExpr.thenBranch),
     ];
     // `thenBranch` is user code, wrapped in its own block before entering
@@ -1472,20 +1384,26 @@ function lowerMatchArmChain(
       );
       ctx.patternBindings.mutRef = false;
       redirectOrPatternUses(ctx, arm);
-      const returnStmt: JSIM.Statement = {
-        kind: "ReturnStatement",
-        value: some(parseExpression(ctx, arm.body)),
-      };
-      const rest: JSIM.Statement[] = isSome(arm.guard)
+      // Lowered in source order: the guard reads what the pattern bound, and
+      // only an arm whose guard passed takes anything.
+      const guard = mapSome(arm.guard, (expr) => parseExpression(ctx, expr));
+      const taken: JSIM.Statement[] = [
+        ...patternTakes(ctx, arm.pattern),
+        {
+          kind: "ReturnStatement",
+          value: some(parseExpression(ctx, arm.body)),
+        },
+      ];
+      const rest: JSIM.Statement[] = isSome(guard)
         ? [
             {
               kind: "IfStatement",
-              condition: parseExpression(ctx, arm.guard.value),
-              thenBranch: [returnStmt],
+              condition: guard.value,
+              thenBranch: taken,
               elseBranch: none(),
             },
           ]
-        : [returnStmt];
+        : taken;
       stmts.push(...continuation(rest));
     } finally {
       popRenameFrame(ctx);
@@ -2165,12 +2083,16 @@ function parseUnaryExpression(
 function parseAssignExpression(
   ctx: JsimContext,
   assignExp: Semantics.AssignExpression,
-): JSIM.AssignExpression {
+): JSIM.AssignExpression | JSIM.ReplaceExpression {
+  const lhs = parseExpression(ctx, assignExp.lhs);
+  const rhs = parseExpression(ctx, assignExp.rhs);
+  const replaced = replacement(ctx, assignExp, lhs, rhs);
+  if (isSome(replaced)) return replaced.value;
   return {
     kind: "AssignExpression",
     operator: "Assign",
-    lhs: parseExpression(ctx, assignExp.lhs),
-    rhs: parseExpression(ctx, assignExp.rhs),
+    lhs,
+    rhs,
     numericKind: none(),
     span: none(),
   };
@@ -2242,7 +2164,12 @@ function parseAssignStatement(
     expression.kind === "AssignExpression"
       ? parseAssignExpression(ctx, expression)
       : parseCompoundAssignExpression(ctx, expression);
-  if (lowered.kind !== "AssignExpression") return lowered;
+  if (
+    lowered.kind !== "AssignExpression" &&
+    lowered.kind !== "ReplaceExpression"
+  ) {
+    return lowered;
+  }
   return {
     ...lowered,
     span: some(

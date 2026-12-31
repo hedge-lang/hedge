@@ -11,7 +11,7 @@ function show(d) {
 }
 
 function main() {
-  using c = ({r: 3, [Symbol.dispose]() {}});
+  const c = ({r: 3, [Symbol.dispose]() {}});
   print(show(({ value: c, witness: __witness_Draw_Circle })));
 }
 

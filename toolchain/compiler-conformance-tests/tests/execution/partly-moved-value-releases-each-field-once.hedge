@@ -1,0 +1,65 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+struct Outer { inner: Pair, last: Loud }
+
+fn pair() -> Pair { Pair { a: Loud { id: 1 }, b: Loud { id: 2 } } }
+
+fn take(x: Loud) {}
+
+fn yes(x: Loud) -> bool { true }
+
+fn moved_in_a_branch(c: bool) {
+  let p = pair();
+  if c { take(p.a); }
+  print(100); print(",");
+}
+
+fn different_fields_per_branch(c: bool) {
+  let p = pair();
+  if c { take(p.a); } else { take(p.b); }
+  print(200); print(",");
+}
+
+fn guard_with_a_catch_all(c: bool) {
+  let p = pair();
+  match p { Pair { a, .. } if c => take(a), _ => {} }
+  print(300); print(",");
+}
+
+fn guard_then_another_field(c: bool) {
+  let p = pair();
+  match p { Pair { a, .. } if c => take(a), Pair { b, .. } => take(b) }
+  print(400); print(",");
+}
+
+fn short_circuit(c: bool) {
+  let p = pair();
+  let k = c && yes(p.a);
+  print(500); print(",");
+}
+
+fn nested_field(c: bool) {
+  let o = Outer { inner: pair(), last: Loud { id: 3 } };
+  if c { take(o.inner.b); }
+  print(600); print(",");
+}
+
+fn main() {
+  moved_in_a_branch(true);
+  moved_in_a_branch(false);
+  different_fields_per_branch(true);
+  different_fields_per_branch(false);
+  guard_with_a_catch_all(true);
+  guard_with_a_catch_all(false);
+  guard_then_another_field(true);
+  guard_then_another_field(false);
+  short_circuit(true);
+  short_circuit(false);
+  nested_field(true);
+  nested_field(false);
+}

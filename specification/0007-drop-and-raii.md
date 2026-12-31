@@ -25,6 +25,12 @@ drop the value explicitly:
 drop(a);   // runs cleanup now and marks a unbound
 ```
 
+The `_` pattern moves nothing. After `let _ = a;`, `a` is still usable and is
+dropped where it would have been.
+
+Assigning over a value drops the old one, once the new value has been evaluated
+and stored.
+
 ## Partial moves
 
 A field of a struct, an element of a tuple struct, or an element of an array may be moved out of a binding on its own, by naming the place (`let f = o.a;`) or by destructuring (`let Outer { a, .. } = o;`, `let [x, ..] = arr;`). The binding is then partially moved: the moved places are no longer owned by it, and the rest remain usable. The binding keeps its position in the scope's drop order, and at that position it drops only the places that were not moved out, in the order a whole value would drop them:
@@ -36,7 +42,7 @@ A field of a struct, an element of a tuple struct, or an element of an array may
 }                // f dropped first, then o's remaining field b
 ```
 
-A partially moved binding cannot be used as a whole, only through its remaining places. A type that implements `Drop` cannot be partially moved, because its `drop` would run against a value that is missing fields. A partial move that happens on only some control-flow paths is not supported yet.
+A partially moved binding cannot be used as a whole, only through its remaining places. A type that implements `Drop` cannot be partially moved, because its `drop` would run against a value that is missing fields. A partial move may happen on only some control-flow paths; at the end of the scope, each place is dropped only if it was not moved on the path taken.
 
 ## Generated code
 
@@ -59,6 +65,9 @@ adds a hidden boolean — a drop flag — to record whether cleanup is still owe
 if cond { consume(a); }
 // at scope end: drop a only if it was not consumed
 ```
+
+A value that is always moved also needs a flag when an operation before the move
+can throw, since it is then still owned on the way out.
 
 `--warn-drop-flags` reports each site where a drop flag is emitted, for code that
 needs to keep cleanup fully static.

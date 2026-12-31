@@ -38,7 +38,7 @@ describe("build", (): void => {
     expect(js).toContain("function main()");
   });
 
-  it("accepts warnDropFlags and compiles cleanly, since no program today can trigger the warning", async (): Promise<void> => {
+  it("accepts warnDropFlags and compiles cleanly, for a program that needs no drop flag", async (): Promise<void> => {
     const file = await writeSource(
       "cond.hedge",
       `

@@ -1,0 +1,76 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn take(x: Loud) {}
+
+fn replace(r: &mut Loud) { *r = loud(5); }
+
+fn binding() {
+  let mut x = loud(1);
+  x = loud(2);
+  print(100); print(",");
+}
+
+fn field() {
+  let mut p = Pair { a: loud(3), b: loud(4) };
+  p.a = loud(6);
+  print(200); print(",");
+}
+
+fn through_a_reference() {
+  let mut x = loud(7);
+  replace(&mut x);
+  print(300); print(",");
+}
+
+fn after_a_move() {
+  let mut x = loud(8);
+  take(x);
+  x = loud(9);
+  print(400); print(",");
+}
+
+fn after_a_move_on_some_paths(c: bool) {
+  let mut x = loud(10);
+  if c { take(x); }
+  x = loud(11);
+  print(500); print(",");
+}
+
+fn swap<T>(r: &mut T, v: T) { *r = v; }
+
+fn through_a_rest() {
+  let mut arr = [loud(12), loud(13), loud(14)];
+  {
+    let [x, ..rest] = &mut arr;
+    *rest = [loud(15), loud(16)];
+  }
+  print(600); print(",");
+}
+
+fn through_a_generic_rest() {
+  let mut arr = [loud(17), loud(18), loud(19)];
+  {
+    let [x, ..rest] = &mut arr;
+    swap(rest, [loud(20), loud(21)]);
+  }
+  print(700); print(",");
+}
+
+fn main() {
+  binding();
+  field();
+  through_a_reference();
+  after_a_move();
+  after_a_move_on_some_paths(true);
+  after_a_move_on_some_paths(false);
+  through_a_rest();
+  through_a_generic_rest();
+}

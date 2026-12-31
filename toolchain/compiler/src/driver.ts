@@ -1,17 +1,24 @@
 import type { Code } from "./codegen/output.js";
 import { generate } from "./codegen/generator.js";
-import type { Diagnostic } from "./diagnostics/index.js";
+import {
+  warningDiagnostic,
+  type Diagnostic,
+  type DiagnosticKind,
+} from "./diagnostics/index.js";
+import { isPreludeToken } from "./lexer/synthetic-span.js";
 import { toJsim } from "./jsim/jsim.js";
 import { optimize } from "./optimization/optimizer.js";
 import { none, some, type Option, isSome } from "./option.js";
 import { checkBorrows } from "./ownership/borrowck.js";
 import type { Token } from "./lexer/token.js";
-import {
-  analyzeOwnership,
-  type OwnershipCheckResult,
-} from "./ownership/drop-placement.js";
 import { buildMir } from "./mir/build.js";
 import { checkMoves } from "./ownership/move-analysis.js";
+import {
+  emptyPlan,
+  planProgram,
+  type DropPlan,
+} from "./ownership/drop-plan.js";
+import { collectTypeDecls } from "./semantics/walk.js";
 import { assembleProgram } from "./prelude.js";
 import { analyze, type AnalysisResult } from "./semantics/analyzer.js";
 
@@ -23,13 +30,9 @@ export interface CompileResult {
 
 export interface CompileOptions {
   /**
-   * Report a warning diagnostic at every site where a conditional move
-   * needed a runtime drop flag instead of being resolved statically (see
-   * specification/0007-drop-and-raii.md's "Conditional moves" section).
-   * Defaults to false. Currently a no-op without loops (ROADMAP Slice 6):
-   * every conditional move a loop-free program can express is resolved by
-   * static duplication (drop-placement.ts's attributeConditionalMoves), so no
-   * program compilable today can ever trigger this warning.
+   * Report a warning diagnostic at every site that needs a runtime drop flag
+   * (see specification/0007-drop-and-raii.md's "Conditional moves" section).
+   * Defaults to false.
    */
   readonly warnDropFlags?: boolean;
 }
@@ -40,35 +43,49 @@ function hasError(diagnostics: readonly Diagnostic[]): boolean {
   );
 }
 
-/**
- * Moves are checked in every function that analyzed cleanly. Drop placement
- * needs the whole program to have. It follows the same moves, so its errors are
- * held back once the checker has reported one: most would repeat it, and the
- * rest show when that is fixed.
- */
+interface OwnershipCheckResult {
+  readonly diagnostics: readonly Diagnostic[];
+  readonly drops: DropPlan;
+}
+
+/** Moves are checked, and drops planned, in every function that analyzed
+ * cleanly. */
 function checkOwnership(
   analysis: AnalysisResult,
   tokens: readonly Token[],
-  options: CompileOptions,
 ): OwnershipCheckResult {
-  const moves = checkMoves(
-    buildMir(analysis.program, analysis.facts, analysis.dropImplApplies),
-    tokens,
-    analysis.dropImplApplies,
-  );
-  if (hasError(analysis.diagnostics)) {
-    return { diagnostics: moves, functions: new Map() };
+  const { program, facts, dropImplApplies } = analysis;
+  const mir = buildMir(program, facts, dropImplApplies);
+  const diagnostics = checkMoves(mir, tokens, dropImplApplies);
+  // Nothing is lowered from a program with errors, and one whose moves were
+  // refused is not one a release can be planned for.
+  if (hasError(analysis.diagnostics) || hasError(diagnostics)) {
+    return { diagnostics, drops: emptyPlan() };
   }
-  const drops = analyzeOwnership(
-    analysis.program,
-    tokens,
-    analysis.facts.bindings,
-    { ...options, hasDropImpl: analysis.dropImplApplies },
-  );
-  const added = drops.diagnostics.filter(
-    (diagnostic) => !hasError(moves) || diagnostic.severity !== "error",
-  );
-  return { diagnostics: [...moves, ...added], functions: drops.functions };
+  const context = {
+    decls: collectTypeDecls(program),
+    hasDropImpl: dropImplApplies,
+  };
+  return { diagnostics, drops: planProgram(mir.bodies, context) };
+}
+
+function dropFlagWarnings(
+  { flags }: DropPlan,
+  tokens: readonly Token[],
+  { warnDropFlags = false }: CompileOptions,
+): readonly Diagnostic[] {
+  if (!warnDropFlags) return [];
+  return flags.flatMap(({ place, declaredAt, cause }) => {
+    const span = tokens[declaredAt]?.span;
+    if (span === undefined || isPreludeToken(tokens, declaredAt)) return [];
+    const onlyIfThrown = cause === "Throws";
+    const kind: DiagnosticKind = {
+      kind: "OwnConditionalDropFlag",
+      name: place,
+      onlyIfThrown,
+    };
+    return [warningDiagnostic(kind, some(span))];
+  });
 }
 
 /**
@@ -99,13 +116,15 @@ export function compile(
     tokens,
     analysis.facts.bindings,
   );
-  const ownership = checkOwnership(analysis, tokens, options);
+  const ownership = checkOwnership(analysis, tokens);
+  const warnings = dropFlagWarnings(ownership.drops, tokens, options);
   const diagnostics = [
     ...lexDiagnostics,
     ...parseDiagnostics,
     ...analysis.diagnostics,
     ...borrowChecked,
     ...ownership.diagnostics,
+    ...warnings,
   ];
   if (hasError(diagnostics)) {
     return { diagnostics, code: none() };
@@ -117,7 +136,7 @@ export function compile(
         toJsim(
           optimize(analysis.program),
           tokens,
-          ownership.functions,
+          ownership.drops,
           analysis.facts,
         ),
       ),

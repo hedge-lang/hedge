@@ -84,8 +84,8 @@ function i32$Clone$clone(self) {
 }
 
 function main() {
-  using a = ({tag: "Some", data: __hedgeDisposeArray([7]), [Symbol.dispose]() { using _d0 = this.data; }});
-  using b = Option$Clone$clone(a, __witness_Clone_i32);
+  const a = ({tag: "Some", data: __hedgeDisposeArray([7]), [Symbol.dispose]() { using _d0 = this.data; }});
+  const b = Option$Clone$clone(a, __witness_Clone_i32);
   print(Option$PartialEq$eq(b, a, __witnessPrimitiveEq));
 }
 

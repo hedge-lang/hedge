@@ -42,7 +42,7 @@ function radius(d) {
 }
 
 function main() {
-  using c = ({r: 3, [Symbol.dispose]() {}});
+  const c = ({r: 3, [Symbol.dispose]() {}});
   print(radius(({ value: c, witness: __witness_Draw_Circle })));
 }
 

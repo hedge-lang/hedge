@@ -1,0 +1,53 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn take(x: Loud) {}
+
+fn in_a_branch(c: bool) {
+  let mut x: Loud;
+  if c { x = loud(1); }
+  print(100); print(",");
+}
+
+fn in_a_match_arm(n: i32) {
+  let mut x: Loud;
+  match n { 1 => { x = loud(2); }, _ => {} }
+  print(200); print(",");
+}
+
+fn then_assigned_again(c: bool) {
+  let mut x: Loud;
+  if c { x = loud(3); }
+  x = loud(4);
+  print(300); print(",");
+}
+
+fn assigned_twice_on_some_paths(c: bool) {
+  let mut x: Loud;
+  if c { x = loud(5); x = loud(6); }
+  print(400); print(",");
+}
+
+fn given_and_taken_on_the_same_path(c: bool) {
+  let mut x: Loud;
+  if c { x = loud(7); take(x); }
+  print(500); print(",");
+}
+
+fn main() {
+  in_a_branch(true);
+  in_a_branch(false);
+  in_a_match_arm(1);
+  in_a_match_arm(2);
+  then_assigned_again(true);
+  then_assigned_again(false);
+  assigned_twice_on_some_paths(true);
+  assigned_twice_on_some_paths(false);
+  given_and_taken_on_the_same_path(true);
+  given_and_taken_on_the_same_path(false);
+}

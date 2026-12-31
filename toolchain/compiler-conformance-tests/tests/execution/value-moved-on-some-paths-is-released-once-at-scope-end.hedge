@@ -1,0 +1,38 @@
+struct Loud {
+  id: i32,
+}
+
+impl Drop for Loud {
+  fn drop(&mut self) {
+    print(self.id);
+    print(",");
+  }
+}
+
+fn take(x: Loud) {}
+
+fn by_if(c: bool) {
+  let kept = Loud { id: 1 };
+  let maybe = Loud { id: 2 };
+  if c {
+    take(maybe);
+  }
+  print("body,");
+}
+
+fn by_match(n: i32) {
+  let kept = Loud { id: 3 };
+  let maybe = Loud { id: 4 };
+  match n {
+    1 => take(maybe),
+    _ => {}
+  }
+  print("body,");
+}
+
+fn main() {
+  by_if(true);
+  by_if(false);
+  by_match(1);
+  by_match(2);
+}

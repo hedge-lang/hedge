@@ -4,28 +4,20 @@ import {
   emittedNameForBinding,
   reserveLocalName,
 } from "./rename.js";
-import {
-  isSimpleBindingPattern,
-  simpleBindingIdentity,
-  simpleBindingMutable,
-} from "./patterns.js";
+import { isSimpleBindingPattern, simpleBindingIdentity } from "./patterns.js";
 import { resolveSpan } from "./parts/span.js";
 import { jsimFieldAccess } from "./nodes.js";
-import type { JsimContext } from "./context.js";
-import type { Span } from "../span.js";
+import { fieldOf, partKey, type JsimContext } from "./context.js";
 import type { DowncastForm } from "../semantics/facts.js";
-import type { ConditionalDrop } from "../ownership/drop-placement.js";
-import {
-  type Declaration,
-  declarationsOf,
-} from "../ownership/control-flow-graph.js";
-import { none, some } from "../option.js";
-import { assert } from "../assert.js";
+import type { PlannedLocal, PlannedPart } from "../ownership/drop-plan.js";
+import { declarationsOf } from "../ownership/control-flow-graph.js";
+import { isSome, mapSome, none, some, type Option } from "../option.js";
+import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** Tuple-struct elements are named by position and lowered as index access. */
-function partialDropFieldAccess(
+function partFieldAccess(
   object: JSIM.Expression,
   field: string,
 ): JSIM.Expression {
@@ -38,263 +30,262 @@ function partialDropFieldAccess(
   };
 }
 
-/**
- * `using dropShadow_<name>_<field> = <name>.<field>;` for each field a
- * partially-moved binding still owns, in declaration order so `using`
- * releases them in the same reverse order a whole-struct disposer would.
- * The binding itself is declared plain `const`: disposing it whole would
- * release the fields that moved out.
- */
-export function partialDropShadows(
-  ctx: JsimContext,
-  identity: { readonly text: string; readonly tokenId: number },
-  emittedName: string,
-): JSIM.LetStatement[] {
-  const drop = ctx.partialDrops.at(-1)?.get(identity.tokenId);
-  return (drop?.remaining ?? []).map(({ path, guarded }): JSIM.LetStatement => {
-    const place = path.reduce<JSIM.Expression>(
-      (object, field) => partialDropFieldAccess(object, field),
-      { kind: "Identifier", value: emittedName, type: none() },
-    );
-    return {
-      kind: "LetStatement",
-      name: reserveLocalName(
-        ctx,
-        ["dropShadow", identity.text, ...path].join("_"),
-      ),
-      mutable: false,
-      value: some(
-        guarded ? { kind: "DisposableOrNullExpression", value: place } : place,
-      ),
-      docComment: none(),
-      span: resolveSpan(ctx.tokens, identity.tokenId, identity.tokenId),
-      dispose: true,
-    };
-  });
+/** What a release is emitted for: the name the source gives it, the name it
+ * has in the output, and the token that declares it. */
+interface Binding {
+  readonly source: string;
+  readonly emitted: string;
+  readonly tokenId: number;
+  /** Declared without a value, so it may hold nothing when released. */
+  readonly late?: boolean;
 }
 
-/**
- * `using dropShadow_<name> = <name>;` for every sub-binding still owed a
- * scope-end drop and not reassignable (`using` can't wrap a `mut` local).
- * `declarationsOf` walks the whole pattern, so this fires per sub-binding,
- * not once for the pattern as a whole.
- */
-export function destructuredPatternDropShadows(
-  ctx: JsimContext,
-  pattern: Semantics.Pattern,
-  scopeDropsForBlock: readonly Declaration[],
-): JSIM.LetStatement[] {
-  return declarationsOf(pattern)
-    .filter((d) => !d.mutable)
-    .flatMap((d): JSIM.LetStatement[] => {
-      if (ctx.partialDrops.at(-1)?.has(d.id) === true) {
-        return partialDropShadows(
-          ctx,
-          { text: d.name, tokenId: d.tokenId },
-          emittedNameForBinding(ctx, d),
-        );
-      }
-      if (!scopeDropsForBlock.some((sd) => sd.id === d.id)) return [];
-      return [
-        {
-          kind: "LetStatement",
-          name: reserveLocalName(ctx, `dropShadow_${d.name}`),
-          mutable: false,
-          value: some({
-            kind: "Identifier",
-            value: emittedNameForBinding(ctx, d),
-            type: none(),
-          }),
-          docComment: none(),
-          span: resolveSpan(ctx.tokens, d.tokenId, d.tokenId),
-          dispose: true,
-        },
-      ];
-    });
+interface Released {
+  readonly value: JSIM.Expression;
+  readonly abstract: boolean;
+  /** Names the flag and guard, after `dropFlag` or `dropGuard`. */
+  readonly label: string;
 }
 
-/**
- * Declarations that need scope-end drop in the block owning
- * `blockTokenId`, for the function currently being lowered.
- */
-export function scopeDrops(
+function declareRelease(
   ctx: JsimContext,
-  blockTokenId: number,
-): readonly Declaration[] {
-  return ctx.drops.at(-1)?.get(blockTokenId) ?? [];
-}
-
-/**
- * Conditionally-dropped declarations owned by the block owning
- * `blockTokenId`, for the function currently being lowered.
- */
-function scopeConditionalDrops(
-  ctx: JsimContext,
-  blockTokenId: number,
-): readonly ConditionalDrop[] {
-  return ctx.conditionalDrops.at(-1)?.get(blockTokenId) ?? [];
-}
-
-/** Every conditional drop recorded anywhere in the function currently being lowered. */
-export function allConditionalDrops(
-  ctx: JsimContext,
-): readonly ConditionalDrop[] {
-  return ctx.allConditionalDrops.at(-1) ?? [];
-}
-
-/**
- * The synthesized boolean flag name for `declaration`, allocated through the
- * usual alpha-rename collision-avoidance machinery on first reference so it
- * can never collide with a real user binding, and cached so every later
- * reference (declare, move-site clear, scope-exit guard) agrees on the name.
- */
-function dropFlagName(ctx: JsimContext, declaration: Declaration): string {
-  const names = ctx.dropFlagNames.at(-1);
-  assert(names !== undefined, "dropFlagName called outside a function context");
-  const existing = names.get(declaration.id);
-  if (existing !== undefined) {
-    return existing;
-  }
-  const allocated = reserveLocalName(ctx, `dropFlag_${declaration.name}`);
-  names.set(declaration.id, allocated);
-  return allocated;
-}
-
-/** `let mut <flag> = true;` -- synthesized right after the binding's own declaration. */
-export function dropFlagDeclareStatement(
-  ctx: JsimContext,
-  declaration: Declaration,
-  span: Span,
+  tokenId: number,
+  name: string,
+  value: { readonly value: JSIM.Expression; readonly dispose: boolean },
 ): JSIM.LetStatement {
   return {
     kind: "LetStatement",
-    name: dropFlagName(ctx, declaration),
-    mutable: true,
-    value: some({ kind: "BooleanLiteral", value: true }),
+    name,
+    mutable: !value.dispose,
+    value: some(value.value),
     docComment: none(),
-    span,
-    dispose: false,
+    span: resolveSpan(ctx.tokens, tokenId, tokenId),
+    dispose: value.dispose,
   };
 }
 
-/** `<flag> = false;` -- synthesized immediately after the statement that performed the move. */
-export function dropFlagClearStatement(
+/** `using <prefix>_<label> = <value>;`, for a value nothing moves. */
+function shadow(
   ctx: JsimContext,
-  declaration: Declaration,
-): JSIM.Statement {
+  tokenId: number,
+  name: string,
+  { value, abstract }: Released,
+): JSIM.LetStatement {
+  const held: JSIM.Expression = abstract
+    ? { kind: "DisposableOrNullExpression", value }
+    : value;
+  return declareRelease(ctx, tokenId, name, { value: held, dispose: true });
+}
+
+/** The name of a flag already declared, which its clears all follow. */
+export function knownFlagName(ctx: JsimContext, key: string): string {
+  const name = ctx.flagNames.at(-1)?.get(key);
+  assert(name !== undefined, "Expected a flag to be declared before cleared");
+  return name;
+}
+
+function reserveFlagName(ctx: JsimContext, key: string, label: string): string {
+  const names = ctx.flagNames.at(-1);
+  assert(names !== undefined, "Expected to be inside a function");
+  const name = reserveLocalName(ctx, `dropFlag_${label}`);
+  names.set(key, name);
+  return name;
+}
+
+/** A guard beside the value, with a flag where only some exits hold it. */
+function guard(
+  ctx: JsimContext,
+  tokenId: number,
+  released: Released,
+  flagKey: string | undefined,
+): JSIM.LetStatement[] {
+  const { value: target, abstract, label } = released;
+  const statements: JSIM.LetStatement[] = [];
+  let flag: string | undefined;
+  if (flagKey !== undefined) {
+    flag = reserveFlagName(ctx, flagKey, label);
+    const held: JSIM.Expression = { kind: "BooleanLiteral", value: true };
+    const owned = { value: held, dispose: false };
+    statements.push(declareRelease(ctx, tokenId, flag, owned));
+  }
+  const value: JSIM.Expression = {
+    kind: "DropGuardExpression",
+    target,
+    flag: flag === undefined ? none() : some(flag),
+    abstract,
+  };
+  const name = reserveLocalName(ctx, `dropGuard_${label}`);
+  statements.push(declareRelease(ctx, tokenId, name, { value, dispose: true }));
+  return statements;
+}
+
+/**
+ * The order to declare the releases of `parts` in, so that they run as those
+ * of a whole value would. `using` runs them last first, which is a struct's own
+ * order; an array releases its elements first to last.
+ */
+function declarationOrder(left: PlannedPart, right: PlannedPart): number {
+  for (const [at, projection] of left.path.entries()) {
+    const other = right.path[at];
+    if (projection.kind !== "Element" || other?.kind !== "Element") {
+      if (fieldOf(projection) !== (other && fieldOf(other))) return 0;
+      continue;
+    }
+    if (projection.position !== other.position) {
+      return other.position - projection.position;
+    }
+  }
+  return 0;
+}
+
+/** One release for each place a partly moved value still holds. */
+function releaseParts(
+  ctx: JsimContext,
+  binding: Binding,
+  parts: readonly PlannedPart[],
+): JSIM.LetStatement[] {
+  const ordered = [...parts].sort(declarationOrder);
+  return ordered.flatMap((part): JSIM.LetStatement[] => {
+    const fields = part.path.map(fieldOf);
+    const value = fields.reduce<JSIM.Expression>(
+      (object, field) => partFieldAccess(object, field),
+      { kind: "Identifier", value: binding.emitted, type: none() },
+    );
+    const label = [binding.source, ...fields].join("_");
+    const released = { value, abstract: part.abstract, label };
+    if (isSome(part.flag)) {
+      const key = partKey(binding.tokenId, part.path);
+      return guard(ctx, binding.tokenId, released, key);
+    }
+    const name = reserveLocalName(ctx, `dropShadow_${label}`);
+    return [shadow(ctx, binding.tokenId, name, released)];
+  });
+}
+
+/** Whether `using` on the declaration itself releases it. */
+export function releasedByDeclaration(
+  planned: PlannedLocal | undefined,
+): boolean {
+  return planned?.release.kind === "Direct" && !planned.abstract;
+}
+
+/** What follows the declaration of `binding` to release it, where the
+ * declaration does not do that itself. */
+export function releaseStatements(
+  ctx: JsimContext,
+  binding: Binding,
+): JSIM.LetStatement[] {
+  const planned = ctx.drops.locals.get(binding.tokenId);
+  if (planned === undefined) return [];
+  const { release, abstract } = planned;
+  const value: JSIM.Expression = {
+    kind: "Identifier",
+    value: binding.emitted,
+    type: none(),
+  };
+  const released = {
+    value,
+    abstract: abstract || binding.late === true,
+    label: binding.source,
+  };
+  switch (release.kind) {
+    case "Direct": {
+      const name = reserveLocalName(ctx, `dropShadow_${binding.source}`);
+      return [shadow(ctx, binding.tokenId, name, released)];
+    }
+    case "Guard":
+      return guard(ctx, binding.tokenId, released, undefined);
+    case "FlaggedGuard":
+      return guard(
+        ctx,
+        binding.tokenId,
+        released,
+        partKey(binding.tokenId, []),
+      );
+    case "Parts":
+      return releaseParts(ctx, binding, release.parts);
+    default:
+      return assertNever(release);
+  }
+}
+
+/**
+ * What follows the bindings of a pattern, once it has matched: the flags of the
+ * places they take are cleared, and each name is released.
+ */
+export function patternTakes(
+  ctx: JsimContext,
+  pattern: Semantics.Pattern,
+): JSIM.Statement[] {
+  return declarationsOf(pattern).flatMap((declaration): JSIM.Statement[] => {
+    const cleared = ctx.clears.get(declaration.tokenId) ?? [];
+    const clears = cleared.map(({ key }) => clearFlag(ctx, key));
+    if (!ctx.drops.locals.has(declaration.tokenId)) return clears;
+    const releases = releaseStatements(ctx, {
+      source: declaration.name,
+      emitted: emittedNameForBinding(ctx, declaration),
+      tokenId: declaration.tokenId,
+    });
+    return [...clears, ...releases];
+  });
+}
+
+function clearFlag(ctx: JsimContext, key: string): JSIM.AssignExpression {
   return {
     kind: "AssignExpression",
     operator: "Assign",
-    lhs: {
-      kind: "Identifier",
-      value: dropFlagName(ctx, declaration),
-      type: none(),
-    },
+    lhs: { kind: "Identifier", value: knownFlagName(ctx, key), type: none() },
     rhs: { kind: "BooleanLiteral", value: false },
     numericKind: none(),
     span: none(),
   };
 }
 
-/**
- * `if (<flag>) { <binding>[Symbol.dispose](); }` for every conditionally
- * dropped declaration owned by the block owning `blockTokenId`, in reverse
- * declaration order (matching unconditional drops). Must be spliced in
- * before any statement that can exit the block early (a trailing-expression
- * `return`) -- placed after, it would never run. These are ordinary
- * statements, not `using`, so unlike unconditional drops they do not run on
- * an exceptional (thrown) exit from the block; that gap is a known,
- * deliberately deferred limitation (`using` can't express a drop flag at
- * all -- ADR 0003 -- and wrapping every conditional drop site in try/finally
- * is unscoped extra work beyond what conditional-move tracking itself asks
- * for).
- *
- * A second, related gap: every caller (`parseFunctionBody`,
- * `jsimBlockStatement`, `jsimBranchBody`) places this call's output
- * unconditionally before a trailing-expression `return`, never after the
- * trailing expression has actually *run*. If the trailing expression is
- * itself what would clear the flag this call reads (e.g. a nested
- * conditional move inside it), the guard fires before the clear ever has a
- * chance to happen -- a real correctness bug, not just an ordering nuance.
- * It's currently unreachable: `drop-placement.ts`'s `attributeConditionalMoves`
- * resolves every conditional move a loop-free program can express via
- * static duplication before it ever reaches `ConditionalDrop`/this
- * function, regardless of how deeply the move is nested or confined
- * (verified directly, not just argued). Once loops (ROADMAP Slice 6) make
- * this function reachable for real, this ordering needs a proper fix --
- * likely computing the trailing value into a temporary, running the checks,
- * then returning the temporary -- rather than the current unconditional
- * "checks, then return" order.
- */
-export function dropCheckStatements(
+/** A JS `using` cannot reuse its parameter's own name (`using p = p;` is a
+ * `SyntaxError`), so a parameter released directly is rebound to a shadow that
+ * its uses read. */
+function releaseSimpleParam(
   ctx: JsimContext,
-  blockTokenId: number,
-): JSIM.Statement[] {
-  return scopeConditionalDrops(ctx, blockTokenId).map(
-    (conditional): JSIM.Statement => ({
-      kind: "IfStatement",
-      condition: {
-        kind: "Identifier",
-        value: dropFlagName(ctx, conditional.declaration),
-        type: none(),
-      },
-      thenBranch: [
-        {
-          kind: "DisposeCallStatement",
-          target: emittedNameForBinding(ctx, conditional.declaration),
-        },
-      ],
-      elseBranch: none(),
-    }),
-  );
+  identity: { readonly text: string; readonly tokenId: number },
+  emitted: string,
+): JSIM.LetStatement[] {
+  const planned = ctx.drops.locals.get(identity.tokenId);
+  if (planned?.release.kind !== "Direct" || planned.abstract) {
+    const { text: source, tokenId } = identity;
+    return releaseStatements(ctx, { source, emitted, tokenId });
+  }
+  const name = bindLocalName(ctx, identity.text);
+  redirectUses(ctx, identity.tokenId, name);
+  const value: JSIM.Expression = {
+    kind: "Identifier",
+    value: emitted,
+    type: none(),
+  };
+  return [
+    declareRelease(ctx, identity.tokenId, name, { value, dispose: true }),
+  ];
 }
 
-/**
- * A struct-typed parameter still owned (unconditionally, per
- * `analyzeOwnership`) at the function's own top-level scope end needs
- * scope-end drop, but a JS `using` binding can't reuse its own parameter's
- * name (`using p = p;` is a `SyntaxError`) and can't be reassigned (so a
- * `mut` parameter is excluded, matching the same restriction on local
- * `let` bindings, see `emitLet`). Re-binds the parameter to a fresh
- * alpha-rename shadow via the existing collision-avoidance
- * machinery, then returns a synthetic `using <shadow> = <original>;`
- * statement to prepend to the body: every later use of the
- * parameter is redirected to the shadow.
- */
-export function dropParamShadows(
+export function paramReleases(
   ctx: JsimContext,
   emittedParams: ReadonlyArray<{
     param: Semantics.Param;
     emittedName: string;
   }>,
-  rootDrops: readonly Declaration[],
-): JSIM.LetStatement[] {
-  const shadows: JSIM.LetStatement[] = [];
-  for (const { param, emittedName } of emittedParams) {
-    if (!isSimpleBindingPattern(param.pattern)) {
-      shadows.push(
-        ...destructuredPatternDropShadows(ctx, param.pattern, rootDrops),
-      );
-      continue;
+): JSIM.Statement[] {
+  return emittedParams.flatMap(({ param, emittedName }) => {
+    const { pattern } = param;
+    if (isSimpleBindingPattern(pattern)) {
+      const identity = simpleBindingIdentity(pattern);
+      return releaseSimpleParam(ctx, identity, emittedName);
     }
-    if (simpleBindingMutable(param.pattern)) continue;
-    const identity = simpleBindingIdentity(param.pattern);
-    shadows.push(...partialDropShadows(ctx, identity, emittedName));
-    const needsDrop = rootDrops.some((d) => d.id === identity.tokenId);
-    if (!needsDrop) continue;
-    const shadowName = bindLocalName(ctx, identity.text);
-    redirectUses(ctx, identity.tokenId, shadowName);
-    shadows.push({
-      kind: "LetStatement",
-      name: shadowName,
-      mutable: false,
-      value: some({ kind: "Identifier", value: emittedName, type: none() }),
-      docComment: none(),
-      span: resolveSpan(ctx.tokens, identity.tokenId, identity.tokenId),
-      dispose: true,
+    const left = releaseStatements(ctx, {
+      source: emittedName,
+      emitted: emittedName,
+      tokenId: pattern.tokenId,
     });
-  }
-  return shadows;
+    return [...left, ...patternTakes(ctx, pattern)];
+  });
 }
 
 /** A consuming downcast that does not match hands its receiver to nobody, so
@@ -309,67 +300,33 @@ export function mismatchedReceiverCleanup(
 }
 
 /**
- * `using <shadow> = <original>;` declarations for every declaration a
- * static duplication (`drop-placement.ts`'s `attributeConditionalMoves`)
- * attributed to `branch` of the `if` expression `ifTokenId` names.
- * Prepended to the front of the branch's own statement list (see
- * `jsimIfStatement`) rather than emitted as an explicit dispose call at the
- * end: within its own branch the drop is unconditional (that's the whole
- * point of static duplication), so `using`'s native scope-exit semantics
- * handle every exit path correctly -- normal fall-through, an early
- * `return`, a thrown exception -- without the branch needing to track
- * where its own last statement is. An explicit call placed near the end
- * would also run *before* a more-nested `using`-declared local's own
- * scope-exit disposal, inverting reverse-declaration-order; a `using`
- * declared first in the branch disposes last, which is correct since the
- * original binding is always the "oldest" declaration in scope here.
- * Mirrors `dropParamShadows`'s existing shadow-rebind pattern -- the
- * original binding can't itself become `using` (`using x = x;` is a
- * `SyntaxError`, and rebinding the same name would just shadow it).
+ * `lhs = rhs` over an owned value: the new one is evaluated and stored, and the
+ * old one released, as the plan says.
  */
-export function branchAttributedDropDeclarations(
+export function replacement(
   ctx: JsimContext,
-  ifTokenId: number,
-  branch: "then" | "else",
-): JSIM.LetStatement[] {
-  const drops = ctx.branchDrops.at(-1) ?? [];
-  return drops
-    .filter((d) => d.ifTokenId === ifTokenId && d.branch === branch)
-    .map((d): JSIM.LetStatement => ({
-      kind: "LetStatement",
-      name: reserveLocalName(ctx, `dropShadow_${d.declaration.name}`),
-      mutable: false,
-      value: some({
-        kind: "Identifier",
-        value: emittedNameForBinding(ctx, d.declaration),
-        type: none(),
-      }),
-      docComment: none(),
-      span: resolveSpan(
-        ctx.tokens,
-        d.declaration.tokenId,
-        d.declaration.tokenId,
-      ),
-      dispose: true,
-    }));
-}
-
-/**
- * The flags of values the last expression of a block moves, cleared ahead of
- * it since nothing runs after. One that forks is left alone: clearing ahead of
- * it would also clear the flag on the paths that keep the value.
- */
-export function trailingMoveClears(
-  ctx: JsimContext,
-  trailing: Semantics.Expression,
-): JSIM.Statement[] {
-  const forks =
-    trailing.kind === "IfExpression" ||
-    trailing.kind === "MatchExpression" ||
-    trailing.kind === "Block" ||
-    trailing.kind === "BinaryExpression";
-  if (forks) return [];
-  return allConditionalDrops(ctx)
-    .filter((c) => c.moveStatementTokenId === trailing.tokenId)
-    .map((c) => dropFlagClearStatement(ctx, c.declaration));
+  assignment: Semantics.AssignExpression,
+  target: JSIM.Expression,
+  value: JSIM.Expression,
+): Option<JSIM.ReplaceExpression> {
+  const planned = ctx.drops.assignments.get(assignment.tokenId);
+  if (planned === undefined) return none();
+  const { old, flagged } = planned;
+  const flag = mapSome(flagged, (declaredAt) =>
+    knownFlagName(ctx, partKey(declaredAt, [])),
+  );
+  if (old === "Keep" && !isSome(flag)) return none();
+  const { kind } = assignment.lhs.type;
+  const abstract = kind === "NamedType" || kind === "Projection";
+  const through = assignment.lhs.kind === "DereferenceExpression";
+  return some({
+    kind: "ReplaceExpression",
+    target,
+    value,
+    flag,
+    old,
+    abstract: abstract || old === "ReleaseIfHeld",
+    inPlace: through && (abstract || kind === "ArrayType"),
+    span: none(),
+  });
 }

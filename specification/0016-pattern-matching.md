@@ -70,7 +70,8 @@ patterns over it are refutable.
 ## Pattern kinds
 
 - **Literals:** numbers, bools, chars, strings, and named constants.
-- **Wildcard:** `_`.
+- **Wildcard:** `_`. It matches anything, binds nothing and moves nothing: the
+  value it matches stays with its owner.
 - **Bindings:** `name`, with the capability sigils above.
 - **Structs:** `Point { x, y }`, shorthand fields, `Point { x, .. }`.
 - **Tuples and tuple structs:** `(a, b)`, `Pair(a, b)`.
