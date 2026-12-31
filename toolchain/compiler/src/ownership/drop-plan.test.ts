@@ -551,7 +551,7 @@ function flagCauses(source: string): [string, string][] {
     if (release.kind !== "Parts") return [];
     return release.parts.flatMap(({ path, flag }): [string, string][] => {
       if (flag.kind !== "Some") return [];
-      return [[describePath(name, path), flag.value]];
+      return [[describePath(name, path), flag.value.cause]];
     });
   });
 }

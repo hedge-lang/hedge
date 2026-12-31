@@ -9,8 +9,10 @@ import {
   isSameLocal,
   localId,
   RETURN_LOCAL,
+  type BasicBlock,
   type Body,
   type LocalId,
+  type Operand,
   type Place,
   type Projection,
 } from "../mir/ast.js";
@@ -26,6 +28,7 @@ import { substituteGenericType } from "../semantics/substitute.js";
 import {
   holdingAt,
   operandsOf,
+  operationOperands,
   releaseSites,
   type Holding,
   type ReleaseSite,
@@ -38,25 +41,36 @@ type HasDropImpl = (type: Semantics.StructType) => boolean;
  * error path differs from them. */
 type FlagCause = "Paths" | "Throws";
 
+interface Flag {
+  readonly cause: FlagCause;
+  /** The uses that take the value, where the flag is cleared. */
+  readonly clearedAt: readonly number[];
+}
+
 type Release =
   | { readonly kind: "Direct" }
   /** Releases whatever a `mut` binding holds by then. */
   | { readonly kind: "Guard" }
   /** Whether it is still held depends on which release is reached. */
-  | { readonly kind: "FlaggedGuard"; readonly cause: FlagCause }
+  | ({ readonly kind: "FlaggedGuard" } & Flag)
   /** What is left of a value that has had places moved out of it. */
   | { readonly kind: "Parts"; readonly parts: readonly PlannedPart[] };
 
-interface PlannedPart {
+export interface PlannedPart {
   readonly path: readonly Projection[];
   /** Why it needs a flag, where it is held at only some of the releases. */
-  readonly flag: Option<FlagCause>;
+  readonly flag: Option<Flag>;
+  /** See `PlannedLocal.abstract`. */
+  readonly abstract: boolean;
 }
 
 export interface PlannedLocal {
   readonly local: LocalId;
   /** Where the source declares it. See `Local.declaredAt`. */
   readonly declaredAt: number;
+  /** Of a type a generic parameter stands for, which may have nothing to
+   * release. */
+  readonly abstract: boolean;
   readonly release: Release;
 }
 
@@ -95,6 +109,50 @@ function waitingIn(
     if (from.projections.length > 0) return [];
     return waitingIn(body, movedInto, from.local.index);
   });
+}
+
+interface Taken {
+  readonly place: Place;
+  readonly tokenId: number;
+}
+
+function takenBy(block: BasicBlock): readonly Operand[] {
+  const assigned = block.statements.flatMap((statement) =>
+    statement.kind === "Assign" ? operandsOf(statement.value) : [],
+  );
+  const { terminator } = block;
+  if (terminator.kind !== "MayThrow") return assigned;
+  if (terminator.operation.kind === "Assign") {
+    return [...assigned, ...operandsOf(terminator.operation.value)];
+  }
+  return [...assigned, ...operationOperands(terminator.operation)];
+}
+
+function movesIn(body: Body): ReadonlyMap<number, readonly Taken[]> {
+  const moves = new Map<number, Taken[]>();
+  for (const operand of body.blocks.flatMap(takenBy)) {
+    if (operand.kind !== "Move") continue;
+    const { place, tokenId } = operand;
+    const known = moves.get(place.local.index) ?? [];
+    moves.set(place.local.index, [...known, { place, tokenId }]);
+  }
+  return moves;
+}
+
+/** Where the value at `path`, or anything holding it, is taken. */
+function takenAt(
+  taken: readonly Taken[],
+  path: readonly Projection[],
+): readonly number[] {
+  const covering = taken.filter(({ place }) => {
+    const met = overlap(path, place.projections);
+    return met === "Inside" || met === "Same";
+  });
+  return covering.map(({ tokenId }) => tokenId);
+}
+
+function isAbstract(type: Semantics.Type): boolean {
+  return type.kind === "NamedType" || type.kind === "Projection";
 }
 
 interface Waited {
@@ -174,20 +232,27 @@ function causeOf(found: Found, path: readonly Projection[]): FlagCause {
   return "Throws";
 }
 
+interface Uses {
+  readonly found: Found;
+  readonly taken: readonly Taken[];
+}
+
 function releaseOf(
-  found: Found,
+  { found, taken }: Uses,
   path: readonly Projection[],
   reassignable: boolean,
 ): Option<Release> {
   const kind = kindOf(holdingsOf(found, path), reassignable);
   if (!isSome(kind)) return none();
   if (kind.value !== "FlaggedGuard") return some({ kind: kind.value });
-  return some({ kind: kind.value, cause: causeOf(found, path) });
+  const cause = causeOf(found, path);
+  const clearedAt = takenAt(taken, path);
+  return some({ kind: kind.value, cause, clearedAt });
 }
 
-function flagOf(release: Release): Option<FlagCause> {
+function flagOf(release: Release): Option<Flag> {
   if (release.kind !== "FlaggedGuard") return none();
-  return some(release.cause);
+  return some({ cause: release.cause, clearedAt: release.clearedAt });
 }
 
 interface Types {
@@ -229,7 +294,7 @@ function membersOf(types: Types, type: Semantics.Type): readonly Member[] {
 
 interface Split {
   readonly types: Types;
-  readonly found: Found;
+  readonly uses: Uses;
   readonly moved: readonly (readonly Projection[])[];
 }
 
@@ -247,26 +312,28 @@ function partsAt(
       partsAt(split, [...path, member.projection], member.type),
     );
   }
-  const release = releaseOf(split.found, path, false);
+  const release = releaseOf(split.uses, path, false);
   if (!isSome(release)) return [];
-  return [{ path, flag: flagOf(release.value) }];
+  const abstract = isAbstract(type);
+  return [{ path, flag: flagOf(release.value), abstract }];
 }
 
 function releaseOfLocal(
   types: Types,
   body: Body,
   index: number,
-  found: Found,
+  uses: Uses,
 ): Option<Release> {
+  const { found } = uses;
   const moved = [
     ...found.sites.flatMap((site) => site.moved),
     ...found.waiting.map(({ path }) => path).filter((path) => path.length > 0),
   ];
   const type = body.locals[index]?.type;
   if (moved.length === 0 || type === undefined) {
-    return releaseOf(found, [], body.reassignable.has(index));
+    return releaseOf(uses, [], body.reassignable.has(index));
   }
-  const parts = partsAt({ types, found, moved }, [], type);
+  const parts = partsAt({ types, uses, moved }, [], type);
   if (parts.length === 0) return none();
   return some({ kind: "Parts", parts });
 }
@@ -287,6 +354,23 @@ function isPlanned(body: Body, index: number, release: Release): boolean {
   return release.kind === "Parts";
 }
 
+/** Every planned local of a program, by where it is declared. */
+export type DropPlan = ReadonlyMap<number, PlannedLocal>;
+
+export function planProgram(
+  bodies: readonly Body[],
+  context: DropContext,
+): DropPlan {
+  return new Map(
+    bodies.flatMap((body) =>
+      planDrops(body, context).map((planned): [number, PlannedLocal] => [
+        planned.declaredAt,
+        planned,
+      ]),
+    ),
+  );
+}
+
 export function planDrops(
   body: Body,
   { decls, hasDropImpl }: DropContext,
@@ -296,14 +380,20 @@ export function planDrops(
     structs: structsByName(decls),
   };
   const found = foundPerLocal(body, hasDropImpl);
+  const moves = movesIn(body);
   return body.locals.flatMap((local, index): PlannedLocal[] => {
     const releases = found.get(index);
     if (releases === undefined) return [];
-    const release = releaseOfLocal(types, body, index, releases);
+    const uses = { found: releases, taken: moves.get(index) ?? [] };
+    const release = releaseOfLocal(types, body, index, uses);
     if (!isSome(release) || !isPlanned(body, index, release.value)) return [];
     const { declaredAt } = local;
     assert(isSome(declaredAt), "Expected a planned local to be declared");
-    const planned = { local: localId(index), declaredAt: declaredAt.value };
+    const planned = {
+      local: localId(index),
+      declaredAt: declaredAt.value,
+      abstract: isAbstract(local.type),
+    };
     return [{ ...planned, release: release.value }];
   });
 }

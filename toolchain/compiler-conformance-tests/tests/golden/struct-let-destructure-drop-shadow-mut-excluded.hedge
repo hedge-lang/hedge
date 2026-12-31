@@ -1,4 +1,7 @@
 struct Item { v: i32 }
+impl Drop for Item {
+  fn drop(&mut self) { print(self.v); }
+}
 struct Pair { a: Item, b: Item }
 
 fn main() {

@@ -184,11 +184,27 @@ export interface StaticDecl {
 }
 
 /**
- * The explicit disposer call a conditionally dropped binding needs, since it
- * can't lower to `using` (see ADR 0003: `using` can't express a drop flag).
+ * An explicit disposer call, for a value released ahead of its scope's end.
  * {@link target} is already the emitted (alpha-renamed) name; there is no
  * receiver expression to lower further.
  */
+/** An object whose disposer releases `target` as it is when the scope ends,
+ * unless `flag` says it has been taken. */
+export interface DropGuardExpression {
+  readonly kind: "DropGuardExpression";
+  readonly target: Expression;
+  readonly flag: Option<string>;
+  /** `target` may hold a value with nothing to release. */
+  readonly abstract: boolean;
+}
+
+/** `value`, after marking each of `flags` as no longer owned. */
+export interface ClearFlagsExpression {
+  readonly kind: "ClearFlagsExpression";
+  readonly flags: readonly string[];
+  readonly value: Expression;
+}
+
 export interface DisposeCallStatement {
   readonly kind: "DisposeCallStatement";
   readonly target: string;
@@ -272,6 +288,8 @@ export type Expression =
   | ArraySliceViewExpression
   | ArraySliceCellExpression
   | DisposableOrNullExpression
+  | DropGuardExpression
+  | ClearFlagsExpression
   | RangeExpression
   | StructExpression
   | RefCellExpression

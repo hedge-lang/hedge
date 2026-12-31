@@ -7,7 +7,6 @@ import { toDocComment } from "./parts/doc-comment.js";
 import { parseExpression, parseFunction, parseStatement } from "./core.js";
 import type { JsimContext } from "./context.js";
 import { constValueToLiteralExpression } from "../semantics/literals.js";
-import { methodOwnershipKey } from "../ownership/drop-placement.js";
 import { isSome, none } from "../option.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -37,7 +36,7 @@ export function parseMethodBodies(
   owner: Semantics.ImplDecl | Semantics.TraitDecl,
 ): JSIM.Item[] {
   return emittableMethods(ctx, owner).map(({ method, target }): JSIM.Item => ({
-    ...parseFunction(ctx, method, methodOwnershipKey(method.tokenId)),
+    ...parseFunction(ctx, method),
     name: resolvedMethodFreeFnName(ctx, target),
   }));
 }

@@ -12,9 +12,8 @@ function __hedgeDisposeArray(arr) {
 }
 
 function describe(r) {
-  using r$1 = r;
   return (() => {
-    const matchScrutinee = r$1;
+    const matchScrutinee = r;
     switch (matchScrutinee.tag) {
       case "Ok": {
         const v = matchScrutinee.data[0];

@@ -92,7 +92,7 @@ export function operandsOf(value: Rvalue): readonly Operand[] {
   }
 }
 
-function operationOperands(operation: Operation): readonly Operand[] {
+export function operationOperands(operation: Operation): readonly Operand[] {
   switch (operation.kind) {
     case "Assign":
       return operandsOf(operation.value);

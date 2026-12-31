@@ -61,10 +61,7 @@ const TYPE_CAPABILITIES: ReadonlyMap<
   // A reference is always Copy, regardless of what it points to - copying
   // `&T`/`&mut T` duplicates the reference itself (a pointer), never the
   // referent, and never changes ownership of the underlying value. Without
-  // this entry, `recordDrops` (ownership/drop-placement.ts) would treat a
-  // reference-typed parameter as move-only and mark it for scope-end
-  // `using`, producing a runtime TypeError (plain values have no
-  // `[Symbol.dispose]`).
+  // this entry a reference-typed parameter would be move-only.
   ["ReferenceType", new Set(["copy"])],
   // A plain function value captures nothing, so it owns nothing to move or
   // release.
@@ -72,11 +69,8 @@ const TYPE_CAPABILITIES: ReadonlyMap<
   // A bare generic-parameter type deliberately has no entry here, unlike
   // ReferenceType above: an uninstantiated `T` must stay move-only for move
   // tracking, since a real instantiation could always be a move-only type
-  // (no trait bounds are checked yet, so nothing rules that out). The
-  // *drop-generation* side of this (a generic-typed binding gets a
-  // scope-end `using` it can't actually satisfy, since no witness-based
-  // Drop exists yet) is a separate, narrower problem, handled directly in
-  // `ownership/drop-placement.ts`'s `recordDrops` instead of here.
+  // (no trait bounds are checked yet, so nothing rules that out). Releasing
+  // one that turns out to hold nothing to release is the drop plan's concern.
   ...INTEGER_KINDS.map((k): [string, ReadonlySet<TypeCapability>] => [
     k,
     INTEGER_CAPS,

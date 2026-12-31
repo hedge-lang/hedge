@@ -4,7 +4,7 @@ import { assert } from "../assert.js";
 
 import { tokenize } from "../lexer/lexer.js";
 import { toJsim } from "../jsim/jsim.js";
-import { analyzeOwnership } from "../ownership/drop-placement.js";
+import { planSource } from "../testing/plan-source.js";
 import { isSome, none } from "../option.js";
 import { parse } from "../parser/parser.js";
 import { analyze } from "../semantics/analyzer.js";
@@ -43,15 +43,9 @@ function genLoose(source: string): Code {
  * `using`/dispose codegen.
  */
 function genWithOwnership(source: string): Code {
-  const { program, tokens, bindings } = analyzeSource(source);
-  const ownership = analyzeOwnership(program, tokens, bindings);
-  assert(
-    ownership.diagnostics.every((d) => d.severity !== "error"),
-    ownership.diagnostics.map((d) => messageOf(d)).join("; "),
-  );
-  return generate(
-    toJsim(program, tokens, ownership.functions, { ...emptyFacts(), bindings }),
-  );
+  const analyzed = analyzeSource(source);
+  const { program, tokens, facts } = analyzed;
+  return generate(toJsim(program, tokens, planSource(analyzed), facts));
 }
 
 function js(code: Code): string | null {
@@ -893,11 +887,9 @@ describe("enum payload disposal codegen", () => {
 describe("using / scope-end drop codegen", (): void => {
   it("a non-mut struct binding never moved lowers to using", (): void => {
     const code = genWithOwnership(
-      "struct R { id: i32 } fn _() { let x = R { id: 1 }; print(x.id); }",
+      "trait Drop { fn drop(&mut self); } struct R { id: i32 } impl Drop for R { fn drop(&mut self) {} } fn _() { let x = R { id: 1 }; print(x.id); }",
     );
-    expect(stmts(code)).toBe(
-      "using x = ({id: 1, [Symbol.dispose]() {}});\nprint(x.id);",
-    );
+    expect(js(code)).toContain("  using x = ({id: 1, ");
   });
 
   it("a let mut struct binding stays plain let (deferred to Slice 2)", (): void => {
@@ -911,18 +903,17 @@ describe("using / scope-end drop codegen", (): void => {
 
   it("a moved-from binding stays const; the binding it moved into becomes using", (): void => {
     const code = genWithOwnership(
-      "struct R { id: i32 } fn _() { let x = R { id: 1 }; let y = x; print(y.id); }",
+      "trait Drop { fn drop(&mut self); } struct R { id: i32 } impl Drop for R { fn drop(&mut self) {} } fn _() { let x = R { id: 1 }; let y = x; print(y.id); }",
     );
-    expect(stmts(code)).toBe(
-      "const x = ({id: 1, [Symbol.dispose]() {}});\nusing y = x;\nprint(y.id);",
-    );
+    expect(js(code)).toContain("  const x = ({id: 1, ");
+    expect(js(code)).toContain("  using y = x;\n  print(y.id);");
   });
 
   it("a struct parameter still owned at function exit gets a shadow using rebind", (): void => {
     const code = genWithOwnership(
-      "struct R { id: i32 } fn f(p: R) { print(p.id); }",
+      "trait Drop { fn drop(&mut self); } struct R { id: i32 } impl Drop for R { fn drop(&mut self) {} } fn f(p: R) { print(p.id); }",
     );
-    expect(js(code)).toBe(
+    expect(js(code)).toContain(
       "function f(p) {\n  using p$1 = p;\n  print(p$1.id);\n}\n",
     );
   });

@@ -380,10 +380,6 @@
       "rules": { "max-lines": ["error", 2700] }
     },
     {
-      "files": ["toolchain/compiler/src/ownership/drop-placement.ts"],
-      "rules": { "max-lines": ["error", 2200] }
-    },
-    {
       "files": ["toolchain/compiler/src/jsim/core.ts"],
       "rules": { "max-lines": ["error", 2300] }
     },

@@ -41,7 +41,7 @@ export function parseFunctionSignature(
   ctx: JsimContext,
   fn: Semantics.FunctionSignature,
 ): JSIM.FunctionSignature {
-  return withFunctionCtx(ctx, fn.name.text, () => {
+  return withFunctionCtx(ctx, () => {
     const emittedParams = emitFunctionParams(ctx, fn.params);
     return ambientFunctionSignature(ctx, fn, emittedParams);
   });

@@ -11,7 +11,7 @@ function draw_all(item, _witness_T_Draw) {
 }
 
 function main() {
-  using c = ({r: 4, [Symbol.dispose]() {}});
+  const c = ({r: 4, [Symbol.dispose]() {}});
   print(draw_all(c, __witness_Draw_Circle));
 }
 

@@ -23,8 +23,10 @@ import type {
   UnaryOperator,
   BlockStatement,
   ConstDecl,
+  ClearFlagsExpression,
   DisposeCallStatement,
   DocComment,
+  DropGuardExpression,
   EnumDecl,
   EnumDeclVariant,
   Expression,
@@ -136,6 +138,8 @@ type PrecKey =
   | "ArraySliceViewExpression"
   | "ArraySliceCellExpression"
   | "DisposableOrNullExpression"
+  | "DropGuardExpression"
+  | "ClearFlagsExpression"
   | "RangeExpression"
   | "StructExpression"
   | "RefCellExpression"
@@ -727,6 +731,10 @@ function emitExpression(expression: Expression): string {
       return emitArraySliceCellExpression(expression);
     case "DisposableOrNullExpression":
       return `${DISPOSABLE_OR_NULL_HELPER_NAME}(${emitExpression(expression.value)})`;
+    case "DropGuardExpression":
+      return emitDropGuard(expression);
+    case "ClearFlagsExpression":
+      return emitClearFlags(expression);
     case "StructExpression":
       return emitStructExpression(expression);
     case "RefCellExpression":
@@ -821,6 +829,22 @@ function emitLet(statement: LetStatement): string {
     : `let ${statement.name};`;
 }
 
+function emitDropGuard(guard: DropGuardExpression): string {
+  const target = emitExpression(guard.target);
+  const release = guard.abstract
+    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(${target})?.[Symbol.dispose]();`
+    : `${target}[Symbol.dispose]();`;
+  const body = isSome(guard.flag)
+    ? `if (${guard.flag.value}) ${release}`
+    : release;
+  return `({ [Symbol.dispose]() { ${body} } })`;
+}
+
+function emitClearFlags({ flags, value }: ClearFlagsExpression): string {
+  const cleared = flags.map((flag) => `${flag} = false`);
+  return `(${[...cleared, emitExpression(value)].join(", ")})`;
+}
+
 function emitDisposeCall(statement: DisposeCallStatement): string {
   return `${statement.target}[Symbol.dispose]();`;
 }
@@ -865,6 +889,8 @@ function emitStatement(statement: Statement): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "DropGuardExpression":
+    case "ClearFlagsExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":
@@ -1088,6 +1114,8 @@ function emitItem(item: Item): string {
     case "ArraySliceViewExpression":
     case "ArraySliceCellExpression":
     case "DisposableOrNullExpression":
+    case "DropGuardExpression":
+    case "ClearFlagsExpression":
     case "RangeExpression":
     case "StructExpression":
     case "RefCellExpression":

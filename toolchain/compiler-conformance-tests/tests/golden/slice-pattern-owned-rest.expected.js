@@ -48,7 +48,6 @@ function main() {
   let rest;
   first = ((_arr, _i) => _i < 0 || _i >= _arr.length ? (() => { throw new RangeError("index out of bounds"); })() : (_arr[_i]))(letDestructure, 0);
   rest = __hedgeDisposeArray(typeof letDestructure.subarray === "function" ? letDestructure.subarray(1, 3) : __hedgeArraySliceView(letDestructure, 1, 2));
-  using dropShadow_rest = rest;
   print(first);
   print(((_arr, _i) => _i < 0 || _i >= _arr.length ? (() => { throw new RangeError("index out of bounds"); })() : (_arr[_i]))(rest, 0));
 }
