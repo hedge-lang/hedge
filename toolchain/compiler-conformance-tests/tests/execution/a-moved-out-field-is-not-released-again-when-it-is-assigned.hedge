@@ -1,0 +1,62 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+struct Wrap { p: Pair }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+fn say(n: i32) { print(n); print(","); }
+fn take(x: Loud) {}
+
+fn refilled() {
+  let mut p = pair(1, 2);
+  take(p.a);
+  p.a = loud(3);
+  say(10);
+}
+
+fn refilled_on_some_branches(c: bool) {
+  let mut p = pair(4, 5);
+  take(p.a);
+  if c {
+    p.a = loud(6);
+  }
+  say(20);
+}
+
+fn replaced() {
+  let mut p = pair(7, 8);
+  take(p.a);
+  p = pair(9, 11);
+  say(30);
+}
+
+fn replaced_after_a_branch(c: bool) {
+  let mut p = pair(12, 13);
+  if c {
+    take(p.a);
+  }
+  p = pair(14, 15);
+  say(40);
+}
+
+fn refilled_inside() {
+  let mut w = Wrap { p: pair(16, 17) };
+  take(w.p.a);
+  w.p.a = loud(18);
+  say(50);
+}
+
+fn main() {
+  refilled();
+  refilled_on_some_branches(true);
+  refilled_on_some_branches(false);
+  replaced();
+  replaced_after_a_branch(true);
+  replaced_after_a_branch(false);
+  refilled_inside();
+}

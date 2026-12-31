@@ -231,10 +231,21 @@ function use(flow: Flow, operand: Operand): void {
   if (operand.kind === "Move") take(flow.state, place, tokenId);
 }
 
-/** Only a store to the whole local brings it back: a `mut` binding may not
- * have part of it moved out. */
+/** A store brings back the whole local, or the moved parts that it covers. */
 function store(state: State, place: Place): void {
-  if (place.projections.length === 0) state.delete(place.local.index);
+  const { index } = place.local;
+  if (place.projections.length === 0) {
+    state.delete(index);
+    return;
+  }
+  const gone = state.get(index);
+  if (gone?.kind !== "Partly") return;
+  const parts = gone.parts.filter((part) => {
+    const met = overlap(part.path, place.projections);
+    return met !== "Inside" && met !== "Same";
+  });
+  if (parts.length === 0) state.delete(index);
+  else state.set(index, { kind: "Partly", parts });
 }
 
 function assign(flow: Flow, value: Rvalue): void {
@@ -599,7 +610,7 @@ function holdingOf(gone: Gone | undefined): Holding {
 
 /** What the release at `site` finds of the place at `path` in its local. */
 export function holdingAt(
-  { gone }: ReleaseSite,
+  { gone }: Pick<ReleaseSite, "gone">,
   path: readonly Projection[],
 ): Holding {
   if (gone?.kind !== "Partly") return holdingOf(gone);
@@ -629,7 +640,7 @@ export function releaseSites(
       run({ body, state, hasDropImpl, report }, block);
       const { kind, tokenId, place } = operation;
       const gone = state.get(place.local.index);
-      const holding = holdingOf(gone);
+      const holding = holdingAt({ gone }, place.projections);
       const moved = partsOf(gone).map((part) => part.path);
       const unwinding = !ordinary.has(at);
       const site = { operation: kind, tokenId, place, holding, moved, gone };
