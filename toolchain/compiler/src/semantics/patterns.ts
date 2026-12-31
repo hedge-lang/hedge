@@ -999,7 +999,7 @@ interface OrPatternBinding {
  * Every name one or-pattern alternative binds, with enough per-binding info
  * (`type`, `byRef`, `mutable`) for `checkOrPatternConsistency` to compare
  * alternatives against each other - mirrors `ownership/control-flow-graph.ts`'s
- * `declarationsOf`/`ownership/move-check.ts`'s `collectPatternDeclarations`
+ * `declarationsOf`/`ownership/drop-placement.ts`'s `collectPatternDeclarations`
  * structurally, but adds `byRef` (neither of those needs it) since a
  * `&name`/`&mut name` override changes a binding's mode independently of its
  * `type` and local `mutable` flag. A struct pattern's shorthand field

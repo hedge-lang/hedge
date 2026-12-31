@@ -992,4 +992,94 @@ describe("checking moves on the MIR", (): void => {
       },
     ]);
   });
+
+  it.each([
+    {
+      use: "a call after the only arm of a match moved it",
+      source:
+        "fn f(s: S, c: bool) { match c { _ => { let t = s; } } take(s); }",
+      message: "use of moved value `s`",
+    },
+    {
+      use: "a move out through a mutable reference",
+      source: "fn f(r: &mut S) { take(*r); }",
+      message: "cannot move `*r` out of a reference",
+    },
+    {
+      use: "an element read of an array a let moved",
+      source: "fn f(a: [i32; 3]) { let b = a; let n = a[0]; }",
+      message: "use of moved value `a`",
+    },
+    {
+      use: "an element read of an array a call moved",
+      source:
+        "fn f(a: [i32; 3]) { count(a); let n = a[0]; } fn count(a: [i32; 3]) {}",
+      message: "use of moved value `a`",
+    },
+    {
+      use: "a field read of an element of a moved array",
+      source: "fn f(a: [S; 2]) { let b = a; let n = a[0].v; }",
+      message: "use of moved value `a`",
+    },
+    {
+      use: "a second move of a generic value",
+      source: "fn keep<T>(t: T) {} fn f<T>(x: T) { keep(x); keep(x); }",
+      message: "use of moved value `x`",
+    },
+    {
+      use: "a second move in a method of an impl inside a function",
+      source:
+        "fn outer() { impl S { fn consume(self) { take(self); take(self); } } }",
+      message: "use of moved value `self`",
+    },
+    {
+      use: "a second move of a self receiver",
+      source: "impl S { fn consume(self) { take(self); take(self); } }",
+      message: "use of moved value `self`",
+    },
+    {
+      use: "a use of a by-value method receiver",
+      source:
+        "impl S { fn consume(self) {} } fn f(s: S) { s.consume(); take(s); }",
+      message: "use of moved value `s`",
+    },
+    {
+      use: "a use of a value negated by its Neg impl",
+      source:
+        "trait Neg { fn neg(self) -> Self; } impl Neg for S { fn neg(self) -> Self { self } } fn f(s: S) { let t = -s; take(s); }",
+      message: "use of moved value `s`",
+    },
+    {
+      use: "a field moved out of a &self receiver",
+      source: "impl P { fn leak(&self) { take(self.a); } }",
+      message: "cannot move out of `self.a`; borrow it with `&self.a` instead",
+    },
+  ])("rejects $use", ({ source, message }) => {
+    expect(reports(source).map((report) => report.message)).toEqual([message]);
+  });
+
+  it("tags a use after a move as a borrow check error", (): void => {
+    const { program, facts, dropImplApplies, tokens } = analyzeSource(
+      `${PRELUDE}fn f(s: S) { take(s); take(s); }`,
+    );
+    const mir = buildMir(program, facts, dropImplApplies);
+
+    expect(
+      checkMoves(mir, tokens, dropImplApplies).map((each) => each.code),
+    ).toEqual(["HEDGE-BORROW-CHECK-003"]);
+  });
+
+  it(
+    "checks a long run of branches without redoing what follows each one",
+    { timeout: 10_000 },
+    (): void => {
+      const moves = Array.from(
+        { length: 200 },
+        (_, i) =>
+          `let s${i} = S { v: 1 }; if c { take(s${i}); } else { take(s${i}); }`,
+      ).join(" ");
+
+      expect(reports(`fn f(c: bool) { ${moves} }`)).toEqual([]);
+    },
+  );
 });

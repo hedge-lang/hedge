@@ -1,5 +1,5 @@
 import { declarationsOf } from "../ownership/control-flow-graph.js";
-import { methodOwnershipKey } from "../ownership/move-check.js";
+import { methodOwnershipKey } from "../ownership/drop-placement.js";
 import {
   defaultBodyWitnessArg,
   downcastPayload,
@@ -102,6 +102,7 @@ import {
   dropCheckStatements,
   dropFlagClearStatement,
   dropFlagDeclareStatement,
+  trailingMoveClears,
   dropParamShadows,
   mismatchedReceiverCleanup,
   partialDropShadows,
@@ -934,7 +935,7 @@ function jsimBranchBody(
       ...dropCheckStatements(ctx, block.tokenId),
     ];
     if (isSome(block.trailingExpression)) {
-      stmts.push({
+      stmts.push(...trailingMoveClears(ctx, block.trailingExpression.value), {
         kind: "ReturnStatement",
         value: some(parseExpression(ctx, block.trailingExpression.value)),
       });

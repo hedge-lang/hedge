@@ -153,7 +153,7 @@ function recordAssignExpressionUses(
   bindings: Bindings,
   expression: Semantics.AssignExpression,
 ): void {
-  // A bare-path lhs is a def only (mirrors move-check.ts's `reassign`);
+  // A bare-path lhs is a def only (mirrors drop-placement.ts's `reassign`);
   // anything else (e.g. a field target) is an ordinary read.
   recordExpressionUses(target, bindings, expression.rhs);
   if (expression.lhs.kind === "PathExpression") {
@@ -287,7 +287,7 @@ function recordExpressionUses(
       return;
     case "FieldAccessExpression":
       // The object is a use, not a def - Slice 1/2 don't track field-level
-      // places (mirrors move-check.ts).
+      // places (mirrors drop-placement.ts).
       recordExpressionUses(target, bindings, expression.object);
       return;
     case "MethodCallExpression":

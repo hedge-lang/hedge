@@ -7,7 +7,7 @@ import { toDocComment } from "./parts/doc-comment.js";
 import { parseExpression, parseFunction, parseStatement } from "./core.js";
 import type { JsimContext } from "./context.js";
 import { constValueToLiteralExpression } from "../semantics/literals.js";
-import { methodOwnershipKey } from "../ownership/move-check.js";
+import { methodOwnershipKey } from "../ownership/drop-placement.js";
 import { isSome, none } from "../option.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";

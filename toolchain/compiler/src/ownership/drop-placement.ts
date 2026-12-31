@@ -1,7 +1,12 @@
 /**
  * @module
  *
- * Move/use-before-init checking and scope-end drop-point computation
+ * Scope-end drop placement.
+ *
+ * Follows where each binding's value goes, to decide what is left to release
+ * when its scope ends. It does not judge whether a use is allowed; the move
+ * checker over the MIR does, so a use never changes what is owned. The one
+ * exception is a binding a pattern had to take whole (see `takeWhole`).
  *
  * This is a second, independent recursive walk over the same
  * Semantics.FunctionDef that buildControlFlowGraph() lowers. Merging
@@ -10,22 +15,17 @@
  * is fiddly, whereas recursing over the AST's own branch structure gets it
  * for free.
  *
- * {@link walkIf}'s two branches are just two function calls that return,
- * and merging happens the instant both come back (see {@link walkIf} and
- * {@link mergeStates}). The graph is still built and returned per function
- * (as {@link FunctionOwnership.graph}) so a future NLL borrow checker has
- * the necessary CFG to work with, but this pass doesn't use it for anything.
+ * The graph is built and returned per function (as
+ * {@link FunctionOwnership.graph}), but this pass does not use it.
  *
  * Which declaration each use names comes from the analyzer's record; move
  * state is keyed by BindingId (a declaration's own tokenId).
- * See {@link useOrMove} for the core move/use state transition.
  */
 
 import { assert, assertNever } from "../assert.js";
 import {
   type Diagnostic,
   type DiagnosticKind,
-  type RelatedSpan,
   errorDiagnostic,
   renderDiagnosticMessage,
   warningDiagnostic,
@@ -66,7 +66,7 @@ import { buildControlFlowGraph } from "./control-flow-graph.js";
  * `PossiblyUninitialized` binding; collapsing either into its "definitely
  * gone" sibling (`Unbound`/`Uninitialized`) would silently under-drop on the
  * branch that did construct it. Keeping these separate `kind`s forces every
- * consumer of `MoveState` (see `useOrMove`, `dropDecision`) to make an
+ * consumer of `MoveState` (see `moveBinding`, `dropDecision`) to make an
  * explicit decision via exhaustive matching instead of one being able to
  * quietly forget them.
  */
@@ -75,12 +75,10 @@ type MoveState =
   | { readonly kind: "Owned" }
   | {
       readonly kind: "Unbound";
-      readonly moveSite: Span;
       readonly moveStatementTokenId: number;
     }
   | {
       readonly kind: "ConditionallyMoved";
-      readonly moveSite: Span;
       readonly moveStatementTokenId: number;
     }
   | { readonly kind: "PossiblyUninitialized" }
@@ -95,7 +93,6 @@ type MoveState =
 interface MovedPlace {
   readonly path: readonly string[];
   readonly siblings: readonly (readonly Semantics.OwnerField[])[];
-  readonly moveSite: Span;
   readonly moveStatementTokenId: number;
   /**
    * Set once a branch merge has reported this place as moved on only some
@@ -210,20 +207,20 @@ interface Ctx {
    * through a release that tolerates a value with nothing to release.
    */
   readonly guardedDestinations: Set<BindingId>;
+  /** Bindings declared before the innermost branch being walked. */
+  outsideBranch: ReadonlySet<BindingId>;
+  /** Bindings a pattern took whole though it binds only parts of them. */
+  readonly takenWhole: Set<BindingId>;
   /** See `CompileOptions.warnDropFlags` in driver.ts. */
   readonly warnDropFlags: boolean;
   readonly hasDropImpl: (type: Semantics.StructType) => boolean;
   /**
    * The tokenId of the statement currently being walked, updated at the top
-   * of `walkStatement`. Read by `useOrMove` to stamp a move's
+   * of `walkStatement`. Read by `moveBinding` to stamp a move's
    * `moveStatementTokenId` -- the granularity JSIM lowering needs to inject a
    * drop-flag-clear write right after the statement that performed the move.
    */
   currentStatementTokenId: number;
-}
-
-function tokenSpan(tokens: readonly Token[], tokenId: number): Span {
-  return tokens[tokenId]?.span ?? { start: 0, end: 0 };
 }
 
 function diagnosticSpan(
@@ -234,16 +231,10 @@ function diagnosticSpan(
   return token !== undefined ? some(token.span) : none();
 }
 
-function emitDiagnostic(
-  ctx: Ctx,
-  kind: DiagnosticKind,
-  tokenId: number,
-  relatedSpans?: readonly RelatedSpan[],
-): void {
-  ctx.diagnostics.push({
-    ...errorDiagnostic(kind, diagnosticSpan(ctx.tokens, tokenId)),
-    relatedSpans: relatedSpans ?? [],
-  });
+function emitDiagnostic(ctx: Ctx, kind: DiagnosticKind, tokenId: number): void {
+  ctx.diagnostics.push(
+    errorDiagnostic(kind, diagnosticSpan(ctx.tokens, tokenId)),
+  );
 }
 
 function emitWarning(ctx: Ctx, kind: DiagnosticKind, tokenId: number): void {
@@ -301,93 +292,58 @@ function resolveBinding(
   return { id, name };
 }
 
-/**
- * Process a use of `pathExpr`. Requires the binding be `Owned` (else emits
- * use-after-move/use-before-init and poisons to `Owned` to avoid cascading).
- * When `asMove` is true and the binding's type has no `copy` capability, the
- * binding transitions to `Unbound`. Copy-typed bindings never transition
- * regardless of `asMove` - a "move" of a Copy value is a duplication.
- * Silently does nothing for names that don't resolve to a tracked local
- * binding (function names, builtins, already-diagnosed unresolved names).
- */
-function useOrMove(
+function reportGone(
+  ctx: Ctx,
+  name: string,
+  current: MoveState,
+  tokenId: number,
+): void {
+  if (current.kind === "Unbound") {
+    emitDiagnostic(ctx, { kind: "OwnUseOfMovedValue", name }, tokenId);
+  } else if (current.kind === "ConditionallyMoved") {
+    emitDiagnostic(ctx, { kind: "OwnUseOfPossiblyMovedValue", name }, tokenId);
+  } else if (current.kind === "PartiallyMoved") {
+    const [first] = current.moved;
+    assert(first !== undefined, "PartiallyMoved carries a moved place");
+    const moved = placeDescription(name, first.path);
+    emitDiagnostic(
+      ctx,
+      { kind: "OwnUseOfPartiallyMovedValue", name, moved },
+      tokenId,
+    );
+  }
+}
+
+/** Nothing of a binding a pattern took whole may be used again. */
+function checkUse(
   ctx: Ctx,
   pathExpr: Semantics.PathExpression,
   state: StateMap,
   bindings: Bindings,
-  asMove: boolean,
 ): void {
   const resolved = resolveBinding(pathExpr, bindings);
-  if (resolved === undefined) {
-    return;
-  }
-  const { id, name } = resolved;
-  const current = state.get(id);
-  if (current === undefined) {
-    return;
-  }
-  switch (current.kind) {
-    case "Uninitialized":
-      emitDiagnostic(
-        ctx,
-        { kind: "OwnUseOfUninitializedBinding", name },
-        pathExpr.tokenId,
-      );
-      state.set(id, { kind: "Owned" });
-      return;
-    case "Unbound":
-      emitDiagnostic(
-        ctx,
-        { kind: "OwnUseOfMovedValue", name },
-        pathExpr.tokenId,
-        [{ span: current.moveSite, label: { kind: "LabelMovedHere" } }],
-      );
-      state.set(id, { kind: "Owned" });
-      return;
-    case "ConditionallyMoved":
-      emitDiagnostic(
-        ctx,
-        { kind: "OwnUseOfPossiblyMovedValue", name },
-        pathExpr.tokenId,
-      );
-      state.set(id, { kind: "Owned" });
-      return;
-    case "PossiblyUninitialized":
-      emitDiagnostic(
-        ctx,
-        { kind: "OwnUseOfPossiblyUninitializedBinding", name },
-        pathExpr.tokenId,
-      );
-      state.set(id, { kind: "Owned" });
-      return;
-    case "PartiallyMoved": {
-      const [first] = current.moved;
-      assert(first !== undefined, "PartiallyMoved carries a moved place");
-      emitDiagnostic(
-        ctx,
-        {
-          kind: "OwnUseOfPartiallyMovedValue",
-          name,
-          moved: placeDescription(name, first.path),
-        },
-        pathExpr.tokenId,
-        [{ span: first.moveSite, label: { kind: "LabelMovedHere" } }],
-      );
-      state.set(id, { kind: "Owned" });
-      return;
-    }
-    case "Owned":
-      if (asMove && !hasCapability(pathExpr.type, "copy")) {
-        state.set(id, {
-          kind: "Unbound",
-          moveSite: tokenSpan(ctx.tokens, pathExpr.tokenId),
-          moveStatementTokenId: ctx.currentStatementTokenId,
-        });
-      }
-      return;
-    default:
-      assertNever(current);
-  }
+  if (resolved === undefined || !ctx.takenWhole.has(resolved.id)) return;
+  const current = state.get(resolved.id);
+  if (current === undefined || current.kind === "Owned") return;
+  reportGone(ctx, resolved.name, current, pathExpr.tokenId);
+  ctx.takenWhole.delete(resolved.id);
+}
+
+/** A `Copy` value is duplicated, so only the others leave their binding. */
+function moveBinding(
+  ctx: Ctx,
+  pathExpr: Semantics.PathExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  checkUse(ctx, pathExpr, state, bindings);
+  const resolved = resolveBinding(pathExpr, bindings);
+  if (resolved === undefined || hasCapability(pathExpr.type, "copy")) return;
+  if (state.get(resolved.id)?.kind !== "Owned") return;
+  state.set(resolved.id, {
+    kind: "Unbound",
+    moveStatementTokenId: ctx.currentStatementTokenId,
+  });
 }
 
 /** `x = value;` resets `x` to `Owned` unconditionally, regardless of prior state. */
@@ -440,7 +396,6 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
         case "ConditionallyMoved":
           return {
             kind: "ConditionallyMoved",
-            moveSite: bv.moveSite,
             moveStatementTokenId: bv.moveStatementTokenId,
           };
         case "PossiblyUninitialized":
@@ -462,7 +417,6 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
           // consequence.
           return {
             kind: "Unbound",
-            moveSite: bv.moveSite,
             moveStatementTokenId: bv.moveStatementTokenId,
           };
         case "ConditionallyMoved":
@@ -471,7 +425,6 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
           // because `av` is definitely-uninitialized.
           return {
             kind: "ConditionallyMoved",
-            moveSite: bv.moveSite,
             moveStatementTokenId: bv.moveStatementTokenId,
           };
         case "PossiblyUninitialized":
@@ -485,14 +438,12 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
         case "Unbound":
           return {
             kind: "Unbound",
-            moveSite: av.moveSite,
             moveStatementTokenId: av.moveStatementTokenId,
           };
         case "Owned":
         case "ConditionallyMoved":
           return {
             kind: "ConditionallyMoved",
-            moveSite: av.moveSite,
             moveStatementTokenId: av.moveStatementTokenId,
           };
         case "PossiblyUninitialized":
@@ -511,7 +462,6 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
         case "PossiblyUninitialized":
           return {
             kind: "ConditionallyMoved",
-            moveSite: av.moveSite,
             moveStatementTokenId: av.moveStatementTokenId,
           };
         default:
@@ -526,7 +476,6 @@ function combineStates(av: MoveState, bv: MoveState): MoveState {
         case "ConditionallyMoved":
           return {
             kind: "ConditionallyMoved",
-            moveSite: bv.moveSite,
             moveStatementTokenId: bv.moveStatementTokenId,
           };
         case "PossiblyUninitialized":
@@ -562,7 +511,6 @@ function combinePartiallyMoved(av: MoveState, bv: MoveState): MoveState {
     case "ConditionallyMoved":
       return {
         kind: "ConditionallyMoved",
-        moveSite: other.moveSite,
         moveStatementTokenId: other.moveStatementTokenId,
       };
     case "Uninitialized":
@@ -710,63 +658,6 @@ function walkAssignExpression(
   }
 }
 
-/** Name a dereferenced place for a move diagnostic, e.g. `*r`. Falls back to a generic description for an operand shape this pass doesn't name (full place-path rendering belongs to the borrow checker's own place model, not move-check's). */
-function derefPlaceDescription(operand: Semantics.Expression): string {
-  if (operand.kind === "PathExpression" && operand.path.segments.length === 1) {
-    const name = operand.path.segments[0];
-    if (name !== undefined) {
-      return `\`*${name}\``;
-    }
-  }
-  return "the dereferenced value";
-}
-
-/** Render a projection chain for a diagnostic, e.g. `o.i` or `a[_]`. */
-// eslint-disable-next-line complexity -- Routing function over the full Expression union
-function projectionDescription(expression: Semantics.Expression): string {
-  switch (expression.kind) {
-    case "PathExpression": {
-      const name = expression.path.segments[0];
-      return expression.path.segments.length === 1 && name !== undefined
-        ? name
-        : "_";
-    }
-    case "FieldAccessExpression":
-      return `${projectionDescription(expression.object)}.${expression.field.text}`;
-    case "IndexExpression":
-      return `${projectionDescription(expression.object)}[_]`;
-    case "DereferenceExpression":
-      return `*${projectionDescription(expression.operand)}`;
-    case "StringLiteral":
-    case "IntLiteral":
-    case "FloatLiteral":
-    case "BoolLiteral":
-    case "CharLiteral":
-    case "CallExpression":
-    case "ReferenceExpression":
-    case "BinaryExpression":
-    case "UnaryExpression":
-    case "AssignExpression":
-    case "CompoundAssignExpression":
-    case "MethodCallExpression":
-    case "TupleExpression":
-    case "ArrayExpression":
-    case "ArrayRepeatExpression":
-    case "RangeExpression":
-    case "StructExpression":
-    case "IfExpression":
-    case "LetExpression":
-    case "MatchExpression":
-    case "Block":
-      return "_";
-    default:
-      return assertNever(
-        expression,
-        `Unexpected expression: ${JSON.stringify(expression)}`,
-      );
-  }
-}
-
 function placeDescription(name: string, path: readonly string[]): string {
   return [name, ...path].join(".");
 }
@@ -793,8 +684,7 @@ interface FieldChain {
 
 /**
  * `o.a.b` rooted in a bare local, reached only through owned struct fields.
- * A hop through a reference is not a chain: moving out of one stays rejected
- * regardless of what the reference points to.
+ * A hop through a reference is not a chain: nothing moves out of one.
  */
 function fieldChainOf(
   expression: Semantics.Expression,
@@ -819,113 +709,18 @@ function chainPath(chain: FieldChain): readonly string[] {
 }
 
 /**
- * Use of a field path rooted in a tracked local: fine unless it overlaps a
- * place already moved out of that binding. Anything else about the root's
- * state (moved whole, uninitialized, ...) reports through `useOrMove`.
+ * Whether no field can leave `resolved` through `owners`: one of them has a
+ * `Drop` impl to run on the whole value, or a `mut` binding holds it.
  */
-function useFieldPlace(
-  ctx: Ctx,
-  chain: FieldChain,
-  state: StateMap,
-  bindings: Bindings,
-): void {
-  usePlacePath(
-    ctx,
-    {
-      root: chain.root,
-      path: chainPath(chain),
-      tokenId: chain.fields.at(-1)?.tokenId ?? chain.root.tokenId,
-    },
-    state,
-    bindings,
-  );
-}
-
-interface PlaceUse {
-  readonly root: Semantics.PathExpression;
-  readonly path: readonly string[];
-  readonly tokenId: number;
-}
-
-function usePlacePath(
-  ctx: Ctx,
-  use: PlaceUse,
-  state: StateMap,
-  bindings: Bindings,
-): void {
-  const resolved = resolveBinding(use.root, bindings);
-  const current = resolved === undefined ? undefined : state.get(resolved.id);
-  if (resolved === undefined || current?.kind !== "PartiallyMoved") {
-    useOrMove(ctx, use.root, state, bindings, false);
-    return;
-  }
-  const clash = current.moved.find((m) => pathsOverlap(m.path, use.path));
-  if (clash === undefined) return;
-  emitDiagnostic(
-    ctx,
-    movedPlaceClash(resolved.name, use.path, clash.path),
-    use.tokenId,
-    [{ span: clash.moveSite, label: { kind: "LabelMovedHere" } }],
-  );
-}
-
-/**
- * A moved place that is longer than the used one leaves only part of it
- * moved; a shorter one means the used place sits inside what was moved out.
- */
-function movedPlaceClash(
-  name: string,
-  usePath: readonly string[],
-  movedPath: readonly string[],
-): DiagnosticKind {
-  const place = placeDescription(name, usePath);
-  const moved = placeDescription(name, movedPath);
-  if (movedPath.length > usePath.length) {
-    return { kind: "OwnUseOfPartiallyMovedValue", name: place, moved };
-  }
-  if (movedPath.length < usePath.length) {
-    return { kind: "OwnUseThroughMovedPlace", place, moved };
-  }
-  return { kind: "OwnUseOfMovedValue", name: place };
-}
-
-/** The outermost struct among `owners` that has a `Drop` impl, if any. */
-function dropImplOwnerOf(
-  ctx: Ctx,
-  owners: readonly Semantics.Type[],
-): Semantics.StructType | undefined {
-  for (const owner of owners) {
-    if (owner.kind === "StructType" && ctx.hasDropImpl(owner)) return owner;
-  }
-  return undefined;
-}
-
-/**
- * Why `place` cannot move out of `resolved`, given the structs along its
- * path.
- */
-function fieldMoveRejection(
+function staysWithOwner(
   ctx: Ctx,
   resolved: ResolvedBinding,
-  place: string,
   owners: readonly Semantics.Type[],
-): DiagnosticKind | undefined {
-  const dropOwner = dropImplOwnerOf(ctx, owners);
-  if (dropOwner !== undefined) {
-    return {
-      kind: "OwnCannotMoveOutOfDropType",
-      place,
-      typeName: dropOwner.name.split("::").pop() ?? dropOwner.name,
-    };
-  }
-  if (ctx.declarationsById.get(resolved.id)?.mutable === true) {
-    return {
-      kind: "OwnCannotMoveOutOfMutBinding",
-      place,
-      name: resolved.name,
-    };
-  }
-  return undefined;
+): boolean {
+  const dropImpl = owners.some(
+    (owner) => owner.kind === "StructType" && ctx.hasDropImpl(owner),
+  );
+  return dropImpl || ctx.declarationsById.get(resolved.id)?.mutable === true;
 }
 
 /**
@@ -960,48 +755,14 @@ function moveFieldPlace(
   bindings: Bindings,
 ): void {
   const resolved = resolveBinding(chain.root, bindings);
-  const last = chain.fields.at(-1);
-  if (resolved === undefined || last === undefined) return;
-  const rejection = fieldMoveRejection(
-    ctx,
-    resolved,
-    placeDescription(resolved.name, chainPath(chain)),
-    chain.fields.map((f) => f.object.type),
-  );
-  if (rejection !== undefined) {
-    emitDiagnostic(ctx, rejection, last.tokenId);
-    return;
-  }
-  useFieldPlace(ctx, chain, state, bindings);
+  if (resolved === undefined) return;
+  const owners = chain.fields.map((f) => f.object.type);
+  if (staysWithOwner(ctx, resolved, owners)) return;
   recordMovedPlace(state, resolved.id, {
     path: chainPath(chain),
     siblings: chain.fields.map((f) => f.ownerFields),
-    moveSite: tokenSpan(ctx.tokens, last.tokenId),
     moveStatementTokenId: ctx.currentStatementTokenId,
   });
-}
-
-/**
- * Moving a non-`Copy` value out of a field or element is not tracked: the
- * owner keeps its own drop obligation, so both it and the new binding would
- * dispose the same value. The borrow is named as the alternative since that
- * is what most callers want. A field path rooted in a local is tracked per
- * place instead (see `moveFieldPlace`); this remains for an element, or a
- * field reached through a reference.
- */
-function checkProjectionMove(
-  ctx: Ctx,
-  expression: Semantics.FieldAccessExpression | Semantics.IndexExpression,
-): void {
-  if (hasCapability(expression.type, "copy")) return;
-  const place = projectionDescription(expression);
-  emitDiagnostic(
-    ctx,
-    expression.kind === "IndexExpression"
-      ? { kind: "OwnCannotMoveOutOfElement", place }
-      : { kind: "OwnCannotMoveOutBorrowInstead", place },
-    expression.tokenId,
-  );
 }
 
 function walkFieldAccessMove(
@@ -1012,27 +773,19 @@ function walkFieldAccessMove(
 ): void {
   const chain = fieldChainOf(expression, bindings);
   if (chain === undefined) {
-    checkProjectionMove(ctx, expression);
     walkNonMovingPlace(ctx, expression.object, state, bindings);
     return;
   }
-  if (hasCapability(expression.type, "copy")) {
-    useFieldPlace(ctx, chain, state, bindings);
-    return;
+  checkUse(ctx, chain.root, state, bindings);
+  if (!hasCapability(expression.type, "copy")) {
+    moveFieldPlace(ctx, chain, state, bindings);
   }
-  moveFieldPlace(ctx, chain, state, bindings);
 }
 
 /**
  * Walk a place expression that is being read or written *through*, not
- * moved out of: a `FieldAccessExpression`'s object, a `ReferenceExpression`'s
- * operand, or an `AssignExpression`'s lhs. A bare `PathExpression` is a use,
- * not a move (see `useOrMove`'s `asMove: false`); a `DereferenceExpression`
- * recurses the same way, since `(*r).field` and `*r = value` both access the
- * referent without moving it out - only a `DereferenceExpression` reached
- * from a genuinely moving position (the default case in `walkExpression`)
- * needs the move-out check. Any other shape falls through to the ordinary
- * moving walk, unchanged from before this distinction existed.
+ * moved out of. Only what it computes on the way, such as an index or a
+ * call, can move anything.
  */
 function walkNonMovingPlace(
   ctx: Ctx,
@@ -1040,32 +793,23 @@ function walkNonMovingPlace(
   state: StateMap,
   bindings: Bindings,
 ): void {
-  if (expression.kind === "PathExpression") {
-    useOrMove(ctx, expression, state, bindings, false);
-    return;
-  }
-  if (expression.kind === "DereferenceExpression") {
-    walkNonMovingPlace(ctx, expression.operand, state, bindings);
-    return;
-  }
-  // A projection reached this way is being borrowed or written through, so
-  // it keeps recursing non-movingly rather than tripping the move-out check
-  // `walkExpression` applies to the same node.
-  if (expression.kind === "FieldAccessExpression") {
-    const chain = fieldChainOf(expression, bindings);
-    if (chain !== undefined) {
-      useFieldPlace(ctx, chain, state, bindings);
+  switch (expression.kind) {
+    case "PathExpression":
+      checkUse(ctx, expression, state, bindings);
       return;
-    }
-    walkNonMovingPlace(ctx, expression.object, state, bindings);
-    return;
+    case "DereferenceExpression":
+      walkNonMovingPlace(ctx, expression.operand, state, bindings);
+      return;
+    case "FieldAccessExpression":
+      walkNonMovingPlace(ctx, expression.object, state, bindings);
+      return;
+    case "IndexExpression":
+      walkNonMovingPlace(ctx, expression.object, state, bindings);
+      walkExpression(ctx, expression.index, state, bindings);
+      return;
+    default:
+      walkExpression(ctx, expression, state, bindings);
   }
-  if (expression.kind === "IndexExpression") {
-    walkNonMovingPlace(ctx, expression.object, state, bindings);
-    walkExpression(ctx, expression.index, state, bindings);
-    return;
-  }
-  walkExpression(ctx, expression, state, bindings);
 }
 
 const COMPARISON_OPERATORS: ReadonlySet<
@@ -1074,11 +818,11 @@ const COMPARISON_OPERATORS: ReadonlySet<
 
 /**
  * Recurse through `expression`, walking every sub-expression through the
- * same `asMove: true` path a bare `PathExpression` gets (see `useOrMove`).
+ * same moving path a bare `PathExpression` gets (see `moveBinding`).
  * This is safe to apply almost uniformly because Hedge's type-capability
  * system already restricts which types can appear where: only `Copy` types
  * can be an operand of an arithmetic, bitwise, or logical operator, so
- * walking `x` inside `x + 1` as a "move" is a no-op - `useOrMove` only
+ * walking `x` inside `x + 1` as a "move" is a no-op - `moveBinding` only
  * actually transitions a binding to `Unbound` when its type has no `copy`
  * capability. The comparison operators (`==`/`!=`/`<`/`>`/`<=`/`>=`) are the
  * exception among operators: a struct or enum operand reaches them
@@ -1086,17 +830,9 @@ const COMPARISON_OPERATORS: ReadonlySet<
  * `&self`/`&Self`), so `walkExpression`'s `BinaryExpression` case routes
  * every comparison operator's operands through `walkNonMovingPlace` - a
  * comparison borrows, never moves.
- * `FieldAccessExpression`/`ReferenceExpression`/`AssignExpression`/
- * `IndexExpression` are deliberate exceptions, routed through
- * `walkNonMovingPlace` instead: the object/operand/lhs being accessed is a
- * *use*, not a move, since Slice 1 doesn't track partial (field- or
- * element-level) moves out of a struct or array, and borrowing or writing
- * through a reference never moves its referent either.
- * `DereferenceExpression` is the remaining exception in the other direction:
- * unlike a `BinaryExpression` operand, a dereferenced place's referent *can*
- * be non-`Copy`, so reaching one here (a genuinely moving position - a call
- * argument, a `let` initializer, ...) is a real move-out-of-a-reference check,
- * not a no-op.
+ * `ReferenceExpression`/`AssignExpression`/`IndexExpression` and the object
+ * of a field access are routed through `walkNonMovingPlace` instead: they
+ * are read or written through, not moved.
  */
 // eslint-disable-next-line complexity -- This is a routing function
 function walkExpression(
@@ -1107,7 +843,7 @@ function walkExpression(
 ): void {
   switch (expression.kind) {
     case "PathExpression":
-      useOrMove(ctx, expression, state, bindings, true);
+      moveBinding(ctx, expression, state, bindings);
       return;
     case "FieldAccessExpression":
       walkFieldAccessMove(ctx, expression, state, bindings);
@@ -1141,6 +877,7 @@ function walkExpression(
       walkExpression(ctx, expression.right, state, bindings);
       return;
     case "UnaryExpression":
+    case "DereferenceExpression":
       walkExpression(ctx, expression.operand, state, bindings);
       return;
     case "ReferenceExpression":
@@ -1149,48 +886,10 @@ function walkExpression(
       // use-not-move treatment above.
       walkNonMovingPlace(ctx, expression.operand, state, bindings);
       return;
-    case "DereferenceExpression":
-      // Reached here only from a genuinely moving position (see this
-      // function's own doc comment) - a non-`Copy` referent can't be moved
-      // out through a reference, matching Rust's "cannot move out of a
-      // reference" rule. `ErrorType` is always `copy`, so an earlier diagnostic
-      // never cascades into this one.
-      if (!hasCapability(expression.type, "copy")) {
-        emitDiagnostic(
-          ctx,
-          {
-            kind: "OwnCannotMoveOutOfReference",
-            place: derefPlaceDescription(expression.operand),
-          },
-          expression.tokenId,
-        );
-      }
-      walkExpression(ctx, expression.operand, state, bindings);
+    case "MethodCallExpression":
+      walkMethodCall(ctx, expression, state, bindings);
       return;
-    case "MethodCallExpression": {
-      // A `self` (by-value) receiver moves the place it names, exactly like
-      // passing it to a function; a `&self`/`&mut self` receiver only borrows
-      // it. An unresolved call (`receiverKind` is `none()`) is treated as a
-      // borrow so a prior resolution diagnostic doesn't cascade a move error.
-      const byValueReceiver =
-        isSome(expression.receiverKind) && !expression.receiverKind.value.byRef;
-      if (byValueReceiver && expression.receiver.kind === "PathExpression") {
-        useOrMove(ctx, expression.receiver, state, bindings, true);
-      } else if (byValueReceiver) {
-        walkExpression(ctx, expression.receiver, state, bindings);
-      } else {
-        walkNonMovingPlace(ctx, expression.receiver, state, bindings);
-      }
-      for (const argument of expression.arguments) {
-        walkExpression(ctx, argument, state, bindings);
-      }
-      return;
-    }
     case "IndexExpression":
-      // The object is a *use*, not a move, mirroring FieldAccessExpression's
-      // own treatment above: `arr[i]` reads through the array, it doesn't
-      // move `arr` out.
-      checkProjectionMove(ctx, expression);
       walkNonMovingPlace(ctx, expression.object, state, bindings);
       walkExpression(ctx, expression.index, state, bindings);
       return;
@@ -1220,13 +919,7 @@ function walkExpression(
     case "LetExpression":
       // Only the scrutinee is walked here - `walkIf` handles registering
       // the pattern's own bindings, scoped to `thenBranch` alone.
-      walkScrutinee(
-        ctx,
-        expression.scrutinee,
-        expression.pattern,
-        state,
-        bindings,
-      );
+      walkCondition(ctx, expression, state, bindings);
       return;
     case "MatchExpression":
       walkMatchExpression(ctx, expression, state, bindings);
@@ -1245,6 +938,26 @@ function walkExpression(
         expression,
         `Unexpected expression: ${JSON.stringify(expression)}`,
       );
+  }
+}
+
+// A `self` (by-value) receiver moves the place it names, exactly like passing
+// it to a function; a `&self`/`&mut self` receiver only borrows it.
+function walkMethodCall(
+  ctx: Ctx,
+  expression: Semantics.MethodCallExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  const byValueReceiver =
+    isSome(expression.receiverKind) && !expression.receiverKind.value.byRef;
+  if (byValueReceiver) {
+    walkExpression(ctx, expression.receiver, state, bindings);
+  } else {
+    walkNonMovingPlace(ctx, expression.receiver, state, bindings);
+  }
+  for (const argument of expression.arguments) {
+    walkExpression(ctx, argument, state, bindings);
   }
 }
 
@@ -1345,9 +1058,8 @@ function collectPatternDeclarations(
 }
 
 /**
- * Special-cased like LetStatement (see walkLetInitializer) - moves only if
- * some arm binds a non-Copy name, checked across all arms up front since
- * this runs once before the fork.
+ * Moves a named scrutinee only if some arm binds a non-Copy name, checked
+ * across all arms up front since this runs once before the fork.
  */
 function walkMatchScrutinee(
   ctx: Ctx,
@@ -1355,17 +1067,31 @@ function walkMatchScrutinee(
   state: StateMap,
   bindings: Bindings,
 ): void {
-  if (expression.scrutinee.kind === "PathExpression") {
-    useOrMove(
-      ctx,
-      expression.scrutinee,
-      state,
-      bindings,
-      expression.arms.some((arm) => patternRequiresScrutineeMove(arm.pattern)),
-    );
-  } else {
+  if (expression.scrutinee.kind !== "PathExpression") {
     walkExpression(ctx, expression.scrutinee, state, bindings);
+    return;
   }
+  const patterns = expression.arms.map((arm) => arm.pattern);
+  if (!patterns.some(patternRequiresScrutineeMove)) {
+    checkUse(ctx, expression.scrutinee, state, bindings);
+  } else if (patterns.every(bindsTheWhole)) {
+    moveBinding(ctx, expression.scrutinee, state, bindings);
+  } else {
+    takeWhole(ctx, expression.scrutinee, state, bindings);
+  }
+}
+
+/** The per-arm moves of a `match`, unless it has to take its scrutinee whole. */
+function matchArmMoves(
+  ctx: Ctx,
+  source: PatternSource | undefined,
+  arms: readonly Semantics.MatchArm[],
+  bindings: Bindings,
+): PatternMove[][] | undefined {
+  const moves = armPatternMoves(source, arms);
+  if (source === undefined || moves === undefined) return undefined;
+  const every = moves.flat();
+  return movesPartsInBranch(ctx, source, every, bindings) ? undefined : moves;
 }
 
 /**
@@ -1383,8 +1109,8 @@ function walkMatchExpression(
   state: StateMap,
   bindings: Bindings,
 ): void {
-  const source = fieldScrutineeSource(expression.scrutinee, bindings);
-  const armMoves = armPatternMoves(source, expression.arms);
+  const source = scrutineeSource(expression.scrutinee, bindings);
+  const armMoves = matchArmMoves(ctx, source, expression.arms, bindings);
   if (armMoves === undefined) {
     walkMatchScrutinee(ctx, expression, state, bindings);
   }
@@ -1401,9 +1127,9 @@ function walkMatchExpression(
     const armState = cloneState(state);
     const moves = armMoves?.[index];
     if (source !== undefined && moves !== undefined) {
-      moveScrutineePlaces(
+      moveStructPatternPlaces(
         ctx,
-        { source, pattern: arm.pattern, moves },
+        { root: source.root, moves },
         armState,
         bindings,
       );
@@ -1423,10 +1149,12 @@ function walkMatchExpression(
       declarations.push(declaration);
       ctx.declarationsById.set(declaration.id, declaration);
     }
-    if (isSome(arm.guard)) {
-      walkExpression(ctx, arm.guard.value, armState, bindings);
-    }
-    walkExpression(ctx, arm.body, armState, bindings);
+    inBranch(ctx, state, () => {
+      if (isSome(arm.guard)) {
+        walkExpression(ctx, arm.guard.value, armState, bindings);
+      }
+      walkExpression(ctx, arm.body, armState, bindings);
+    });
     recordDrops(ctx, arm.tokenId, declarations, armState);
     merged =
       merged === undefined ? armState : mergeStates(ctx, merged, armState);
@@ -1513,6 +1241,50 @@ function attributeConditionalMoves(
   }
 }
 
+function walkThenBranch(
+  ctx: Ctx,
+  expression: Semantics.IfExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  if (expression.condition.kind !== "LetExpression") {
+    walkScope(ctx, expression.thenBranch, state, bindings);
+    return;
+  }
+  // Pattern bindings are declarations of thenBranch alone.
+  const declarations: Declaration[] = [];
+  for (const { identifier, mutable } of collectPatternDeclarations(
+    expression.condition.pattern,
+  )) {
+    registerBinding(state, identifier, true);
+    const declaration: Declaration = {
+      id: identifier.tokenId,
+      name: identifier.text,
+      type: identifier.type,
+      tokenId: identifier.tokenId,
+      mutable,
+    };
+    declarations.push(declaration);
+    ctx.declarationsById.set(declaration.id, declaration);
+  }
+  walkScope(ctx, expression.thenBranch, state, bindings, declarations);
+}
+
+function walkElseBranch(
+  ctx: Ctx,
+  expression: Semantics.IfExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  if (expression.elseBranch.kind !== "Some") return;
+  const elseBranch = expression.elseBranch.value;
+  if (elseBranch.kind === "Block") {
+    walkScope(ctx, elseBranch, state, bindings);
+  } else {
+    walkIf(ctx, elseBranch, state, bindings);
+  }
+}
+
 /**
  * Clone the incoming state once per branch, walk each branch to completion
  * against its own clone, then merge the two results back into `state` via
@@ -1533,37 +1305,11 @@ function walkIf(
   walkExpression(ctx, expression.condition, state, bindings);
 
   const thenState = cloneState(state);
-  if (expression.condition.kind === "LetExpression") {
-    // Pattern bindings are declarations of thenBranch alone.
-    const declarations: Declaration[] = [];
-    for (const { identifier, mutable } of collectPatternDeclarations(
-      expression.condition.pattern,
-    )) {
-      registerBinding(thenState, identifier, true);
-      const declaration: Declaration = {
-        id: identifier.tokenId,
-        name: identifier.text,
-        type: identifier.type,
-        tokenId: identifier.tokenId,
-        mutable,
-      };
-      declarations.push(declaration);
-      ctx.declarationsById.set(declaration.id, declaration);
-    }
-    walkScope(ctx, expression.thenBranch, thenState, bindings, declarations);
-  } else {
-    walkScope(ctx, expression.thenBranch, thenState, bindings);
-  }
-
   const elseState = cloneState(state);
-  if (expression.elseBranch.kind === "Some") {
-    const elseBranch = expression.elseBranch.value;
-    if (elseBranch.kind === "Block") {
-      walkScope(ctx, elseBranch, elseState, bindings);
-    } else {
-      walkIf(ctx, elseBranch, elseState, bindings);
-    }
-  }
+  inBranch(ctx, state, () => {
+    walkThenBranch(ctx, expression, thenState, bindings);
+    walkElseBranch(ctx, expression, elseState, bindings);
+  });
 
   attributeConditionalMoves(ctx, expression, thenState, elseState);
 
@@ -1720,61 +1466,9 @@ function structPatternMoves(
   return moves;
 }
 
-/**
- * The places a pattern reads without moving: `Copy` bindings, which still
- * need their owner to be intact. Only meaningful once `structPatternMoves`
- * has accepted the pattern.
- */
-function patternReadPaths(
-  pattern: Semantics.Pattern,
-  prefix: readonly string[],
-): (readonly string[])[] {
-  const level = patternLevel(pattern);
-  if (level === undefined) return [];
-  return level.entries.flatMap((entry): (readonly string[])[] => {
-    const path = [...prefix, entry.name];
-    const nested = entry.pattern;
-    if (nested === undefined) {
-      return hasCapability(entry.shorthandType, "copy") ? [path] : [];
-    }
-    if (nested.kind === "WildcardPattern") return [];
-    if (isLiteralLeafPattern(nested)) return [path];
-    if (nested.kind === "BindingPattern") {
-      const reads =
-        nested.name.text !== "_" && hasCapability(nested.name.type, "copy");
-      return reads ? [path] : [];
-    }
-    return patternReadPaths(nested, path);
-  });
-}
-
 interface StructPatternBinding {
   readonly root: Semantics.PathExpression;
-  /**
-   * The field path from `root` to the destructured value; empty for `root`
-   * itself.
-   */
-  readonly prefix: readonly string[];
-  readonly pattern: Semantics.Pattern;
   readonly moves: readonly PatternMove[];
-}
-
-/** The first reason any place a pattern moves cannot leave its owner. */
-function firstPatternRejection(
-  ctx: Ctx,
-  resolved: ResolvedBinding,
-  moves: readonly PatternMove[],
-): DiagnosticKind | undefined {
-  for (const move of moves) {
-    const rejection = fieldMoveRejection(
-      ctx,
-      resolved,
-      placeDescription(resolved.name, move.path),
-      move.owners,
-    );
-    if (rejection !== undefined) return rejection;
-  }
-  return undefined;
 }
 
 /** `let Pair { a, .. } = p;` moves only the fields it binds out of `p`. */
@@ -1784,43 +1478,15 @@ function moveStructPatternPlaces(
   state: StateMap,
   bindings: Bindings,
 ): void {
-  const { root, prefix, pattern, moves } = binding;
+  const { root, moves } = binding;
+  checkUse(ctx, root, state, bindings);
   const resolved = resolveBinding(root, bindings);
   if (resolved === undefined) return;
-  const reads = patternReadPaths(pattern, prefix);
-  if (moves.length === 0 && reads.length === 0) {
-    usePlacePath(
-      ctx,
-      { root, path: prefix, tokenId: root.tokenId },
-      state,
-      bindings,
-    );
-    return;
-  }
-  const rejection = firstPatternRejection(ctx, resolved, moves);
-  if (rejection !== undefined) {
-    emitDiagnostic(ctx, rejection, pattern.tokenId);
-    return;
-  }
-  for (const path of reads) {
-    usePlacePath(
-      ctx,
-      { root, path, tokenId: pattern.tokenId },
-      state,
-      bindings,
-    );
-  }
+  if (moves.some((move) => staysWithOwner(ctx, resolved, move.owners))) return;
   for (const move of moves) {
-    usePlacePath(
-      ctx,
-      { root, path: move.path, tokenId: pattern.tokenId },
-      state,
-      bindings,
-    );
     recordMovedPlace(state, resolved.id, {
       path: move.path,
       siblings: move.siblings,
-      moveSite: tokenSpan(ctx.tokens, pattern.tokenId),
       moveStatementTokenId: ctx.currentStatementTokenId,
     });
   }
@@ -1882,15 +1548,13 @@ function movesAbstractField(
 }
 
 /**
- * Where a `match` or `if let` reads a struct or array field in place, so a
- * pattern can move only the places it binds and leave the ignored siblings
- * with their owner.
+ * Where a pattern reads a struct or array in place, so it can move only the
+ * places it binds and leave the rest with their owner.
  */
-function fieldScrutineeSource(
+function scrutineeSource(
   scrutinee: Semantics.Expression,
   bindings: Bindings,
 ): PatternSource | undefined {
-  if (scrutinee.kind !== "FieldAccessExpression") return undefined;
   if (!isPatternOwner(scrutinee.type)) return undefined;
   return patternSourceOf(scrutinee, bindings);
 }
@@ -1907,29 +1571,21 @@ function patternMovesFrom(
   );
 }
 
-function moveScrutineePlaces(
-  ctx: Ctx,
-  scrutinee: {
-    readonly source: PatternSource;
-    readonly pattern: Semantics.Pattern;
-    readonly moves: readonly PatternMove[];
-  },
-  state: StateMap,
-  bindings: Bindings,
-): void {
-  const { source, pattern, moves } = scrutinee;
-  moveStructPatternPlaces(
-    ctx,
-    { root: source.root, prefix: source.prefix, pattern, moves },
-    state,
-    bindings,
+function movesTheSame(
+  a: readonly PatternMove[],
+  b: readonly PatternMove[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((move) => b.some((other) => pathsEqual(move.path, other.path)))
   );
 }
 
 /**
- * The places each arm moves out of a field scrutinee, or `undefined` when
- * any arm is not accounted for field by field and the scrutinee has to move
- * whole before the arms fork.
+ * The places each arm moves out of its scrutinee, or `undefined` when the
+ * scrutinee has to move whole before the arms fork: an arm is not accounted
+ * for field by field, or the arms take different places out of a local,
+ * which no single release at scope end covers.
  */
 function armPatternMoves(
   source: PatternSource | undefined,
@@ -1942,6 +1598,10 @@ function armPatternMoves(
     if (moves === undefined) return undefined;
     all.push(moves);
   }
+  const [first] = all;
+  const differs =
+    first !== undefined && !all.every((moves) => movesTheSame(first, moves));
+  if (source.prefix.length === 0 && differs) return undefined;
   return all;
 }
 
@@ -1949,44 +1609,63 @@ function isPatternOwner(type: Semantics.Type): boolean {
   return type.kind === "StructType" || type.kind === "ArrayType";
 }
 
-function walkLetInitializer(
+/** Whether a value of `type` has parts that can be released one by one. */
+function hasReleasableParts(type: Semantics.Type): boolean {
+  if (type.kind === "ArrayType") {
+    return !hasCapability(type.elementType, "copy");
+  }
+  return type.kind === "StructType";
+}
+
+/** A bare name binds the whole value, so nothing is left behind to track. */
+function bindsTheWhole(pattern: Semantics.Pattern): boolean {
+  return pattern.kind === "BindingPattern" && !isSome(pattern.subpattern);
+}
+
+/**
+ * A pattern that cannot move parts out one by one takes the whole binding, so
+ * the binding has to hold all of its value here and is not usable after.
+ */
+function takeWhole(
   ctx: Ctx,
-  statement: Semantics.LetStatement,
+  scrutinee: Semantics.PathExpression,
   state: StateMap,
   bindings: Bindings,
 ): void {
-  if (!isSome(statement.initializer)) return;
-  const initializer = statement.initializer.value;
-  const source = patternSourceOf(initializer, bindings);
-  if (source !== undefined && isPatternOwner(initializer.type)) {
-    const moves = structPatternMoves(
-      statement.pattern,
-      source.prefix,
-      source.siblings,
-      source.owners,
-    );
-    if (moves !== undefined) {
-      moveStructPatternPlaces(
-        ctx,
-        {
-          root: source.root,
-          prefix: source.prefix,
-          pattern: statement.pattern,
-          moves,
-        },
-        state,
-        bindings,
-      );
-      return;
+  const resolved = resolveBinding(scrutinee, bindings);
+  if (resolved !== undefined && hasReleasableParts(scrutinee.type)) {
+    const current = state.get(resolved.id);
+    if (current?.kind === "PartiallyMoved") {
+      reportGone(ctx, resolved.name, current, scrutinee.tokenId);
     }
+    moveBinding(ctx, scrutinee, state, bindings);
+    ctx.takenWhole.add(resolved.id);
+    return;
   }
-  walkScrutinee(
-    ctx,
-    statement.initializer.value,
-    statement.pattern,
-    state,
-    bindings,
-  );
+  moveBinding(ctx, scrutinee, state, bindings);
+}
+
+/**
+ * Moving only the bound parts out of a binding inside a branch would leave a
+ * different set owned on each path, which no single release covers.
+ */
+function movesPartsInBranch(
+  ctx: Ctx,
+  source: PatternSource,
+  moves: readonly PatternMove[],
+  bindings: Bindings,
+): boolean {
+  const resolved = resolveBinding(source.root, bindings);
+  if (resolved === undefined || source.prefix.length > 0) return false;
+  return moves.length > 0 && ctx.outsideBranch.has(resolved.id);
+}
+
+/** Walk the paths of a fork, where `before` holds what was declared ahead. */
+function inBranch(ctx: Ctx, before: StateMap, walk: () => void): void {
+  const outer = ctx.outsideBranch;
+  ctx.outsideBranch = new Set(before.keys());
+  walk();
+  ctx.outsideBranch = outer;
 }
 
 /**
@@ -2002,24 +1681,46 @@ function walkScrutinee(
   state: StateMap,
   bindings: Bindings,
 ): void {
-  const source = fieldScrutineeSource(scrutinee, bindings);
+  const source = scrutineeSource(scrutinee, bindings);
   const moves =
     source === undefined ? undefined : patternMovesFrom(source, pattern);
   if (source !== undefined && moves !== undefined) {
-    moveScrutineePlaces(ctx, { source, pattern, moves }, state, bindings);
+    moveStructPatternPlaces(ctx, { root: source.root, moves }, state, bindings);
     return;
   }
   if (scrutinee.kind !== "PathExpression") {
     walkExpression(ctx, scrutinee, state, bindings);
     return;
   }
-  useOrMove(
-    ctx,
-    scrutinee,
-    state,
-    bindings,
-    patternRequiresScrutineeMove(pattern),
-  );
+  if (!patternRequiresScrutineeMove(pattern)) {
+    checkUse(ctx, scrutinee, state, bindings);
+  } else if (bindsTheWhole(pattern)) {
+    moveBinding(ctx, scrutinee, state, bindings);
+  } else {
+    takeWhole(ctx, scrutinee, state, bindings);
+  }
+}
+
+/** `if let`, whose pattern may not move parts out of an outer binding. */
+function walkCondition(
+  ctx: Ctx,
+  expression: Semantics.LetExpression,
+  state: StateMap,
+  bindings: Bindings,
+): void {
+  const { scrutinee, pattern } = expression;
+  const source = scrutineeSource(scrutinee, bindings);
+  const moves =
+    source === undefined ? undefined : patternMovesFrom(source, pattern);
+  const takes =
+    source !== undefined &&
+    moves !== undefined &&
+    movesPartsInBranch(ctx, source, moves, bindings);
+  if (takes) {
+    takeWhole(ctx, source.root, state, bindings);
+    return;
+  }
+  walkScrutinee(ctx, scrutinee, pattern, state, bindings);
 }
 
 // eslint-disable-next-line complexity -- Routing function over the full Statement union
@@ -2037,7 +1738,10 @@ function walkStatement(
       // `x` against whatever `x` was already in scope (shadowing an outer
       // binding, if any) rather than the new one being declared - the new
       // binding doesn't exist yet as far as `resolve` is concerned.
-      walkLetInitializer(ctx, statement, state, bindings);
+      if (isSome(statement.initializer)) {
+        const initializer = statement.initializer.value;
+        walkScrutinee(ctx, initializer, statement.pattern, state, bindings);
+      }
       const takesAbstractField = movesAbstractField(statement, bindings);
       for (const { identifier, mutable } of collectPatternDeclarations(
         statement.pattern,
@@ -2329,16 +2033,13 @@ function walkScope(
     walkStatement(ctx, statement, state, bindings, declarations);
   }
   if (isSome(scope.trailingExpression)) {
-    // currentStatementTokenId is otherwise only updated by walkStatement; a
-    // move inside a trailing expression (never itself a statement) would
-    // otherwise inherit whatever statement last ran, which can be a
-    // completely unrelated point in the function. Untestable by real
-    // analysis today, same as the rest of moveStatementTokenId's only
-    // consumer (ConditionalDrop, see its own doc comment): unlike lowering,
-    // this module has no injectable synthetic-ownership seam to construct
-    // an adversarial case against directly.
+    // A move here is stamped with this expression, which lowering clears the
+    // drop flag ahead of. The enclosing statement is restored afterwards, so a
+    // later move in it is not cleared inside this block.
+    const enclosing = ctx.currentStatementTokenId;
     ctx.currentStatementTokenId = scope.trailingExpression.value.tokenId;
     walkExpression(ctx, scope.trailingExpression.value, state, bindings);
+    ctx.currentStatementTokenId = enclosing;
   }
   recordDrops(ctx, scope.tokenId, declarations, state);
 }
@@ -2376,8 +2077,7 @@ function walkFunction(
 }
 
 /**
- * Ownership analysis for Slice 1: move/use-before-init checking and
- * scope-end drop-point computation over a trivial CFG (ADR 0002). Runs on
+ * Ownership analysis: scope-end drop-point computation over a trivial CFG (ADR 0002). Runs on
  * the type-annotated `Semantics.Program`, one function at a time - move
  * state never crosses a function boundary.
  */
@@ -2411,6 +2111,8 @@ export function analyzeOwnership(
       branchDrops,
       declarationsById,
       guardedDestinations: new Set(),
+      outsideBranch: new Set(),
+      takenWhole: new Set(),
       warnDropFlags: options.warnDropFlags ?? false,
       hasDropImpl: options.hasDropImpl ?? ((): boolean => false),
       currentStatementTokenId: fn.tokenId,

@@ -7,8 +7,11 @@ import { isSome } from "../option.js";
 import { parse } from "../parser/parser.js";
 import { analyze } from "../semantics/analyzer.js";
 import { analyzeSource } from "../testing/analyze-source.js";
-import type { OwnershipCheckResult } from "./move-check.js";
-import { analyzeOwnership, conditionalDropFlagWarning } from "./move-check.js";
+import type { OwnershipCheckResult } from "./drop-placement.js";
+import {
+  analyzeOwnership,
+  conditionalDropFlagWarning,
+} from "./drop-placement.js";
 
 function check(
   source: string,
@@ -21,7 +24,7 @@ function check(
 /**
  * Like `check`, but doesn't assert semantic analysis is diagnostic-free -
  * for fixtures (a bodiless top-level function, currently always rejected
- * since extern/trait don't parse yet) that isolate move-check's own
+ * since extern/trait don't parse yet) that isolate drop placement's own
  * per-item skip from whether the program would actually be accepted.
  */
 function checkLoose(source: string): OwnershipCheckResult {
@@ -34,7 +37,7 @@ function checkLoose(source: string): OwnershipCheckResult {
 
 const BOXED = "struct Boxed { value: i32 }\n";
 
-describe("move-check", (): void => {
+describe("drop-placement", (): void => {
   it("A well-formed program mixing lets, moves, copies, if, and structs has zero diagnostics", (): void => {
     const { diagnostics } = check(
       `${BOXED}
@@ -54,18 +57,6 @@ describe("move-check", (): void => {
       }`,
     );
     expect(diagnostics).toEqual([]);
-  });
-
-  it("using an uninitialized binding produces an uninitialized error", (): void => {
-    const { diagnostics } = check(`
-      fn main() {
-        let mut x: i32; // This has no initializer, so it's uninitialized.
-        print(x);
-      }
-    `);
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("uninitialized");
   });
 
   it("assigning before use clears the uninitialized state", (): void => {
@@ -124,26 +115,6 @@ describe("move-check", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("a move inside a match arm's body invalidates a later use of the moved value, naming it", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let x = Boxed { value: 1 };
-        match true {
-          _ => {
-            let y = x; // value is moved here
-            print(y.value);
-          }
-        }
-        print(x.value); // using moved value here is an error
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
-    expect(messageOf(diagnostics[0])).toContain("x");
-  });
-
   it("move in one match arm does not invalidate an independent use of the same value in another arm", (): void => {
     const { diagnostics } = check(
       `${BOXED}
@@ -162,51 +133,6 @@ describe("move-check", (): void => {
       }`,
     );
     expect(diagnostics).toEqual([]);
-  });
-
-  it("move in one match arm invalidates use after merge, naming the move", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let mut cond = 1;
-        let x = Boxed { value: 1 };
-        match cond {
-          1 => {
-            let y = x; // value is moved here
-            print(y.value);
-          }
-          _ => {
-            print(0);
-          }
-        }
-        print(x.value); // using moved value here is an error
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
-    expect(messageOf(diagnostics[0])).toContain("x");
-  });
-
-  it("move in one branch invalidates use after merge, naming the move", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let mut cond = true;
-        let x = Boxed { value: 1 };
-        if cond {
-          let y = x; // value is moved here
-          print(y.value);
-        } else {
-          print(0);
-        }
-        print(x.value); // using moved value here is an error
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
-    expect(messageOf(diagnostics[0])).toContain("x");
   });
 
   it("resolves a struct that is moved on only one branch and never used again via static duplication, without using a runtime flag", (): void => {
@@ -255,28 +181,6 @@ describe("move-check", (): void => {
     assert(main !== undefined, "Expected main's ownership result");
     expect(main.branchDrops.map((d) => d.declaration.name)).toEqual(["x"]);
     expect(main.branchDrops.map((d) => d.branch)).toEqual(["then"]);
-  });
-
-  it("a value fully moved on every branch merges to an unconditional Unbound, not an ambiguous state", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let mut cond = true;
-        let x = Boxed { value: 1 };
-        if cond {
-          let y = x;
-          print(y.value);
-        } else {
-          let z = x;
-          print(z.value);
-        }
-        print(x.value);
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
-    expect(messageOf(diagnostics[0])).not.toContain("possibly");
   });
 
   it("a value moved on every branch and never used again needs no drop of any kind, static or flagged", (): void => {
@@ -651,40 +555,6 @@ describe("move-check", (): void => {
     expect(allDrops).toEqual([]);
   });
 
-  it("tags a use-after-move diagnostic with the HEDGE-BORROW-CHECK-003 code and names the move site as a related span", (): void => {
-    const source = `${BOXED}
-      fn main() {
-        let x = Boxed { value: 1 };
-        let y = x; // moved here
-        print(x.value);
-      }`;
-    const { diagnostics } = check(source);
-    expect(diagnostics).toHaveLength(1);
-    const diagnostic = diagnostics[0];
-    assert(diagnostic !== undefined, "Expected a diagnostic");
-    expect(diagnostic.code).toBe("HEDGE-BORROW-CHECK-003");
-    expect(diagnostic.relatedSpans).toHaveLength(1);
-    const moveOffset = source.indexOf("x;", source.indexOf("let y ="));
-    const relatedSpan = diagnostic.relatedSpans[0];
-    assert(relatedSpan !== undefined, "Expected related span");
-    expect(relatedSpan.span.start).toBe(moveOffset);
-  });
-
-  it("does not cascade: one move followed by three reads reports exactly one diagnostic", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let x = Boxed { value: 1 };
-        let y = x; // moved here
-        print(x.value);
-        print(x.value);
-        print(x.value);
-        print(y.value);
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-  });
-
   it("cross-function isolation: unrelated same-named bindings in two functions do not false-positive", (): void => {
     const { diagnostics } = check(
       `${BOXED}
@@ -717,21 +587,6 @@ describe("move-check", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("passing an owned value by value into a call consumes it", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn take(v: Boxed) { print(v.value); }
-      fn main() {
-        let x = Boxed { value: 1 };
-        take(x); // moved here
-        print(x.value);
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
-  });
-
   it("borrowing a non-Copy struct binding with &mut is a use, not a move", (): void => {
     const { diagnostics } = check(
       `${BOXED}
@@ -756,36 +611,6 @@ describe("move-check", (): void => {
       }`,
     );
     expect(diagnostics).toEqual([]);
-  });
-
-  it("rejects passing a dereferenced non-Copy value by value out of a reference", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-        fn take(v: Boxed) { print(v.value); }
-        fn main() {
-          let x = Boxed { value: 1 };
-          let r = &x;
-          take(*r);
-        }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("cannot move");
-  });
-
-  it("rejects moving a non-Copy value out through a &mut reference too, not just &", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn take(v: Boxed) { print(v.value); }
-      fn main() {
-        let mut x = Boxed { value: 1 };
-        let r = &mut x;
-        take(*r);
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("cannot move");
   });
 
   it("does not reject reading a field through a dereferenced non-Copy value", (): void => {
@@ -823,22 +648,6 @@ describe("move-check", (): void => {
       }`,
     );
     expect(diagnostics).toEqual([]);
-  });
-
-  it("moving the same owned value twice is rejected", (): void => {
-    const { diagnostics } = check(
-      `${BOXED}
-      fn main() {
-        let x = Boxed { value: 1 };
-        let y = x; // move occurs here
-        let z = x; // attempted move here
-        print(y.value);
-        print(z.value); // attempted move here
-      }`,
-    );
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toContain("moved");
   });
 
   it("reading a nested struct field does not attempt partial-move tracking", (): void => {
@@ -913,34 +722,6 @@ describe("move-check", (): void => {
       expect(diagnostics).toEqual([]);
     });
 
-    it("rejects using an array after it has been moved into another binding", (): void => {
-      const { diagnostics } = check(`
-        fn main() {
-          let a: [i32; 3] = [1, 2, 3];
-          let b = a; // move occurs here
-          print(a[0]); // use of moved value
-          print(b[0]);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `a`");
-    });
-
-    it("rejects using an array after passing it by value into a function call", (): void => {
-      const { diagnostics } = check(`
-        fn take(arr: [i32; 3]) { print(arr[0]); }
-        fn main() {
-          let a: [i32; 3] = [1, 2, 3];
-          take(a); // moved here
-          print(a[0]);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `a`");
-    });
-
     it("accepts reassigning an array binding after it was moved away", (): void => {
       const { diagnostics } = check(`
         fn main() {
@@ -952,35 +733,6 @@ describe("move-check", (): void => {
         }
       `);
       expect(diagnostics).toEqual([]);
-    });
-
-    it("rejects using an array of non-Copy struct elements after it has been moved into another binding", (): void => {
-      const { diagnostics } = check(`
-        struct Boxed { value: i32 }
-        fn main() {
-          let arr = [Boxed { value: 1 }, Boxed { value: 2 }];
-          let moved = arr; // move occurs here
-          print(arr[0].value); // use of moved value
-          print(moved[0].value);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `arr`");
-    });
-
-    it("rejects binding a non-Copy array element to a new variable by value out of an index", (): void => {
-      const { diagnostics } = check(`
-          struct Boxed { value: i32 }
-          fn main() {
-            let arr = [Boxed { value: 1 }, Boxed { value: 2 }];
-            let x = arr[0];
-            print(x.value);
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "cannot move out of `arr[_]`; borrow the element with `&` or destructure the array with a pattern",
-      ]);
     });
 
     it("allows binding a non-Copy struct field to a new variable by value", (): void => {
@@ -996,37 +748,6 @@ describe("move-check", (): void => {
       expect(diagnostics).toEqual([]);
     });
 
-    it("rejects using the whole struct after one of its fields moved out", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner, b: Inner }
-          fn take(o: Outer) {}
-          fn main() {
-            let o = Outer { a: Inner { value: 1 }, b: Inner { value: 2 } };
-            let x = o.a;
-            take(o);
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "use of partially moved value `o`: `o.a` was moved out",
-      ]);
-    });
-
-    it("rejects moving the same field out twice", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner, b: Inner }
-          fn main() {
-            let o = Outer { a: Inner { value: 1 }, b: Inner { value: 2 } };
-            let x = o.a;
-            let y = o.a;
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "use of moved value `o.a`",
-      ]);
-    });
-
     it("allows reading a sibling field after another field moved out", (): void => {
       const { diagnostics } = check(`
           struct Inner { value: i32 }
@@ -1040,51 +761,6 @@ describe("move-check", (): void => {
       expect(diagnostics).toEqual([]);
     });
 
-    it("rejects borrowing a field after it moved out", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner, b: Inner }
-          fn peek(i: &Inner) {}
-          fn main() {
-            let o = Outer { a: Inner { value: 1 }, b: Inner { value: 2 } };
-            let x = o.a;
-            peek(&o.a);
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "use of moved value `o.a`",
-      ]);
-    });
-
-    it("rejects using an ancestor of a nested moved path as partially moved", (): void => {
-      const { diagnostics } = check(`
-          struct Leaf { value: i32 }
-          struct Mid { x: Leaf, y: Leaf }
-          struct Top { m: Mid }
-          fn peek(m: &Mid) {}
-          fn main() {
-            let t = Top { m: Mid { x: Leaf { value: 1 }, y: Leaf { value: 2 } } };
-            let l = t.m.x;
-            peek(&t.m);
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "use of partially moved value `t.m`: `t.m.x` was moved out",
-      ]);
-    });
-
-    it("still rejects moving a non-Copy field out through a reference", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner }
-          fn grab(o: &Outer) { let x = o.a; }
-          fn main() {}
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "cannot move out of `o.a`; borrow it with `&o.a` instead",
-      ]);
-    });
-
     it("allows copying a Copy field out any number of times", (): void => {
       const { diagnostics } = check(`
           struct Mix { n: i32 }
@@ -1095,32 +771,6 @@ describe("move-check", (): void => {
           }
         `);
       expect(diagnostics).toEqual([]);
-    });
-
-    it("rejects moving a non-Copy field out of a `mut` binding", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner, b: Inner }
-          fn main() {
-            let mut o = Outer { a: Inner { value: 1 }, b: Inner { value: 2 } };
-            let x = o.a;
-          }
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "cannot move `o.a` out of `mut` binding `o`; moving a field out of a `mut` binding is not supported yet",
-      ]);
-    });
-
-    it("rejects moving a non-Copy field out of a `mut` parameter", (): void => {
-      const { diagnostics } = check(`
-          struct Inner { value: i32 }
-          struct Outer { a: Inner, b: Inner }
-          fn f(mut o: Outer) { let x = o.a; }
-          fn main() {}
-        `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "cannot move `o.a` out of `mut` binding `o`; moving a field out of a `mut` binding is not supported yet",
-      ]);
     });
 
     it("still allows copying a Copy field out of a `mut` binding", (): void => {
@@ -1283,22 +933,6 @@ describe("move-check", (): void => {
       expect(diagnostics).toEqual([]);
     });
 
-    it("rejects using the whole scrutinee after a let-destructure moved a non-Copy field", (): void => {
-      const { diagnostics } = check(`
-        struct Boxed { value: i32 }
-        struct Pair { a: Boxed, b: i32 }
-        fn take(p: Pair) {}
-        fn main() {
-          let p = Pair { a: Boxed { value: 1 }, b: 2 };
-          let Pair { a, b } = p;
-          take(p);
-        }
-      `);
-      expect(diagnostics.map((d) => messageOf(d))).toEqual([
-        "use of partially moved value `p`: `p.a` was moved out",
-      ]);
-    });
-
     it("does not move the scrutinee when every match-arm sub-binding is byRef", (): void => {
       const { diagnostics } = check(`
         struct Point { x: i32, y: i32 }
@@ -1310,21 +944,6 @@ describe("move-check", (): void => {
       `);
       expect(diagnostics).toEqual([]);
     });
-
-    it("still moves the scrutinee when a match-arm sub-binding owns a non-Copy field", (): void => {
-      const { diagnostics } = check(`
-        struct Boxed { value: i32 }
-        struct Pair { a: Boxed, b: i32 }
-        fn main() {
-          let p = Pair { a: Boxed { value: 1 }, b: 2 };
-          match p { Pair { a, b } => { print(a.value); print(b); } }
-          print(p.b);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `p`");
-    });
   });
 
   it("does not crash on a bodiless function signature with a &mut reference parameter", (): void => {
@@ -1332,54 +951,7 @@ describe("move-check", (): void => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("rejects moving a bare generic-parameter-typed value twice inside a generic function's own body", (): void => {
-    const { diagnostics } = check(`
-      fn consume<T>(other: T) {}
-      fn outer<T>(x: T) {
-        consume(x);
-        consume(x);
-      }
-    `);
-    expect(diagnostics).toHaveLength(1);
-    assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-    expect(messageOf(diagnostics[0])).toBe("use of moved value `x`");
-  });
-
   describe("method bodies", (): void => {
-    it("checks a method body of an impl nested inside a function", (): void => {
-      const { diagnostics } = check(`
-        struct P { v: i32 }
-        fn take(p: P) {}
-        fn outer() {
-          impl P {
-            fn consume(self) {
-              take(self);
-              take(self);
-            }
-          }
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `self`");
-    });
-
-    it("moves the receiver of a by-value method call", (): void => {
-      const { diagnostics } = check(`
-        struct P { v: i32 }
-        fn take(p: P) {}
-        impl P { fn consume(self) {} }
-        fn main() {
-          let p = P { v: 1 };
-          p.consume();
-          take(p);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `p`");
-    });
-
     it("does not move the receiver of a `&self` method call", (): void => {
       const { diagnostics } = check(`
         struct P { v: i32 }
@@ -1392,57 +964,6 @@ describe("move-check", (): void => {
         }
       `);
       expect(diagnostics).toEqual([]);
-    });
-
-    it("rejects using a by-value `self` receiver after it is moved", (): void => {
-      const { diagnostics } = check(`
-        struct P { v: i32 }
-        fn take(p: P) {}
-        impl P {
-          fn consume(self) {
-            take(self);
-            take(self);
-          }
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `self`");
-    });
-
-    it("rejects using a struct after it was consumed by a `Neg::neg(self)` call", (): void => {
-      const { diagnostics } = check(`
-        trait Neg { fn neg(self) -> Self; }
-        struct P { v: i32 }
-        impl Neg for P { fn neg(self) -> Self { self } }
-        fn take(p: P) {}
-        fn main() {
-          let p = P { v: 1 };
-          let q = -p;
-          take(p);
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe("use of moved value `p`");
-    });
-
-    it("rejects moving a non-Copy field out of a `&self` receiver", (): void => {
-      const { diagnostics } = check(`
-        struct Inner { v: i32 }
-        struct P { inner: Inner }
-        fn take(i: Inner) {}
-        impl P {
-          fn leak(&self) {
-            take(self.inner);
-          }
-        }
-      `);
-      expect(diagnostics).toHaveLength(1);
-      assert(diagnostics[0] !== undefined, "Expected a diagnostic");
-      expect(messageOf(diagnostics[0])).toBe(
-        "cannot move out of `self.inner`; borrow it with `&self.inner` instead",
-      );
     });
 
     it("allows moving a field out of a by-value `self` receiver like any owned parameter", (): void => {
