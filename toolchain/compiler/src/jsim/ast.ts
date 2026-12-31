@@ -1,3 +1,4 @@
+import type { DisposableField } from "../semantics/facts.js";
 import type { Span } from "../span.js";
 import type { Option } from "../option.js";
 
@@ -604,7 +605,7 @@ export interface StructExpression {
    * dispose in turn. Empty for an all-`Copy` struct, which then emits the
    * same no-op disposer it always did.
    */
-  readonly disposableFields: readonly string[];
+  readonly disposableFields: readonly DisposableField[];
   /**
    * The type's `Drop::drop` body, when it has one - the disposer calls the
    * free function (with `this` in a `&mut self` cell) before releasing the

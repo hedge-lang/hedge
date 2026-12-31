@@ -1,3 +1,4 @@
+import { isAbstract } from "../semantics/names.js";
 import { isRepeatablePlace } from "../semantics/places.js";
 import {
   defaultBodyWitnessArg,
@@ -1282,10 +1283,10 @@ function jsimTupleStructConstruction(
         operand(ctx, { key: tokenId, index: i }, parseExpression(ctx, arg)),
       ),
     })),
-    disposableFields: args
-      .map((arg, i) => ({ arg, name: String(i) }))
-      .filter(({ arg }) => !hasCapability(arg.type, "copy"))
-      .map(({ name }) => name),
+    disposableFields: args.flatMap((arg, i) => {
+      if (hasCapability(arg.type, "copy")) return [];
+      return [{ name: String(i), abstract: isAbstract(arg.type) }];
+    }),
     dropFn: structDropFn(ctx, type, tokenId),
   };
 }

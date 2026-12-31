@@ -4,6 +4,7 @@
  * How each owning local of a body is released, read off its MIR.
  */
 
+import { isAbstract } from "../semantics/names.js";
 import { assert } from "../assert.js";
 import {
   isSameLocal,
@@ -168,10 +169,6 @@ function takenAt(
     return met === "Inside" || met === "Same";
   });
   return covering.map(({ tokenId }) => tokenId);
-}
-
-function isAbstract(type: Semantics.Type): boolean {
-  return type.kind === "NamedType" || type.kind === "Projection";
 }
 
 interface Waited {

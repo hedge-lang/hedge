@@ -1,3 +1,5 @@
+import type { DisposableField } from "../facts.js";
+import { isAbstract } from "../names.js";
 import { isSome, type Option } from "../../option.js";
 import { emitError } from "../context.js";
 import { genericBindings } from "../needs-drop.js";
@@ -17,15 +19,14 @@ function referentOf(type: Semantics.Type): Semantics.Type {
 function ownedFields(
   decl: Semantics.StructDecl,
   type: Semantics.StructType,
-): readonly string[] {
+): readonly DisposableField[] {
   if (decl.body.kind !== "NamedFields") return [];
   const bindings = genericBindings(decl, type);
-  return decl.body.fields
-    .filter((field) => {
-      const fieldType = substituteGenericType(field.type, bindings);
-      return !hasCapability(fieldType, "copy");
-    })
-    .map((field) => field.name.text);
+  return decl.body.fields.flatMap((field) => {
+    const fieldType = substituteGenericType(field.type, bindings);
+    if (hasCapability(fieldType, "copy")) return [];
+    return [{ name: field.name.text, abstract: isAbstract(fieldType) }];
+  });
 }
 
 export function checkUpdateBase(

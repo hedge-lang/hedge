@@ -270,6 +270,13 @@ export interface UnsizeCoercion {
   readonly sourceType: Semantics.Type;
 }
 
+/** A field its struct's disposer releases. An `abstract` one is of a generic
+ * type, so it may hold a value with no disposer. */
+export interface DisposableField {
+  readonly name: string;
+  readonly abstract: boolean;
+}
+
 /**
  * Everything analysis resolves that the AST does not carry, for lowering to
  * read. Adding a table here fails to compile until {@link FactTables} and
@@ -355,7 +362,7 @@ export interface SemanticFacts {
   readonly dropBoundsUnsatisfied: ReadonlySet<number>;
   /** The fields the result of each struct update releases, in declaration
    * order, keyed by the literal's own `tokenId`. */
-  readonly updateReleases: ReadonlyMap<number, readonly string[]>;
+  readonly updateReleases: ReadonlyMap<number, readonly DisposableField[]>;
 }
 
 /** {@link SemanticFacts} while analysis is still filling it in. */
@@ -375,7 +382,7 @@ export interface FactTables {
   readonly methodCallWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropBoundsUnsatisfied: Set<number>;
-  readonly updateReleases: Map<number, readonly string[]>;
+  readonly updateReleases: Map<number, readonly DisposableField[]>;
 }
 
 export function emptyFacts(): FactTables {

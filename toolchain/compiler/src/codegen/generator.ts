@@ -1,3 +1,4 @@
+import type { DisposableField } from "../semantics/facts.js";
 import { assert, assertNever } from "../assert.js";
 import type { Option } from "../option.js";
 import { isSome, mapSome, none, some, unwrapSomeOr } from "../option.js";
@@ -300,7 +301,7 @@ function ownFieldAccess(name: string): string {
  * pathological case not worth reifying yet.
  */
 function structDisposer(
-  disposableFields: readonly string[],
+  disposableFields: readonly DisposableField[],
   dropFn: Option<{ name: string; witnessArgs: readonly string[] }>,
 ): string {
   const witnessArgs = isSome(dropFn)
@@ -310,7 +311,11 @@ function structDisposer(
     ? `let _s = this; ${dropFn.value.name}({ get v() { return _s; }, set v(nv) { _s = nv; } }${witnessArgs}); `
     : "";
   const fieldReleases = disposableFields
-    .map((name, i) => `using _d${String(i)} = ${ownFieldAccess(name)};`)
+    .map(({ name, abstract }, i) => {
+      let value = ownFieldAccess(name);
+      if (abstract) value = `${DISPOSABLE_OR_NULL_HELPER_NAME}(${value})`;
+      return `using _d${String(i)} = ${value};`;
+    })
     .join(" ");
   const body = `${dropCall}${fieldReleases}`;
   const disposeBody = body === "" ? "" : ` ${body} `;
