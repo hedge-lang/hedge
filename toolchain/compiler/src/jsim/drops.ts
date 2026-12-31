@@ -352,8 +352,12 @@ export function releaseStatements(
 export function patternTakes(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
+  whole: Semantics.Pattern = pattern,
 ): JSIM.Statement[] {
-  return [...patternClears(ctx, pattern), ...patternReleases(ctx, pattern)];
+  return [
+    ...patternClears(ctx, pattern),
+    ...patternReleases(ctx, pattern, whole),
+  ];
 }
 
 export function patternClears(
@@ -401,16 +405,23 @@ function empty(slot: JSIM.Expression): JSIM.AssignExpression {
   };
 }
 
+/** `whole` is the pattern `pattern` is an alternative of. A name bound by
+ * several alternatives is planned once, under only one of its declarations. */
 export function patternReleases(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
+  whole: Semantics.Pattern = pattern,
 ): JSIM.Statement[] {
+  const planned = declarationsOf(whole).filter(({ tokenId }) =>
+    ctx.drops.locals.has(tokenId),
+  );
   return declarationsOf(pattern).flatMap((declaration) => {
-    if (!ctx.drops.locals.has(declaration.tokenId)) return [];
+    const release = planned.find(({ name }) => name === declaration.name);
+    if (release === undefined) return [];
     return releaseStatements(ctx, {
       source: declaration.name,
       emitted: emittedNameForBinding(ctx, declaration),
-      tokenId: declaration.tokenId,
+      tokenId: release.tokenId,
     });
   });
 }

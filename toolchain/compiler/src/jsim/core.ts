@@ -1477,7 +1477,7 @@ function lowerMatchArmChain(
       // only an arm whose guard passed takes anything.
       const guard = mapSome(arm.guard, (expr) => fullExpression(ctx, expr));
       const taken: JSIM.Statement[] = [
-        ...patternTakes(ctx, arm.pattern),
+        ...patternTakes(ctx, arm.pattern, arm.armPattern),
         {
           kind: "ReturnStatement",
           value: some(fullExpression(ctx, arm.body)),

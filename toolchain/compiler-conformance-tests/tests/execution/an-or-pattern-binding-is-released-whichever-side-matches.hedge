@@ -1,0 +1,34 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+enum Pick { One(Loud), Two(Loud, Loud), Three(Loud) }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+
+fn first_side() {
+  let e = Pick::One(loud(1));
+  match e { Pick::One(x) | Pick::Two(x, _) => say(10), _ => {} }
+  say(100);
+}
+
+fn second_side() {
+  let e = Pick::Two(loud(2), loud(3));
+  match e { Pick::One(x) | Pick::Two(x, _) => say(20), _ => {} }
+  say(200);
+}
+
+fn third_side() {
+  let e = Pick::Three(loud(4));
+  match e { Pick::One(x) | Pick::Two(x, _) | Pick::Three(x) => say(40) }
+  say(400);
+}
+
+fn main() {
+  first_side();
+  second_side();
+  third_side();
+}
