@@ -352,14 +352,12 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "OwnUseThroughMovedPlace", place: "o.a.x", moved: "o.a" },
   { kind: "OwnCannotMoveOutOfMutBinding", place: "o.a", name: "o" },
   { kind: "OwnCannotMoveOutOfDropType", place: "o.a", typeName: "Guard" },
-  { kind: "OwnConditionalPartialMove", place: "o.a" },
   { kind: "OwnUseOfPossiblyUninitializedBinding", name: "x" },
   { kind: "OwnCannotMoveOutBorrowInstead", place: "x" },
   { kind: "OwnCannotMoveOutOfElement", place: "a[_]" },
   { kind: "OwnCannotMoveOutOfReference", place: "*r" },
   { kind: "OwnCannotMoveInGuard", name: "s" },
   { kind: "OwnConditionalDropFlag", name: "x", onlyIfThrown: false },
-  { kind: "OwnAmbiguousDrop", name: "x" },
 ];
 
 const KNOWN_CODES = new Set<DiagnosticCode>([

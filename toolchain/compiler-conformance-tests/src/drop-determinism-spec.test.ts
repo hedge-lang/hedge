@@ -1,6 +1,6 @@
 import { compile, isSome, messageOf } from "@hedge-lang/compiler";
 import { describe, expect, it } from "vitest";
-import { executeHedgeCode } from "./test-harness.js";
+import { assertRunsTo, executeHedgeCode } from "./test-harness.js";
 
 function requireJavascript(source: string): string {
   const result = compile(source);
@@ -240,4 +240,68 @@ describe("releasing values when an operation throws", (): void => {
       expect(whenKept?.exitCode).toBe(exitCode);
     },
   );
+});
+
+describe("releasing values around receivers, payloads and names", (): void => {
+  const prelude = `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    impl Loud { fn eat(self, n: i32) {} }
+    struct Pair { a: Loud, b: Loud }
+    enum E { V(Loud, i32) }
+    fn loud(id: i32) -> Loud { Loud { id: id } }
+    fn take(x: Loud) {}
+    fn at(i: usize) -> i32 { let a = [0]; a[i] }
+  `;
+
+  it.each([
+    {
+      value: "a receiver",
+      body: "let x = loud(1); x.eat(at(5));",
+      released: "1",
+    },
+    {
+      value: "a field used as a receiver",
+      body: "let p = Pair { a: loud(1), b: loud(2) }; p.a.eat(at(5));",
+      released: "21",
+    },
+    {
+      value: "a value going into an enum payload",
+      body: "let x = loud(1); let e = E::V(x, at(5));",
+      released: "1",
+    },
+  ])("releases $value when an argument after it throws", (row) => {
+    const result = executeHedgeCode(`${prelude} fn main() { ${row.body} }`);
+
+    expect(result?.stdout.join("")).toBe(row.released);
+    expect(result?.exitCode).toBe(1);
+  });
+
+  it.each(["_new", "_old", "_held", "_object"])(
+    "releases each value once when a binding is named %s",
+    (name) => {
+      assertRunsTo(
+        `${prelude}
+          fn main() {
+            let mut ${name} = loud(1);
+            if true { take(${name}); }
+            ${name} = loud(2);
+            ${name} = loud(3);
+          }`,
+        ["1", "2", "3"],
+      );
+    },
+  );
+
+  it("evaluates a new field value that reads a binding named _object", () => {
+    assertRunsTo(
+      `${prelude}
+        fn main() {
+          let _object = 7;
+          let mut p = Pair { a: loud(1), b: loud(2) };
+          p.a = loud(_object);
+        }`,
+      ["1", "2", "7"],
+    );
+  });
 });

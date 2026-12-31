@@ -524,8 +524,6 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot move out of \`${kind.place}\`; borrow it with \`&${kind.place}\` instead`;
     case "OwnCannotMoveOutOfElement":
       return `cannot move out of \`${kind.place}\`; borrow the element with \`&\` or destructure the array with a pattern`;
-    case "OwnConditionalPartialMove":
-      return `\`${kind.place}\` is moved on some paths but not others, and conditional partial moves are not supported yet`;
     case "OwnCannotMoveOutOfDropType":
       return `cannot move \`${kind.place}\` out of \`${kind.typeName}\` because it implements \`Drop\``;
     case "OwnCannotMoveOutOfMutBinding":
@@ -540,8 +538,6 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot move ${kind.place} out of a reference`;
     case "OwnConditionalDropFlag":
       return renderDropFlag(kind.name, kind.onlyIfThrown);
-    case "OwnAmbiguousDrop":
-      return `\`${kind.name}\` may or may not have been initialized depending on the branch taken, and conditional drops are not yet supported`;
     default:
       return assertNever(kind);
   }

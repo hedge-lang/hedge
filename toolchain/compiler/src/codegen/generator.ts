@@ -854,26 +854,41 @@ function emitClearFlags(expression: ClearFlagsExpression): string {
   return `(${[...cleared, emitExpression(value)].join(", ")})`;
 }
 
-/** Stores `_new` in `place`, then releases the old value. The flag is set
+/** A name that nothing in `text` uses, which `text` may be evaluated under. */
+function unusedName(base: string, text: string): string {
+  let name = base;
+  for (let suffix = 1; text.includes(name); suffix += 1) {
+    name = `${base}$${String(suffix)}`;
+  }
+  return name;
+}
+
+/** Stores the new value in `place`, then releases the old one. The flag is set
  * before the release, which may itself throw. */
-function replaceText(replace: ReplaceExpression, place: string): string {
+function replaceText(
+  replace: ReplaceExpression,
+  place: string,
+  next: string,
+): string {
   const { flag, old, abstract, inPlace } = replace;
   const set = isSome(flag) ? [`${flag.value} = true;`] : [];
-  if (old === "Keep") return [`${place} = _new;`, ...set].join(" ");
+  if (old === "Keep") return [`${place} = ${next};`, ...set].join(" ");
+  const previous = unusedName("_old", place);
   const release = abstract
-    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(_old)?.[Symbol.dispose]();`
-    : "_old[Symbol.dispose]();";
+    ? `${DISPOSABLE_OR_NULL_HELPER_NAME}(${previous})?.[Symbol.dispose]();`
+    : `${previous}[Symbol.dispose]();`;
   const asked = old === "ReleaseIfHeld" && isSome(flag);
   const before = inPlace
     ? `typeof ${place}?.[Symbol.iterator] === "function" ? ${ARRAY_DISPOSE_HELPER_NAME}([...${place}]) : ${place}`
     : place;
-  const held = asked ? [`const _held = ${flag.value};`] : [];
+  const owned = unusedName("_held", place);
+  const held = asked ? [`const ${owned} = ${flag.value};`] : [];
   return [
     ...held,
-    `const _old = ${before};`,
-    `${place} = _new;`,
+    `const ${previous} = ${before};`,
+    `${place} = ${next};`,
     ...set,
-    asked ? `if (_held) ${release}` : release,
+    asked ? `if (${owned}) ${release}` : release,
   ].join(" ");
 }
 
@@ -881,8 +896,10 @@ function replaceText(replace: ReplaceExpression, place: string): string {
  * evaluated once, ahead of the value. */
 function emitReplace(replace: ReplaceExpression): string {
   const value = emitExpression(replace.value);
-  const store = (place: string): string =>
-    `((_new) => { ${replaceText(replace, place)} })(${value})`;
+  const store = (place: string): string => {
+    const next = unusedName("_new", place);
+    return `((${next}) => { ${replaceText(replace, place, next)} })(${value})`;
+  };
   const { target } = replace;
   const found = findArrayIndexPlace(target);
   if (found !== undefined) {
@@ -894,7 +911,8 @@ function emitReplace(replace: ReplaceExpression): string {
     return store(emitExpression(target));
   }
   const object = emitExpression(target.object);
-  return `((_object) => ${store(`_object.${target.field}`)})(${object})`;
+  const held = unusedName("_object", value);
+  return `((${held}) => ${store(`${held}.${target.field}`)})(${object})`;
 }
 
 function emitDisposeCall(statement: DisposeCallStatement): string {

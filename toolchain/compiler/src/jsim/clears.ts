@@ -67,6 +67,10 @@ function overOperands(
   if (expression.kind === "StructExpression") {
     return overFields(expression, rebuild);
   }
+  if (expression.kind === "FieldAccessExpression") {
+    const [object = expression.object] = rebuild([expression.object]);
+    return { ...expression, object };
+  }
   return expression;
 }
 
@@ -93,6 +97,12 @@ function overFields(
   return { ...expression, fields };
 }
 
+/** A literal inside a literal was not necessarily lowered as an expression of
+ * its own, so its clears are still where its values are. */
+function deferWithin(operand: JSIM.Expression): JSIM.Expression {
+  return overOperands(operand, defer);
+}
+
 function lastThatMayThrow(operands: readonly JSIM.Expression[]): number {
   return operands.reduce((found, operand, at) => {
     if (cannotThrow(operand)) return found;
@@ -102,9 +112,8 @@ function lastThatMayThrow(operands: readonly JSIM.Expression[]): number {
 
 /** Moves each operand's clears past the last operand, where a later one may
  * throw. */
-function defer(
-  operands: readonly JSIM.Expression[],
-): readonly JSIM.Expression[] {
+function defer(nested: readonly JSIM.Expression[]): readonly JSIM.Expression[] {
+  const operands = nested.map(deferWithin);
   const unsafe = lastThatMayThrow(operands);
   const flags: string[] = [];
   const held = operands.map((operand, at) => {

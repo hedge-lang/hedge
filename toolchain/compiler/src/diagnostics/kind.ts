@@ -657,7 +657,6 @@ export type DiagnosticKind =
   | { readonly kind: "OwnCannotMoveOutOfElement"; readonly place: string }
   | { readonly kind: "OwnCannotMoveOutOfReference"; readonly place: string }
   | { readonly kind: "OwnCannotMoveInGuard"; readonly name: string }
-  | { readonly kind: "OwnConditionalPartialMove"; readonly place: string }
   | {
       readonly kind: "OwnCannotMoveOutOfDropType";
       readonly place: string;
@@ -673,8 +672,7 @@ export type DiagnosticKind =
       readonly name: string;
       /** Only an error path disagrees about whether the value is owned. */
       readonly onlyIfThrown: boolean;
-    }
-  | { readonly kind: "OwnAmbiguousDrop"; readonly name: string };
+    };
 
 export type RadixName = "hex" | "octal" | "binary";
 
@@ -944,8 +942,6 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["OwnCannotMoveInGuard", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfDropType", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfMutBinding", "HEDGE-UNSUPPORTED-001"],
-  ["OwnAmbiguousDrop", "HEDGE-MOVE-003"],
-  ["OwnConditionalPartialMove", "HEDGE-MOVE-003"],
   ["OwnConditionalDropFlag", "HEDGE-MOVE-004"],
 ]);
 

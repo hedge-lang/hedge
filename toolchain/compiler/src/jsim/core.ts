@@ -424,13 +424,23 @@ function jsimIfExpressionAsStatement(
   return jsimIfStatement(ctx, ifExpr);
 }
 
+function namesPlace(expression: Semantics.Expression): boolean {
+  return (
+    expression.kind === "PathExpression" ||
+    expression.kind === "FieldAccessExpression" ||
+    expression.kind === "IndexExpression"
+  );
+}
+
 export function parseExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
   const value = deferClears(lowerExpression(ctx, expression));
+  // A method call or an operator shares its token with its first operand, and
+  // only the operand is where the value is taken.
   const cleared = ctx.clears.get(expression.tokenId);
-  if (cleared === undefined) return value;
+  if (cleared === undefined || !namesPlace(expression)) return value;
   const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
   return { kind: "ClearFlagsExpression", flags, value, after: false };
 }

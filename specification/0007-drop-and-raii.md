@@ -66,6 +66,9 @@ if cond { consume(a); }
 // at scope end: drop a only if it was not consumed
 ```
 
+A value that is always moved also needs a flag when an operation before the move
+can throw, since it is then still owned on the way out.
+
 `--warn-drop-flags` reports each site where a drop flag is emitted, for code that
 needs to keep cleanup fully static.
 
