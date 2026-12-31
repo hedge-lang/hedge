@@ -1,4 +1,3 @@
-import { makeSpread } from "./nodes.js";
 import {
   bindLocalName,
   redirectUses,
@@ -7,7 +6,7 @@ import {
 } from "./rename.js";
 import { isSimpleBindingPattern, simpleBindingIdentity } from "./patterns.js";
 import { resolveSpan } from "./parts/span.js";
-import { jsimFieldAccess } from "./nodes.js";
+import { jsimFieldAccess, makeSpread } from "./nodes.js";
 import {
   fieldOf,
   partKey,

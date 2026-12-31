@@ -1,12 +1,11 @@
 import type { DisposableField } from "../facts.js";
-import { isAbstract } from "../names.js";
+import { describeType, isAbstract } from "../names.js";
 import { isSome, type Option } from "../../option.js";
 import { emitError } from "../context.js";
 import { genericBindings } from "../needs-drop.js";
 import { substituteGenericType } from "../substitute.js";
 import { hasCapability } from "../type-capabilities.js";
 import type { AnalysisContext } from "../model.js";
-import { describeType } from "../names.js";
 import { typesAgree } from "../type-equality.js";
 import type * as Semantics from "../ast.js";
 
