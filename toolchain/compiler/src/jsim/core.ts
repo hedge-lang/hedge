@@ -166,10 +166,19 @@ function lowerDestructuringLetStatement(
     predecls,
   );
   ctx.patternBindings.mutRef = false;
+  const bound = withRefutablePatternThrow(continuation([]));
+  // A new value is matched through a temporary, planned by the pattern's
+  // token. Its releases declare the flags that the pattern's bindings clear.
+  const left = releaseStatements(ctx, {
+    source: tempName,
+    emitted: tempName,
+    tokenId: statement.pattern.tokenId,
+  });
   return [
     tempDecl,
     ...predecls,
-    ...withRefutablePatternThrow(continuation([])),
+    ...bound,
+    ...left,
     ...patternTakes(ctx, statement.pattern),
   ];
 }
