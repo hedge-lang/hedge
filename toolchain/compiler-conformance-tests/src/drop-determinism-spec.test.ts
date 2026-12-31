@@ -342,6 +342,11 @@ describe("releasing values around receivers, payloads and names", (): void => {
       body: "let k = loud(1) + loud(2) + loud(at(5));",
       released: "21",
     },
+    {
+      value: "a matched temporary and the argument before it",
+      body: "take2(loud(2), match loud(1) { _ => at(5) });",
+      released: "12",
+    },
   ])("releases $value when an argument after it throws", (row) => {
     const result = executeHedgeCode(`${prelude} fn main() { ${row.body} }`);
 
