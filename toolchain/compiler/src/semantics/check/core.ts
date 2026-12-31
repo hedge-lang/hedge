@@ -78,8 +78,10 @@ import {
 } from "../assignments.js";
 import {
   checkIsAssignablePlace,
+  analyzeGuard,
   checkLhsMutability,
   checkMutBorrowRootDeclaredMut,
+  checkMutBorrowInGuard,
   checkMutBorrowRootIsNotItem,
   isBorrowablePlace,
   placeMutabilityViolation,
@@ -603,7 +605,7 @@ function analyzeMatchArm(
       defaultMode,
       rootMutable,
     );
-    const guard = mapSome(arm.guard, (g) => analyzeExpression(ctx, g));
+    const guard = analyzeGuard(ctx, arm.guard, analyzeExpression);
     const body =
       expected === undefined
         ? analyzeExpression(ctx, arm.body)
@@ -1152,10 +1154,15 @@ function analyzeMethodCallExpression(
     expression.tokenId,
   );
   if (method === undefined) return base;
-  if (
+  const borrowsMutably =
     isSome(method.receiver) &&
     method.receiver.value.byRef &&
-    method.receiver.value.mutable &&
+    method.receiver.value.mutable;
+  if (borrowsMutably) {
+    checkMutBorrowInGuard(ctx, receiver, expression.tokenId);
+  }
+  if (
+    borrowsMutably &&
     receiver.type.kind === "ReferenceType" &&
     !receiver.type.mutable
   ) {
@@ -1338,6 +1345,7 @@ function analyzeReferenceExpression(
   if (expression.mutable) {
     checkMutBorrowRootDeclaredMut(ctx, operand, expression.tokenId);
     checkMutBorrowRootIsNotItem(ctx, expression.operand, expression.tokenId);
+    checkMutBorrowInGuard(ctx, operand, expression.tokenId);
   }
 
   return {

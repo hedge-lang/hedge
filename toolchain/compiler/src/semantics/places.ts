@@ -1,9 +1,10 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
 import type { AnalysisContext } from "./model.js";
-import { emitError, getType, resolve } from "./context.js";
-import { type Option, isSome, none, some } from "../option.js";
+import { emitError, getType, resolve, currentFrame } from "./context.js";
+import { type Option, isSome, mapSome, none, some } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
+import { hasCapability } from "./type-capabilities.js";
 import type * as Semantics from "./ast.js";
 
 /**
@@ -225,6 +226,7 @@ export function checkLhsMutability(
   lhs: Semantics.Expression,
   tokenId: number,
 ): void {
+  checkAssignInGuard(ctx, lhs, tokenId);
   const violation = placeMutabilityViolation(ctx, lhs, true);
   if (isSome(violation)) {
     switch (violation.value) {
@@ -245,6 +247,65 @@ export function checkLhsMutability(
         );
     }
   }
+}
+
+/** Reads a guard, noting which frame holds the bindings of its arm. */
+export function analyzeGuard(
+  ctx: AnalysisContext,
+  guard: Option<Parser.Expression>,
+  analyze: (
+    ctx: AnalysisContext,
+    expression: Parser.Expression,
+  ) => Semantics.Expression,
+): Option<Semantics.Expression> {
+  ctx.guardFrames.push(currentFrame(ctx));
+  const analyzed = mapSome(guard, (each) => analyze(ctx, each));
+  ctx.guardFrames.pop();
+  return analyzed;
+}
+
+/** The name `place` is, if it is one that would move out of the value being
+ * matched by an arm whose guard is being read. */
+function movingGuardBinding(
+  ctx: AnalysisContext,
+  place: Semantics.Expression,
+): Option<string> {
+  if (place.kind !== "PathExpression" || place.path.segments.length !== 1) {
+    return none();
+  }
+  const [name] = place.path.segments;
+  if (name === undefined || hasCapability(getType(place), "copy")) {
+    return none();
+  }
+  const resolved = resolve(ctx, name);
+  if (!isSome(resolved)) return none();
+  const bound = ctx.guardFrames.some(
+    (frame) => frame.vars.get(name) === resolved.value,
+  );
+  if (!bound) return none();
+  return some(name);
+}
+
+/** A binding that moves has nowhere of its own until its arm is chosen, so
+ * what is written to it there is lost. */
+function checkAssignInGuard(
+  ctx: AnalysisContext,
+  lhs: Semantics.Expression,
+  tokenId: number,
+): void {
+  const name = movingGuardBinding(ctx, lhs);
+  if (!isSome(name)) return;
+  emitError(ctx, { kind: "SemAssignInGuard", name: name.value }, tokenId);
+}
+
+export function checkMutBorrowInGuard(
+  ctx: AnalysisContext,
+  operand: Semantics.Expression,
+  tokenId: number,
+): void {
+  const name = movingGuardBinding(ctx, operand);
+  if (!isSome(name)) return;
+  emitError(ctx, { kind: "SemMutBorrowInGuard", name: name.value }, tokenId);
 }
 
 /** `=`/`op=` both require the same syntactic shape on the left - a bare

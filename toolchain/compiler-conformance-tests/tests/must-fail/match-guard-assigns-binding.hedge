@@ -1,0 +1,18 @@
+struct Boxed {
+  v: i32,
+}
+
+struct Holder {
+  inner: Boxed,
+}
+
+fn main() {
+  let h = Holder { inner: Boxed { v: 1 } };
+  match h {
+    Holder { inner: mut b } if {
+      b = Boxed { v: 2 };
+      false
+    } => {}
+    _ => {}
+  }
+}

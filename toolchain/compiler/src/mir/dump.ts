@@ -133,6 +133,10 @@ function dumpStatement(statement: Statement): string {
   switch (statement.kind) {
     case "Assign":
       return `${dumpPlace(statement.place)} = ${dumpRvalue(statement.value)}`;
+    case "Read":
+      return `read ${dumpPlace(statement.place)}`;
+    case "WriteInto":
+      return `into ${dumpPlace(statement.place)}`;
     case "ScopeEnd":
       return `end _${statement.local.index}`;
     default:

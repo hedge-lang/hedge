@@ -39,6 +39,9 @@ a match.
 - An arm that can never match (already covered by earlier arms) is an error.
 - A guarded arm (`pattern if cond`) does not count toward exhaustiveness, since
   it is conditional; an unguarded arm or `_` must still cover its pattern.
+- A guard runs before its arm is chosen, so it cannot assign to or mutably
+  borrow a `mut` binding of the arm whose type is not `Copy`. It may assign to or
+  mutably borrow a field of that binding.
 
 An enum marked `#[non_exhaustive]` (see [Enums](0014-enums.md)) is open to future
 variants, so an exhaustive `match` on it from another package must include a `_`

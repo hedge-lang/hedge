@@ -26,14 +26,24 @@ export interface Local {
 }
 
 export type Projection =
-  | { readonly kind: "Field"; readonly name: string }
+  | {
+      readonly kind: "Field";
+      readonly name: string;
+      /** The struct, or the enum, that has the field. */
+      readonly owner: Semantics.Type;
+    }
   | { readonly kind: "Deref" }
   /** The payload of an enum known to be this variant. */
   | { readonly kind: "Variant"; readonly name: string }
   /** The elements of a fixed-length array from `start` up to `end`. */
   | { readonly kind: "Range"; readonly start: number; readonly end: number }
   /** A constant index of a fixed-length array, in bounds by construction. */
-  | { readonly kind: "Element"; readonly position: number }
+  | {
+      readonly kind: "Element";
+      readonly position: number;
+      /** Written as `a[0]`, which may not move, and not as a pattern. */
+      readonly indexed: boolean;
+    }
   /** A computed index, held in a local. */
   | { readonly kind: "Index"; readonly index: LocalId };
 
@@ -41,6 +51,8 @@ export interface Place {
   readonly local: LocalId;
   /** Applied outward from the local. */
   readonly projections: readonly Projection[];
+  /** The binding a match guard reads here, ahead of the arm being chosen. */
+  readonly guardName?: string;
 }
 
 function isSameProjection(left: Projection, right: Projection): boolean {
@@ -77,8 +89,16 @@ export function isSamePlace(left: Place, right: Place): boolean {
 }
 
 export type Operand =
-  | { readonly kind: "Copy"; readonly place: Place }
-  | { readonly kind: "Move"; readonly place: Place }
+  | {
+      readonly kind: "Copy";
+      readonly tokenId: number;
+      readonly place: Place;
+    }
+  | {
+      readonly kind: "Move";
+      readonly tokenId: number;
+      readonly place: Place;
+    }
   | { readonly kind: "Const"; readonly value: string };
 
 export type BinaryOperator = Semantics.BinaryExpression["operator"];
@@ -132,6 +152,8 @@ export type Rvalue =
   | { readonly kind: "Use"; readonly operand: Operand }
   | {
       readonly kind: "Ref";
+      /** Where the borrowed place is named. */
+      readonly tokenId: number;
       readonly mutable: boolean;
       readonly place: Place;
     }
@@ -148,6 +170,14 @@ export type Statement =
       readonly tokenId: number;
       readonly place: Place;
       readonly value: Rvalue;
+    }
+  /** Looks at `place` without taking it, so that it has to hold a value. */
+  | { readonly kind: "Read"; readonly tokenId: number; readonly place: Place }
+  /** Comes before storing inside `place`, which has to be there to hold it. */
+  | {
+      readonly kind: "WriteInto";
+      readonly tokenId: number;
+      readonly place: Place;
     }
   | {
       readonly kind: "ScopeEnd";
@@ -243,6 +273,8 @@ export interface Body {
   readonly tokenId: number;
   readonly locals: readonly Local[];
   readonly parameterCount: number;
+  /** The positions of the locals that a `mut` binding names. */
+  readonly reassignable: ReadonlySet<number>;
   readonly blocks: readonly BasicBlock[];
 }
 

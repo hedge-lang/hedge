@@ -330,6 +330,8 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "SemCannotAssignToImmutableBinding" },
   { kind: "SemCannotAssignThroughSharedReference" },
   { kind: "SemAssignThroughDynPlace", trait: "Draw" },
+  { kind: "SemAssignInGuard", name: "s" },
+  { kind: "SemMutBorrowInGuard", name: "s" },
   { kind: "SemDowncastOwnedThroughReference" },
   { kind: "SemMutMethodOnImmutableBinding", method: "poke", binding: "d" },
   { kind: "SemDowncastTargetGeneric", target: "Wrapper<i32>" },
@@ -355,6 +357,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "OwnCannotMoveOutBorrowInstead", place: "x" },
   { kind: "OwnCannotMoveOutOfElement", place: "a[_]" },
   { kind: "OwnCannotMoveOutOfReference", place: "*r" },
+  { kind: "OwnCannotMoveInGuard", name: "s" },
   { kind: "OwnConditionalDropFlag", name: "x" },
   { kind: "OwnAmbiguousDrop", name: "x" },
 ];

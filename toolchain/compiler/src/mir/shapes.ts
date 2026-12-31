@@ -23,10 +23,7 @@ export function throughReferences(
 }
 
 export function project(place: Place, projection: Projection): Place {
-  return {
-    local: place.local,
-    projections: [...place.projections, projection],
-  };
+  return { ...place, projections: [...place.projections, projection] };
 }
 
 export function referenceTo(

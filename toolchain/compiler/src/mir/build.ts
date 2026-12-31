@@ -114,7 +114,7 @@ function lowerIndexPlace(
   }
   if (index.kind === "IntLiteral" && type.kind === "ArrayType") {
     const position = Number(intLiteralValue(index));
-    return project(object, { kind: "Element", position });
+    return project(object, { kind: "Element", position, indexed: true });
   }
   let operand = lowerOperand(builder, index);
   // The place names a local, which has to hold the index for as long as the
@@ -166,11 +166,12 @@ function lowerPlace(builder: Builder, expression: Semantics.Expression): Place {
     return lowerStaticPlace(builder, expression);
   }
   if (expression.kind === "FieldAccessExpression") {
-    const { place } = throughReferences(
+    const { place, type: owner } = throughReferences(
       lowerPlace(builder, expression.object),
       expression.object.type,
     );
-    return project(place, { kind: "Field", name: expression.field.text });
+    const name = expression.field.text;
+    return project(place, { kind: "Field", name, owner });
   }
   if (expression.kind === "DereferenceExpression") {
     const operand = lowerPlace(builder, expression.operand);
@@ -207,15 +208,15 @@ function lowerOperand(
   if (literal !== undefined) return literal;
   if (isPlaceExpression(builder, expression)) {
     const place = lowerPlace(builder, expression);
-    const operand = read(place, expression.type);
+    const operand = read(place, expression.type, expression.tokenId);
     if (!isChecked(place)) return operand;
     const temporary = localPlace(declareTemporary(builder, expression.type));
     store(builder, temporary, expression.tokenId, use(operand, true));
-    return read(temporary, expression.type);
+    return read(temporary, expression.type, expression.tokenId);
   }
   const temporary = localPlace(declareTemporary(builder, expression.type));
   lowerInto(builder, temporary, expression);
-  return read(temporary, expression.type);
+  return read(temporary, expression.type, expression.tokenId);
 }
 
 function lowerOperands(
@@ -256,10 +257,10 @@ function borrow(
   const reference = localPlace(declareTemporary(builder, type));
   store(builder, reference, tokenId, {
     kind: "Rvalue",
-    value: { kind: "Ref", mutable, place },
+    value: { kind: "Ref", tokenId, mutable, place },
     mayThrow: isChecked(place),
   });
-  return read(reference, type);
+  return read(reference, type, tokenId);
 }
 
 /** Reads from `base` each field the struct literal does not write. */
@@ -276,16 +277,20 @@ function spreadFields(
   assert(decl !== undefined, "Expected the declaration of a spread struct");
   if (decl.body.kind !== "NamedFields") return [];
   const bindings = genericBindings(decl, type);
-  const { place } = throughReferences(lowerPlace(builder, base), base.type);
+  const { place, type: owner } = throughReferences(
+    lowerPlace(builder, base),
+    base.type,
+  );
   checkIndexes(builder, place, expression.tokenId);
   const written = new Set(expression.fields.map((field) => field.name.text));
   return decl.body.fields
     .filter((field) => !written.has(field.name.text))
     .map((field) => {
       const name = field.name.text;
-      const source = project(place, { kind: "Field", name });
+      const source = project(place, { kind: "Field", name, owner });
       const fieldType = substituteGenericType(field.type, bindings);
-      return { name, operand: read(source, fieldType) };
+      const operand = read(source, fieldType, expression.tokenId);
+      return { name, operand };
     });
 }
 
@@ -329,7 +334,8 @@ function lowerReceiver(
   const owner = describeType(base.type);
   if (!receiverKind.byRef) {
     checkIndexes(builder, base.place, expression.tokenId);
-    let moved = read(base.place, base.type);
+    const { tokenId: receiverId } = expression.receiver;
+    let moved = read(base.place, base.type, receiverId);
     if (expression.arguments.some((each) => runsCode(builder, each))) {
       const { tokenId } = expression.receiver;
       moved = save(builder, moved, { type: base.type, tokenId });
@@ -437,7 +443,7 @@ function evaluateComparisonCall(
   }
   const result = localPlace(declareTemporary(builder, type));
   store(builder, result, tokenId, call);
-  const operand = read(result, type);
+  const operand = read(result, type, tokenId);
   let value: Rvalue = { kind: "Unary", operator: "Not", operand };
   if (ordering !== undefined) {
     value = { kind: "OrderingTest", operator: ordering, operand };
@@ -563,12 +569,15 @@ function evaluate(
   }
   if (expression.kind === "ReferenceExpression") {
     const place = lowerPlace(builder, expression.operand);
-    const value: Rvalue = { kind: "Ref", mutable: expression.mutable, place };
+    const { mutable, operand } = expression;
+    const { tokenId } = operand;
+    const value: Rvalue = { kind: "Ref", tokenId, mutable, place };
     return { kind: "Rvalue", value, mayThrow: isChecked(place) };
   }
   if (isPlaceExpression(builder, expression)) {
     const place = lowerPlace(builder, expression);
-    return use(read(place, expression.type), isChecked(place));
+    const operand = read(place, expression.type, expression.tokenId);
+    return use(operand, isChecked(place));
   }
   const literal = constant(builder, expression);
   if (literal !== undefined) return use(literal, false);
@@ -755,7 +764,7 @@ function pin(
   if (!replaceable) return place;
   const type = reference.value;
   const held = { local: place.local, projections: before };
-  const saved = save(builder, read(held, type), { type, tokenId });
+  const saved = save(builder, read(held, type, tokenId), { type, tokenId });
   assert(saved.kind !== "Const", "Expected the saved reference in a local");
   return {
     local: saved.place.local,
@@ -784,23 +793,39 @@ function lowerTarget(
   return pin(builder, place, lastReference(target), tokenId);
 }
 
+/** Comes after the right side, which could move what holds the target. */
+function writeInto(
+  builder: Builder,
+  target: Semantics.Expression,
+  place: Place,
+): void {
+  if (place.projections.length === 0) return;
+  const { tokenId } = target;
+  builder.statements.push({ kind: "WriteInto", tokenId, place });
+}
+
 function lowerAssign(
   builder: Builder,
   expression: Semantics.AssignExpression,
 ): void {
-  const { tokenId } = expression;
-  const place = lowerTarget(builder, expression.lhs, tokenId, expression.rhs);
-  if (builder.needsDrop(expression.lhs.type)) {
-    const value = lowerOperand(builder, expression.rhs);
+  const { tokenId, lhs, rhs } = expression;
+  const place = lowerTarget(builder, lhs, tokenId, rhs);
+  const inside = place.projections.length > 0;
+  if (builder.needsDrop(lhs.type)) {
+    const value = lowerOperand(builder, rhs);
+    writeInto(builder, lhs, place);
     throwingBlock(builder, { kind: "Replace", tokenId, place, value });
     return;
   }
-  if (!isChecked(place)) {
-    lowerInto(builder, place, expression.rhs);
+  // Code that runs for the value could move what is written into.
+  if (!isChecked(place) && !(inside && runsCode(builder, rhs))) {
+    writeInto(builder, lhs, place);
+    lowerInto(builder, place, rhs);
     return;
   }
-  const operand = lowerOperand(builder, expression.rhs);
-  store(builder, place, expression.tokenId, use(operand, false));
+  const operand = lowerOperand(builder, rhs);
+  writeInto(builder, lhs, place);
+  store(builder, place, tokenId, use(operand, false));
 }
 
 /** Whether evaluating `expression` can change what an earlier operand read. */
@@ -818,7 +843,7 @@ function save(
 ): Operand {
   const saved = localPlace(declareTemporary(builder, source.type));
   store(builder, saved, source.tokenId, use(operand, false));
-  return read(saved, source.type);
+  return read(saved, source.type, source.tokenId);
 }
 
 /** Reads `operand` now if evaluating `later` could change it. */
@@ -873,13 +898,14 @@ function lowerCompoundAssign(
     expression.tokenId,
     expression.rhs,
   );
-  const old = read(place, expression.lhs.type);
+  const old = read(place, expression.lhs.type, expression.lhs.tokenId);
   const source = {
     type: expression.lhs.type,
     tokenId: expression.tokenId,
   };
   const left = readBefore(builder, old, expression.rhs, source);
   const right = lowerOperand(builder, expression.rhs);
+  writeInto(builder, expression.lhs, place);
   store(builder, place, expression.tokenId, {
     kind: "Rvalue",
     value: { kind: "Binary", operator, left, right },
@@ -1047,7 +1073,7 @@ function holdScrutinee(
   if (!replaceable || !hasCapability(type, "copy")) return held;
   // A binding that borrows has to borrow the place itself, not a copy of it.
   if (type.kind !== "ReferenceType" && arms.some(borrowsByName)) return held;
-  const saved = save(builder, read(held, type), { type, tokenId });
+  const saved = save(builder, read(held, type, tokenId), { type, tokenId });
   assert(saved.kind !== "Const", "Expected the held value in a local");
   return saved.place;
 }
@@ -1064,6 +1090,17 @@ function borrowsByName(arm: Arm): boolean {
   return alternatives.some((each) =>
     namedBindings(each).some((binding) => binding.byReference),
   );
+}
+
+/** A pattern need not take anything from the place it is matched against. */
+function readScrutinee(
+  builder: Builder,
+  scrutinee: Semantics.Expression,
+  place: Place,
+): void {
+  if (!isPlaceExpression(builder, scrutinee)) return;
+  const { tokenId } = scrutinee;
+  builder.statements.push({ kind: "Read", tokenId, place });
 }
 
 function lowerArms(
@@ -1083,6 +1120,7 @@ function lowerArms(
     join: newLabel(builder),
   };
   checkIndexes(builder, matched.scrutinee, matched.tokenId);
+  readScrutinee(builder, scrutinee, matched.scrutinee);
   const held = holdScrutinee(builder, scrutinee, matched.scrutinee, arms);
   const match: Match = { ...matched, scrutinee: held };
   // Arms after the last unguarded one can never be reached.
@@ -1167,7 +1205,8 @@ function lowerDiscarded(
   // Naming a place on its own still takes its value.
   const place = lowerPlace(builder, expression);
   checkIndexes(builder, place, expression.tokenId);
-  save(builder, read(place, expression.type), expression);
+  const operand = read(place, expression.type, expression.tokenId);
+  save(builder, operand, expression);
 }
 
 /** A `let` with no value declares its binding, to be assigned later. */
@@ -1199,6 +1238,7 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     const mark = builder.scope.length;
     const place = lowerPlace(builder, initializer);
     checkIndexes(builder, place, statement.tokenId);
+    readScrutinee(builder, initializer, place);
     destructure(builder, statement.pattern, place, initializer.type);
     for (const local of builder.scope.slice(mark)) {
       builder.ranks.set(local.index, started);
@@ -1334,6 +1374,7 @@ function lowerFunction(
     tokenId: fn.tokenId,
     locals: builder.locals,
     parameterCount: fn.signature.params.length,
+    reassignable: builder.reassignable,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };
 }

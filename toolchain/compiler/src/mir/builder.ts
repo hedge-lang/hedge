@@ -183,9 +183,13 @@ export function boundPlace(
 }
 
 /** A read of `place`, which moves the value out unless its type is `Copy`. */
-export function read(place: Place, type: Semantics.Type): Operand {
-  if (hasCapability(type, "copy")) return { kind: "Copy", place };
-  return { kind: "Move", place };
+export function read(
+  place: Place,
+  type: Semantics.Type,
+  tokenId: number,
+): Operand {
+  if (hasCapability(type, "copy")) return { kind: "Copy", tokenId, place };
+  return { kind: "Move", tokenId, place };
 }
 
 /** Whether reaching `place` needs a bounds check, which can throw. */

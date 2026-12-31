@@ -23,7 +23,7 @@ function local(id: number): Place {
 }
 
 function copy(place: Place): Operand {
-  return { kind: "Copy", place };
+  return { kind: "Copy", tokenId: 0, place };
 }
 
 function assign(place: Place, operand: Operand): Statement {
@@ -71,6 +71,7 @@ function body(blocks: readonly BasicBlock[]): Body {
       { name: none(), type: unit },
     ],
     parameterCount: 0,
+    reassignable: new Set(),
     blocks,
   };
 }

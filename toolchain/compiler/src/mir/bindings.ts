@@ -2,6 +2,7 @@
 
 import { assert } from "../assert.js";
 import { isSome, none, some, type Option } from "../option.js";
+import type * as Semantics from "../semantics/ast.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import type { LocalId, PatternTest, Place, Rvalue } from "./ast.js";
 import {
@@ -77,11 +78,24 @@ export function localOf(
   return local;
 }
 
+function isCopiedRest(place: Place, type: Semantics.Type): boolean {
+  if (place.projections.at(-1)?.kind !== "Range") return false;
+  return type.kind === "ArrayType" && hasCapability(type.elementType, "copy");
+}
+
 function boundValue(binding: PatternBinding): Evaluated {
   const { place, type, byReference } = binding;
-  if (!byReference) return use(read(place, type), false);
+  if (!byReference) {
+    const { tokenId } = binding;
+    // A rest of `Copy` elements takes nothing from the array.
+    if (isCopiedRest(place, type)) {
+      return use({ kind: "Copy", tokenId, place }, false);
+    }
+    return use(read(place, type, tokenId), false);
+  }
   const mutable = type.kind === "ReferenceType" && type.mutable;
-  const value: Rvalue = { kind: "Ref", mutable, place };
+  const { tokenId } = binding;
+  const value: Rvalue = { kind: "Ref", tokenId, mutable, place };
   return { kind: "Rvalue", value, mayThrow: isChecked(place) };
 }
 
@@ -188,14 +202,16 @@ function guardRead(
   tokenId: number,
 ): { readonly place: Place; readonly ids: readonly number[] } {
   if (binding.kind === "Name") {
-    return { place: binding.place, ids: nameOf(names, binding).tokenIds };
+    const guarded = { ...binding.place, guardName: binding.name };
+    return { place: guarded, ids: nameOf(names, binding).tokenIds };
   }
   const [first] = namedBindings({ tests: [], bindings: [binding] });
   assert(first !== undefined, "Expected the choice to bind a name");
   const type = referenceTo(first.type, first.mutable, first.tokenId);
   const reference = localPlace(declareTemporary(builder, type));
   borrowMatched(builder, binding, reference, tokenId);
-  const place = project(reference, { kind: "Deref" });
+  const referent = project(reference, { kind: "Deref" });
+  const place = { ...referent, guardName: first.name };
   return { place, ids: nameOf(names, first).tokenIds };
 }
 

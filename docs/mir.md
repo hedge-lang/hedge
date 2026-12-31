@@ -102,10 +102,17 @@ built.
 
 A statement cannot throw.
 
-| Written        | Meaning                     |
-| -------------- | --------------------------- |
-| `_2 = <value>` | Store a value               |
-| `end _2`       | The scope of `_2` ends here |
+A `read` precedes a `match` or a destructuring `let` of a place, which has to
+hold a value even when no pattern takes anything from it.
+An `into` precedes a store to part of a value, which needs everything around that
+part to still be there.
+
+| Written        | Meaning                          |
+| -------------- | -------------------------------- |
+| `_2 = <value>` | Store a value                    |
+| `read _1`      | `_1` is looked at in place       |
+| `into _1.a`    | A store inside `_1.a` comes next |
+| `end _2`       | The scope of `_2` ends here      |
 
 A value is an operand, a reference (`&p`, `&mut p`), an operator such as
 `Gt(a, b)`, or a constructed struct, variant, array, tuple or range.

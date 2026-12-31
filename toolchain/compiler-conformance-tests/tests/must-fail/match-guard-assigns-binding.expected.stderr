@@ -1,0 +1,1 @@
+error[HEDGE-BORROW-CHECK-006]: cannot assign to `b` in its match guard: the arm is not chosen yet

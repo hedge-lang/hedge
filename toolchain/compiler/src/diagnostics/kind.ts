@@ -612,6 +612,8 @@ export type DiagnosticKind =
   | { readonly kind: "SemCannotAssignToImmutableBinding" }
   | { readonly kind: "SemCannotAssignThroughSharedReference" }
   | { readonly kind: "SemAssignThroughDynPlace"; readonly trait: string }
+  | { readonly kind: "SemAssignInGuard"; readonly name: string }
+  | { readonly kind: "SemMutBorrowInGuard"; readonly name: string }
   | { readonly kind: "SemDowncastOwnedThroughReference" }
   | {
       readonly kind: "SemMutMethodOnImmutableBinding";
@@ -654,6 +656,7 @@ export type DiagnosticKind =
   | { readonly kind: "OwnCannotMoveOutBorrowInstead"; readonly place: string }
   | { readonly kind: "OwnCannotMoveOutOfElement"; readonly place: string }
   | { readonly kind: "OwnCannotMoveOutOfReference"; readonly place: string }
+  | { readonly kind: "OwnCannotMoveInGuard"; readonly name: string }
   | { readonly kind: "OwnConditionalPartialMove"; readonly place: string }
   | {
       readonly kind: "OwnCannotMoveOutOfDropType";
@@ -916,6 +919,8 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemCannotAssignToImmutableBinding", "HEDGE-BORROW-CHECK-006"],
   ["SemCannotAssignThroughSharedReference", "HEDGE-BORROW-CHECK-006"],
   ["SemAssignThroughDynPlace", "HEDGE-TYPE-007"],
+  ["SemAssignInGuard", "HEDGE-BORROW-CHECK-006"],
+  ["SemMutBorrowInGuard", "HEDGE-BORROW-CHECK-006"],
   ["SemDowncastOwnedThroughReference", "HEDGE-TYPE-019"],
   ["SemMutMethodOnImmutableBinding", "HEDGE-BORROW-CHECK-007"],
   ["SemDowncastTargetGeneric", "HEDGE-TYPE-020"],
@@ -931,6 +936,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["OwnCannotMoveOutBorrowInstead", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfElement", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfReference", "HEDGE-MOVE-002"],
+  ["OwnCannotMoveInGuard", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfDropType", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfMutBinding", "HEDGE-UNSUPPORTED-001"],
   ["OwnAmbiguousDrop", "HEDGE-MOVE-003"],

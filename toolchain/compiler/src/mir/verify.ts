@@ -26,7 +26,7 @@ interface Effect {
   readonly written: Option<Place>;
 }
 
-interface Edge {
+export interface Edge {
   readonly target: BlockId;
   /** Written only if control takes this edge. */
   readonly written: Option<Place>;
@@ -119,7 +119,7 @@ function terminatorReads(terminator: Terminator): readonly Place[] {
   }
 }
 
-function edges(terminator: Terminator): readonly Edge[] {
+export function edges(terminator: Terminator): readonly Edge[] {
   const plain = (target: BlockId): Edge => ({ target, written: none() });
   switch (terminator.kind) {
     case "Goto":
@@ -158,6 +158,9 @@ function revive(ended: Set<number>, written: Option<Place>): void {
 
 function statementEffect(statement: Statement): Effect {
   if (statement.kind === "ScopeEnd") return reading([]);
+  if (statement.kind === "Read" || statement.kind === "WriteInto") {
+    return reading([statement.place]);
+  }
   return {
     reads: rvaluePlaces(statement.value),
     written: some(statement.place),

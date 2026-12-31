@@ -55,6 +55,7 @@ export function analyze(
   const ctx: AnalysisContext = {
     frames: [rootFrame],
     untypedLets: new Map(),
+    guardFrames: [],
     diagnostics: [],
     currentFunction: none(),
     tokens,
