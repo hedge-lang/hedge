@@ -97,8 +97,14 @@ function heldPlaces(
   if (release.kind !== "Parts") return [{ target: whole, abstract }];
   // A part with a flag is taken from the value.
   const left = release.parts.filter((part) => !isSome(part.flag));
-  return left.sort(declarationOrder).map((part) => ({
-    target: part.path.map(fieldOf).reduce(partFieldAccess, whole),
+  left.sort(declarationOrder);
+  return left.map((part) => ({
+    target: part.path
+      .map(fieldOf)
+      .reduce<JSIM.Expression>(
+        (object, field) => partFieldAccess(object, field),
+        whole,
+      ),
     abstract: part.abstract,
   }));
 }

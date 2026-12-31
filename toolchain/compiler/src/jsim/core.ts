@@ -327,63 +327,70 @@ function parseFunctionBody(
   };
 }
 
+/** A `let` of a plain name, or of `_`. */
+function lowerSimpleLetStatement(
+  ctx: JsimContext,
+  statement: Semantics.LetStatement,
+): JSIM.Statement[] {
+  // Evaluate the initializer BEFORE binding the name so that
+  // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
+  const value = mapSome(statement.initializer, (expr) =>
+    readSharedBindingThroughMutRef(
+      statement.pattern,
+      expr,
+      fullExpression(ctx, expr),
+    ),
+  );
+  const identity = simpleBindingIdentity(statement.pattern);
+  // `_` keeps nothing, so a new value bound to it is a discarded one.
+  if (
+    statement.pattern.kind === "WildcardPattern" &&
+    isSome(value) &&
+    ctx.drops.locals.has(identity.tokenId)
+  ) {
+    return [discardRelease(ctx, identity.tokenId, value.value)];
+  }
+  const mutable = simpleBindingMutable(statement.pattern);
+  const name = bindLocalName(ctx, identity.text);
+  recordEmittedName(ctx, identity.tokenId, name);
+  const planned = ctx.drops.locals.get(identity.tokenId);
+  const dispose = releasedByDeclaration(planned);
+  return [
+    {
+      kind: "LetStatement",
+      name,
+      mutable,
+      value,
+      docComment: toDocComment(statement.attributes),
+      span: resolveSpan(
+        ctx.tokens,
+        statement.tokenId,
+        findStatementEndTokenId(ctx.tokens, statement.tokenId),
+      ),
+      dispose,
+    },
+    ...(dispose
+      ? []
+      : releaseStatements(ctx, {
+          source: identity.text,
+          emitted: name,
+          tokenId: identity.tokenId,
+          late: !isSome(statement.initializer),
+        })),
+  ];
+}
+
 // eslint-disable-next-line complexity -- Routing function
 export function parseStatement(
   ctx: JsimContext,
   statement: Semantics.Statement,
 ): JSIM.Statement[] {
   switch (statement.kind) {
-    case "LetStatement": {
+    case "LetStatement":
       if (!isSimpleBindingPattern(statement.pattern)) {
         return lowerDestructuringLetStatement(ctx, statement);
       }
-      // Evaluate the initializer BEFORE binding the name so that
-      // `let x = x + 1` resolves the RHS `x` to the *outer* binding.
-      const value = mapSome(statement.initializer, (expr) =>
-        readSharedBindingThroughMutRef(
-          statement.pattern,
-          expr,
-          fullExpression(ctx, expr),
-        ),
-      );
-      const identity = simpleBindingIdentity(statement.pattern);
-      // `_` keeps nothing, so a new value bound to it is a discarded one.
-      if (
-        statement.pattern.kind === "WildcardPattern" &&
-        isSome(value) &&
-        ctx.drops.locals.has(identity.tokenId)
-      ) {
-        return [discardRelease(ctx, identity.tokenId, value.value)];
-      }
-      const mutable = simpleBindingMutable(statement.pattern);
-      const name = bindLocalName(ctx, identity.text);
-      recordEmittedName(ctx, identity.tokenId, name);
-      const planned = ctx.drops.locals.get(identity.tokenId);
-      const dispose = releasedByDeclaration(planned);
-      return [
-        {
-          kind: "LetStatement",
-          name,
-          mutable,
-          value,
-          docComment: toDocComment(statement.attributes),
-          span: resolveSpan(
-            ctx.tokens,
-            statement.tokenId,
-            findStatementEndTokenId(ctx.tokens, statement.tokenId),
-          ),
-          dispose,
-        },
-        ...(dispose
-          ? []
-          : releaseStatements(ctx, {
-              source: identity.text,
-              emitted: name,
-              tokenId: identity.tokenId,
-              late: !isSome(statement.initializer),
-            })),
-      ];
-    }
+      return lowerSimpleLetStatement(ctx, statement);
     case "ExpressionStatement":
       if (ctx.drops.locals.has(statement.expression.tokenId)) {
         const { expression } = statement;
