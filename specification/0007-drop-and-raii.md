@@ -58,6 +58,8 @@ A field of a struct, an element of a tuple struct, or an element of an array may
 
 A partially moved binding cannot be used as a whole, only through its remaining places. A type that implements `Drop` cannot be partially moved, because its `drop` would run against a value that is missing fields. A partial move may happen on only some control-flow paths; at the end of the scope, each place is dropped only if it was not moved on the path taken.
 
+Assigning to a moved-out place of a `mut` binding fills it again: the assignment drops nothing, and the new value is dropped with the binding, at that place's usual position. Once every moved place is filled, the binding can be used as a whole again. Assigning over the whole binding drops only the places it still holds.
+
 ## Generated code
 
 A scoped value lowers to `using` and a `[Symbol.dispose]` method, which runs the
