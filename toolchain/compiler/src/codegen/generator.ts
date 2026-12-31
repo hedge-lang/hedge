@@ -389,16 +389,29 @@ const ARRAY_SLICE_VIEW_HELPER = String.raw`function ${ARRAY_SLICE_VIEW_HELPER_NA
  * read, or a full assignment like `_arr[_i] += v`) so both call sites share
  * one bounds check instead of duplicating the read/write shapes twice each.
  */
-const ARRAY_INDEX_OUT_OF_RANGE_CONDITION = "_i < 0 || _i >= _arr.length";
+function indexOutOfRange(array: string, at: string): string {
+  return `${at} < 0 || ${at} >= ${array}.length`;
+}
 const ARRAY_INDEX_OUT_OF_RANGE_THROW =
   'throw new RangeError("index out of bounds")';
+
+/** What is done with an element once its index is known to be in range. */
+interface ElementAccess {
+  /** The program's own code that runs inside the check, whose names the
+   * check must not take. */
+  readonly evaluated: string;
+  readonly access: (element: string) => string;
+}
 
 function indexBoundsCheck(
   object: string,
   index: string,
-  accessExpr: string,
+  { evaluated, access }: ElementAccess,
 ): string {
-  return `((_arr, _i) => ${ARRAY_INDEX_OUT_OF_RANGE_CONDITION} ? (() => { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; })() : (${accessExpr}))(${object}, ${index})`;
+  const array = unusedName("_arr", evaluated);
+  const at = unusedName("_i", evaluated);
+  const element = `${array}[${at}]`;
+  return `((${array}, ${at}) => ${indexOutOfRange(array, at)} ? (() => { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; })() : (${access(element)}))(${object}, ${index})`;
 }
 
 /**
@@ -464,8 +477,8 @@ function emitUnaryExpression(expression: UnaryExpression): string {
 function emitAssignmentText(
   expression: AssignExpression,
   placeText: string,
+  rhs: string,
 ): string {
-  const rhs = emitExpression(expression.rhs);
   if (isSome(expression.numericKind)) {
     const wrapped = emitWrappedCompoundAssignRhs(
       expression.numericKind.value,
@@ -479,19 +492,18 @@ function emitAssignmentText(
 }
 
 function emitAssignExpression(expression: AssignExpression): string {
+  const rhs = emitExpression(expression.rhs);
   const found = findArrayIndexPlace(expression.lhs);
   if (found !== undefined) {
     const object = emitExpression(found.object);
     const index = emitExpression(found.index);
-    const elementText = found.rebuild("_arr[_i]");
-    return indexBoundsCheck(
-      object,
-      index,
-      emitAssignmentText(expression, elementText),
-    );
+    return indexBoundsCheck(object, index, {
+      evaluated: rhs,
+      access: (element) =>
+        emitAssignmentText(expression, found.rebuild(element), rhs),
+    });
   }
-  const lhs = emitExpression(expression.lhs);
-  return emitAssignmentText(expression, lhs);
+  return emitAssignmentText(expression, emitExpression(expression.lhs), rhs);
 }
 
 function emitArrowFunctionExpression(
@@ -508,7 +520,10 @@ function emitIndexExpression(expression: IndexExpression): string {
   const object = needsAtLeast(expression.object, "IndexExpression");
   const index = emitExpression(expression.index);
   return expression.isArrayIndex
-    ? indexBoundsCheck(object, index, "_arr[_i]")
+    ? indexBoundsCheck(object, index, {
+        evaluated: "",
+        access: (element) => element,
+      })
     : `${object}[${index}]`;
 }
 
@@ -629,7 +644,7 @@ function capturedArrayIndexPlace(
   const object = emitExpression(found.object);
   const index = emitExpression(found.index);
   const body = bodyFor(found.rebuild("_arr[_i]"));
-  return `((_arr, _i) => { if (${ARRAY_INDEX_OUT_OF_RANGE_CONDITION}) { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; } return ${body}; })(${object}, ${index})`;
+  return `((_arr, _i) => { if (${indexOutOfRange("_arr", "_i")}) { ${ARRAY_INDEX_OUT_OF_RANGE_THROW}; } return ${body}; })(${object}, ${index})`;
 }
 
 function emitArraySliceCellExpression(
@@ -907,7 +922,10 @@ function emitReplace(replace: ReplaceExpression): string {
   if (found !== undefined) {
     const object = emitExpression(found.object);
     const index = emitExpression(found.index);
-    return indexBoundsCheck(object, index, store(found.rebuild("_arr[_i]")));
+    return indexBoundsCheck(object, index, {
+      evaluated: value,
+      access: (element) => store(found.rebuild(element)),
+    });
   }
   if (target.kind !== "FieldAccessExpression") {
     return store(emitExpression(target));
