@@ -577,6 +577,10 @@ function emitArraySliceViewExpression(
  * later.
  */
 function emitStructExpression(expression: StructExpression): string {
+  const disposer = structDisposer(
+    expression.disposableFields,
+    expression.dropFn,
+  );
   const fields = expression.fields.map((f) =>
     f.kind === "SpreadExpression"
       ? `...${emitExpression(f.expression)}`
@@ -591,7 +595,13 @@ function emitStructExpression(expression: StructExpression): string {
           f.name,
         ),
   );
-  return `({${[...fields, structDisposer(expression.disposableFields, expression.dropFn)].join(", ")}})`;
+  const last = expression.fields.at(-1);
+  if (fields.length > 1 && last?.kind === "SpreadExpression") {
+    const written = fields.slice(0, -1).join(", ");
+    const base = emitExpression(last.expression);
+    return `((written, base) => ({...base, ...written, ${disposer}}))({${written}}, ${base})`;
+  }
+  return `({${[...fields, disposer].join(", ")}})`;
 }
 
 interface ArrayIndexPlace {

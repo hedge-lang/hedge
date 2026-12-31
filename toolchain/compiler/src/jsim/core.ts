@@ -1,3 +1,4 @@
+import { isRepeatablePlace } from "../semantics/places.js";
 import {
   defaultBodyWitnessArg,
   downcastPayload,
@@ -18,7 +19,6 @@ import {
   hedgeTypeToNumericKind,
   isArrayIndexTarget,
   isMutableReferenceType,
-  isRepeatablePlace,
   nonCopyFieldNames,
   peelReferences,
   readSharedBindingThroughMutRef,
@@ -89,7 +89,6 @@ import {
   jsimField,
   jsimFieldAccess,
   jsimIntLiteral,
-  makeSpread,
   variantTagCondition,
   withDefenseInDepthThrow,
   withRefutablePatternThrow,
@@ -101,6 +100,7 @@ import {
   patternTakes,
   patternClears,
   givingUp,
+  withBase,
   patternReleases,
   releasedByDeclaration,
   releaseStatements,
@@ -1213,16 +1213,15 @@ function jsimStructExpression(
   ctx: JsimContext,
   { base, fields, path, type, tokenId }: Semantics.StructExpression,
 ): JSIM.Expression {
-  const spreads = [base]
-    .filter(isSome)
-    .map((b) => parseExpression(ctx, b.value))
-    .map(makeSpread);
-  const ownFields = [
-    ...spreads,
-    ...fields.map((f, index) => {
-      return makeStructField(ctx, f, { key: tokenId, index });
-    }),
-  ];
+  const written = fields.map((f, index) => {
+    return makeStructField(ctx, f, { key: tokenId, index });
+  });
+  let ownFields: (JSIM.StructField | JSIM.SpreadExpression)[] = written;
+  if (isSome(base)) {
+    const at = { key: tokenId, index: fields.length };
+    const value = parseExpression(ctx, base.value);
+    ownFields = withBase(ctx, written, { base: base.value, value }, at);
+  }
   const disposableFields =
     ctx.facts.updateReleases.get(tokenId) ?? nonCopyFieldNames(fields);
   if (path.segments.length === 2 && type.kind === "EnumType") {

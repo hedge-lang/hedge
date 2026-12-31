@@ -5,6 +5,7 @@
  * evaluated: it may throw, and nothing else owns them yet.
  */
 
+import { isRepeatablePlace } from "../semantics/places.js";
 import { isSome } from "../option.js";
 import { type Builder, isPlaceExpression, runsCode } from "./builder.js";
 import { constructorPath } from "./shapes.js";
@@ -72,4 +73,17 @@ export function notePending(
     return [{ index, type: each.type }];
   });
   if (held.length > 0) builder.pending.set(key, { held, passAt });
+}
+
+export function noteStructPending(
+  builder: Builder,
+  expression: Semantics.StructExpression,
+): void {
+  const values = expression.fields.map((field) => field.value);
+  // A base that is more than a place is evaluated after the written fields.
+  const later = [expression.base]
+    .filter(isSome)
+    .map((base) => base.value)
+    .filter((base) => !isRepeatablePlace(base));
+  notePending(builder, expression.tokenId, [...values, ...later]);
 }

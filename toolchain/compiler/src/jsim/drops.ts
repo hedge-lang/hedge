@@ -1,3 +1,5 @@
+import { makeSpread } from "./nodes.js";
+import { isRepeatablePlace } from "../semantics/places.js";
 import {
   bindLocalName,
   redirectUses,
@@ -479,6 +481,19 @@ export function givingUp(
   if (cleared === undefined) return value;
   const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
   return { kind: "ClearFlagsExpression", flags, value, after: true };
+}
+
+/** An update's fields in the order they are evaluated: the base comes last,
+ * unless reading it cannot be told apart from reading it first. */
+export function withBase(
+  ctx: JsimContext,
+  written: readonly JSIM.StructField[],
+  { base, value }: { base: Semantics.Expression; value: JSIM.Expression },
+  at: { key: number; index: number },
+): (JSIM.StructField | JSIM.SpreadExpression)[] {
+  const spread = makeSpread(operand(ctx, at, held(ctx, base.tokenId, value)));
+  if (isRepeatablePlace(base)) return [spread, ...written];
+  return [...written, spread];
 }
 
 function clearFlag(ctx: JsimContext, key: string): JSIM.AssignExpression {

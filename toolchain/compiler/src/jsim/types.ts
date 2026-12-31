@@ -158,29 +158,6 @@ export function enumFieldDtsType(type: Semantics.Type): string {
   return "unknown";
 }
 
-/** Whether lowering `expr` twice is safe - side-effect-free, so `d.witness`
- * and `d.value` can each re-emit it (see the `dyn` dispatch double-emit note
- * in the compiler CLAUDE.md). */
-export function isRepeatablePlace(expr: Semantics.Expression): boolean {
-  switch (expr.kind) {
-    case "PathExpression":
-      // A local, a const path, or an enum-variant path - never side-effecting.
-      return true;
-    case "FieldAccessExpression":
-      return isRepeatablePlace(expr.object);
-    case "DereferenceExpression":
-      return isRepeatablePlace(expr.operand);
-    case "IndexExpression":
-      return (
-        isRepeatablePlace(expr.object) &&
-        (expr.index.kind === "IntLiteral" ||
-          expr.index.kind === "PathExpression")
-      );
-    default:
-      return false;
-  }
-}
-
 /**
  * Indexing reaches through a reference automatically (mirrors field access) -
  * resolve against the referent before checking for a real `ArrayType`.
