@@ -2131,25 +2131,6 @@ describe("execution tests", (): void => {
       );
     });
 
-    it("does not seed inference from a field supplied only via a ..base spread on an enum-variant construction", (): void => {
-      const result = compileHedgeCode(
-        `
-        enum Wrapper<T> { Full { value: T, tag: i32 } }
-        fn main() {
-          let base = Wrapper::Full { value: 1, tag: 2 };
-          let w = Wrapper::Full { tag: 5, ..base };
-          print("x");
-        }
-        `,
-      );
-      const errors = result.diagnostics.filter((d) => d.severity === "error");
-      expect(errors).toHaveLength(1);
-      expect(errors[0]?.code).toBe("HEDGE-TYPE-006");
-      expect(messageOf(errors[0])).toBe(
-        "cannot infer type of generic parameter `T` without an explicit type annotation or turbofish",
-      );
-    });
-
     it("lets an explicit turbofish resolve a named-field enum-variant construction's type parameter", (): void => {
       assertRunsTo(
         `

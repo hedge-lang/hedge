@@ -1,3 +1,4 @@
+import { isAbstract } from "../semantics/names.js";
 import {
   defaultBodyWitnessArg,
   downcastPayload,
@@ -19,6 +20,7 @@ import {
   isArrayIndexTarget,
   isMutableReferenceType,
   isRepeatablePlace,
+  readThroughMutableReferences,
   nonCopyFieldNames,
   peelReferences,
   readSharedBindingThroughMutRef,
@@ -89,7 +91,6 @@ import {
   jsimField,
   jsimFieldAccess,
   jsimIntLiteral,
-  makeSpread,
   variantTagCondition,
   withDefenseInDepthThrow,
   withRefutablePatternThrow,
@@ -100,6 +101,8 @@ import {
   paramReleases,
   patternTakes,
   patternClears,
+  givingUp,
+  withBase,
   patternReleases,
   releasedByDeclaration,
   releaseStatements,
@@ -1212,17 +1215,18 @@ function jsimStructExpression(
   ctx: JsimContext,
   { base, fields, path, type, tokenId }: Semantics.StructExpression,
 ): JSIM.Expression {
-  const spreads = [base]
-    .filter(isSome)
-    .map((b) => parseExpression(ctx, b.value))
-    .map(makeSpread);
-  const ownFields = [
-    ...spreads,
-    ...fields.map((f, index) => {
-      return makeStructField(ctx, f, { key: tokenId, index });
-    }),
-  ];
-  const disposableFields = nonCopyFieldNames(fields);
+  const written = fields.map((f, index) => {
+    return makeStructField(ctx, f, { key: tokenId, index });
+  });
+  let ownFields: (JSIM.StructField | JSIM.SpreadExpression)[] = written;
+  if (isSome(base)) {
+    const at = { key: tokenId, index: fields.length };
+    const lowered = parseExpression(ctx, base.value);
+    const value = readThroughMutableReferences(lowered, base.value.type);
+    ownFields = withBase(ctx, written, { base: base.value, value }, at);
+  }
+  const disposableFields =
+    ctx.facts.updateReleases.get(tokenId) ?? nonCopyFieldNames(fields);
   if (path.segments.length === 2 && type.kind === "EnumType") {
     const variantName = path.segments[1];
     assert(variantName !== undefined, "Unexpected undefined segment");
@@ -1241,12 +1245,14 @@ function jsimStructExpression(
       dropFn: none(),
     };
   }
-  return {
+  const literal: JSIM.StructExpression = {
     kind: "StructExpression",
     fields: ownFields,
     disposableFields,
     dropFn: structDropFn(ctx, type, tokenId),
   };
+  if (!isSome(base)) return literal;
+  return givingUp(ctx, tokenId, literal);
 }
 
 function jsimEnumTupleVariantConstruction(
@@ -1279,10 +1285,10 @@ function jsimTupleStructConstruction(
         operand(ctx, { key: tokenId, index: i }, parseExpression(ctx, arg)),
       ),
     })),
-    disposableFields: args
-      .map((arg, i) => ({ arg, name: String(i) }))
-      .filter(({ arg }) => !hasCapability(arg.type, "copy"))
-      .map(({ name }) => name),
+    disposableFields: args.flatMap((arg, i) => {
+      if (hasCapability(arg.type, "copy")) return [];
+      return [{ name: String(i), abstract: isAbstract(arg.type) }];
+    }),
     dropFn: structDropFn(ctx, type, tokenId),
   };
 }

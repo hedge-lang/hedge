@@ -23,6 +23,7 @@ import {
   substituteStructFieldType,
 } from "./construction.js";
 import { checkedValueViolates, finishIfExpression } from "./branches.js";
+import { checkUpdateBase } from "./struct-update.js";
 import {
   analyzeConstReference,
   analyzeStaticReference,
@@ -1871,6 +1872,13 @@ function analyzeStructExpression(
       expected,
     );
     if (isSome(construction)) {
+      if (isSome(analyzedBase)) {
+        emitError(
+          ctx,
+          { kind: "SemStructUpdateOnEnumVariant" },
+          structExpression.tokenId,
+        );
+      }
       return {
         ...structExpression,
         fields: construction.value.fields,
@@ -1966,6 +1974,12 @@ function analyzeStructExpression(
     );
   }
 
+  checkUpdateBase(
+    ctx,
+    analyzedBase,
+    { decl: structDecl, built: resolvedType },
+    structExpression.tokenId,
+  );
   recordDropWitnesses(ctx, structExpression.tokenId, resolvedType);
   return {
     ...structExpression,

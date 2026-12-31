@@ -359,6 +359,34 @@ describe("releasing values around receivers, payloads and names", (): void => {
     expect(result?.exitCode).toBe(1);
   });
 
+  it.each([
+    {
+      when: "a written field throws before a new base is made",
+      body: "let q = Pair { a: loud(3), b: loud(at(5)), ..pair() };",
+      released: "3",
+    },
+    {
+      when: "a new base throws after a written field",
+      body: "let q = Pair { a: loud(3), ..broken() };",
+      released: "3",
+    },
+    {
+      when: "a written field throws and the base is a binding",
+      body: "let p = pair(); let q = Pair { a: loud(3), b: loud(at(5)), ..p };",
+      released: "321",
+    },
+  ])("releases each value once when $when", ({ body, released }) => {
+    const result = executeHedgeCode(
+      `${prelude}
+        fn pair() -> Pair { Pair { a: loud(1), b: loud(2) } }
+        fn broken() -> Pair { Pair { a: loud(at(5)), b: loud(4) } }
+        fn main() { ${body} }`,
+    );
+
+    expect(result?.stdout.join("")).toBe(released);
+    expect(result?.exitCode).toBe(1);
+  });
+
   it.each(["[x, ..y]", "[..y, x]"])(
     "releases each value once when a payload is split as %s",
     (pattern) => {

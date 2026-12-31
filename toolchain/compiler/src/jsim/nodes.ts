@@ -1,3 +1,4 @@
+import type { DisposableField } from "../semantics/facts.js";
 import { resolveSpan } from "./parts/span.js";
 import type { JsimContext } from "./context.js";
 import { isSome, none, some } from "../option.js";
@@ -104,8 +105,8 @@ const ENUM_DATA_FIELD_NAME = "data";
  * array in turn disposes whatever it owns, so a variant needs exactly one
  * entry here regardless of how many fields it carries.
  */
-export const ENUM_PAYLOAD_DISPOSABLE_FIELDS: readonly string[] = [
-  ENUM_DATA_FIELD_NAME,
+export const ENUM_PAYLOAD_DISPOSABLE_FIELDS: readonly DisposableField[] = [
+  { name: ENUM_DATA_FIELD_NAME, abstract: false },
 ];
 
 export function jsimEnumDataField(value: JSIM.Expression): JSIM.StructField {

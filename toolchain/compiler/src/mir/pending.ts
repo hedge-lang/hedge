@@ -73,3 +73,12 @@ export function notePending(
   });
   if (held.length > 0) builder.pending.set(key, { held, passAt });
 }
+
+export function noteStructPending(
+  builder: Builder,
+  expression: Semantics.StructExpression,
+): void {
+  const values = expression.fields.map((field) => field.value);
+  const bases = [expression.base].filter(isSome).map((base) => base.value);
+  notePending(builder, expression.tokenId, [...values, ...bases]);
+}

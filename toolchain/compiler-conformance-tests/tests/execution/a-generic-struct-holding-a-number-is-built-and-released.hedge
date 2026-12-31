@@ -1,0 +1,36 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Held<T> { v: T, w: Loud }
+struct Seat<T>(T, Loud);
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+
+fn named<T>(t: T) {
+  let h: Held<T> = Held { v: t, w: loud(1) };
+  say(10);
+}
+
+fn positional<T>(t: T) {
+  let s: Seat<T> = Seat(t, loud(2));
+  say(20);
+}
+
+fn updated<T>(t: T) {
+  let h: Held<T> = Held { v: t, w: loud(3) };
+  let k: Held<T> = Held { ..h };
+  say(30);
+}
+
+fn main() {
+  named(5);
+  named(loud(4));
+  positional(5);
+  positional(loud(5));
+  updated(5);
+  updated(loud(6));
+}

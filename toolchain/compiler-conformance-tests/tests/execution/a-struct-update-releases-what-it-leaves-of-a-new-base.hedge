@@ -1,0 +1,33 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { n: i32, a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn say(n: i32) { print(n); print(","); }
+fn pair(a: i32, b: i32) -> Pair { say(0); Pair { n: 0, a: loud(a), b: loud(b) } }
+fn written(id: i32) -> Loud { say(id); loud(id) }
+
+fn one_replaced() {
+  let q = Pair { a: loud(3), ..pair(1, 2) };
+  say(10);
+}
+
+fn both_replaced() {
+  let q = Pair { a: loud(6), b: loud(7), ..pair(4, 5) };
+  say(20);
+}
+
+fn written_fields_run_first() {
+  let q = Pair { a: written(30), ..pair(8, 9) };
+  say(40);
+}
+
+fn main() {
+  one_replaced();
+  both_replaced();
+  written_fields_run_first();
+}

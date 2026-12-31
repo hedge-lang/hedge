@@ -59,7 +59,12 @@ let q = Point { x: 1, ..p };     // update: remaining fields moved from p
 
 All fields must be initialized. The update form `..base` moves the unmentioned
 fields out of `base`, copying them for `Copy` types and otherwise leaving `base`
-partially moved. Tuple and unit structs are written `struct Pair(i32, i32)`,
+partially moved. The written fields are evaluated first, in source order, and then
+`base`, which must be the same struct type, including its type arguments, or a
+reference to it. A field of a new `base` value that the result does not take is
+dropped at the end of the statement.
+
+Tuple and unit structs are written `struct Pair(i32, i32)`,
 constructed `Pair(1, 2)`, and `struct Marker;`. There are no inline field defaults;
 a default value comes from a constructor or a `Default` implementation. Construction
 produces an OWNED value, and the binding decides its capability.

@@ -424,3 +424,8 @@ export function calleeName(call: Parser.CallExpression): string {
   }
   return "this call";
 }
+
+/** Whether a value of `type` may turn out to have nothing to release. */
+export function isAbstract(type: Semantics.Type): boolean {
+  return type.kind === "NamedType" || type.kind === "Projection";
+}

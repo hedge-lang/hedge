@@ -1,3 +1,5 @@
+import type { DisposableField } from "../semantics/facts.js";
+import { isAbstract } from "../semantics/names.js";
 import { jsimFieldAccess } from "./nodes.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -159,8 +161,7 @@ export function enumFieldDtsType(type: Semantics.Type): string {
 }
 
 /** Whether lowering `expr` twice is safe - side-effect-free, so `d.witness`
- * and `d.value` can each re-emit it (see the `dyn` dispatch double-emit note
- * in the compiler CLAUDE.md). */
+ * and `d.value` can each re-emit it. */
 export function isRepeatablePlace(expr: Semantics.Expression): boolean {
   switch (expr.kind) {
     case "PathExpression":
@@ -194,10 +195,10 @@ export function isArrayIndexTarget(objectType: Semantics.Type): boolean {
 /** Fields whose values own something the struct's disposer must release. */
 export function nonCopyFieldNames(
   fields: readonly Semantics.FieldInit[],
-): readonly string[] {
+): readonly DisposableField[] {
   return fields
     .filter((f) => !hasCapability(f.type, "copy"))
-    .map((f) => f.name.text);
+    .map((f) => ({ name: f.name.text, abstract: isAbstract(f.type) }));
 }
 
 /** A match over `&Enum` dispatches on the same tagged object as one over
@@ -264,4 +265,15 @@ export function namesPlace(expression: Semantics.Expression): boolean {
     expression.kind === "FieldAccessExpression" ||
     expression.kind === "IndexExpression"
   );
+}
+
+/** The value behind any number of references: each `&mut` one is a cell. */
+export function readThroughMutableReferences(
+  lowered: JSIM.Expression,
+  type: Semantics.Type,
+): JSIM.Expression {
+  if (type.kind !== "ReferenceType") return lowered;
+  let value = lowered;
+  if (type.mutable) value = jsimFieldAccess(lowered, "v");
+  return readThroughMutableReferences(value, type.referent);
 }

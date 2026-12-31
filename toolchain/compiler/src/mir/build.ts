@@ -60,7 +60,7 @@ import {
   runsCode,
   isPlaceExpression,
 } from "./builder.js";
-import { notePending } from "./pending.js";
+import { noteStructPending, notePending } from "./pending.js";
 import { lowerTests } from "./checks.js";
 import {
   bindMatched,
@@ -277,15 +277,14 @@ function spreadFields(
   let { type } = expression;
   const coercion = builder.facts.unsizeCoercions.get(expression.tokenId);
   if (coercion !== undefined) type = coercion.sourceType;
-  // A spread building anything but a struct is unsupported and only warned
-  // about, so it contributes no fields.
+  // Analysis rejects a spread that builds anything but a struct.
   if (type.kind !== "StructType") return [];
   const decl = builder.structs.get(type.name);
   assert(decl !== undefined, "Expected the declaration of a spread struct");
   if (decl.body.kind !== "NamedFields") return [];
   const bindings = genericBindings(decl, type);
   const { place, type: owner } = throughReferences(
-    lowerPlace(builder, base),
+    yieldingNothing(builder, () => lowerBase(builder, base, base.tokenId)),
     base.type,
   );
   checkIndexes(builder, place, expression.tokenId);
@@ -306,7 +305,7 @@ function evaluateStructLiteral(
   expression: Semantics.StructExpression,
 ): Evaluated {
   const values = expression.fields.map((field) => field.value);
-  notePending(builder, expression.tokenId, values);
+  noteStructPending(builder, expression);
   let operands = lowerOperands(builder, values);
   let spread: NamedOperand[] = [];
   if (isSome(expression.base)) {
