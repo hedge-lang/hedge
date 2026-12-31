@@ -80,6 +80,8 @@ export interface PlannedLocal {
    * release. */
   readonly abstract: boolean;
   readonly release: Release;
+  /** Released as its statement ends, not with its scope. */
+  readonly endsWithStatement: boolean;
 }
 
 /** What each temporary is assigned from, over every assignment to it. */
@@ -380,14 +382,15 @@ export interface DropContext {
 
 /**
  * An unnamed local holds a parameter that was destructured, what a pattern
- * left behind, or a discarded result. Any other is a temporary, which is not
- * planned here.
+ * left behind, a discarded result, or a borrowed new value. Any other is a
+ * temporary, which is not planned here.
  */
 function isPlanned(body: Body, index: number, release: Release): boolean {
   const name = body.locals[index]?.name;
   if (name !== undefined && isSome(name)) return true;
   if (index > 0 && index <= body.parameterCount) return true;
-  return body.discarded.has(index) || release.kind === "Parts";
+  if (body.discarded.has(index) || body.extended.has(index)) return true;
+  return release.kind === "Parts";
 }
 
 /** Every planned local of a program, by where it is declared. */
@@ -505,6 +508,7 @@ export function planDrops(
       local: localId(index),
       declaredAt: declaredAt.value,
       abstract: isAbstract(local.type),
+      endsWithStatement: body.discarded.has(index),
     };
     return [{ ...planned, release: release.value }];
   });

@@ -233,16 +233,30 @@ export function patternTakes(
   ctx: JsimContext,
   pattern: Semantics.Pattern,
 ): JSIM.Statement[] {
-  return declarationsOf(pattern).flatMap((declaration): JSIM.Statement[] => {
+  return [...patternClears(ctx, pattern), ...patternReleases(ctx, pattern)];
+}
+
+export function patternClears(
+  ctx: JsimContext,
+  pattern: Semantics.Pattern,
+): JSIM.Statement[] {
+  return declarationsOf(pattern).flatMap((declaration) => {
     const cleared = ctx.clears.get(declaration.tokenId) ?? [];
-    const clears = cleared.map(({ key }) => clearFlag(ctx, key));
-    if (!ctx.drops.locals.has(declaration.tokenId)) return clears;
-    const releases = releaseStatements(ctx, {
+    return cleared.map(({ key }) => clearFlag(ctx, key));
+  });
+}
+
+export function patternReleases(
+  ctx: JsimContext,
+  pattern: Semantics.Pattern,
+): JSIM.Statement[] {
+  return declarationsOf(pattern).flatMap((declaration) => {
+    if (!ctx.drops.locals.has(declaration.tokenId)) return [];
+    return releaseStatements(ctx, {
       source: declaration.name,
       emitted: emittedNameForBinding(ctx, declaration),
       tokenId: declaration.tokenId,
     });
-    return [...clears, ...releases];
   });
 }
 

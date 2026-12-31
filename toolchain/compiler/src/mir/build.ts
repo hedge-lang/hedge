@@ -1249,6 +1249,27 @@ function unkept(builder: Builder, expression: Semantics.Expression): Place {
   return temporary;
 }
 
+/** Says how long a new value that `pattern` takes apart lasts: as long as the
+ * scope where a name borrows from it, and otherwise to the end of the
+ * statement. */
+function keepNewValue(
+  builder: Builder,
+  pattern: Semantics.Pattern,
+  place: Place,
+  type: Semantics.Type,
+): void {
+  const borrowed = expandPattern(pattern, place, type).some((each) =>
+    namedBindings(each).some((binding) => binding.byReference),
+  );
+  if (!borrowed) {
+    builder.discarded.add(place.local.index);
+    return;
+  }
+  const at = builder.temporaries.indexOf(place.local);
+  builder.scope.push(...builder.temporaries.splice(at, 1));
+  builder.extended.add(place.local.index);
+}
+
 /** A `let` with no value declares its binding, to be assigned later. */
 function declareUnassigned(builder: Builder, pattern: Semantics.Pattern): void {
   // Nothing is matched, so the place only serves to name the bindings.
@@ -1279,6 +1300,10 @@ function lowerLet(builder: Builder, statement: Semantics.LetStatement): void {
     const place = lowerPlace(builder, initializer);
     checkIndexes(builder, place, statement.tokenId);
     readScrutinee(builder, initializer, place);
+    if (!isPlaceExpression(builder, initializer)) {
+      const { pattern } = statement;
+      keepNewValue(builder, pattern, place, initializer.type);
+    }
     destructure(builder, statement.pattern, place, initializer.type);
     for (const local of builder.scope.slice(mark)) {
       builder.ranks.set(local.index, started);
@@ -1398,6 +1423,7 @@ function lowerFunction(
     choices: new Map(),
     reassignable: new Set(),
     discarded: new Set(),
+    extended: new Set(),
     blocks: [],
     labels: new Map(),
     labelCount: 0,
@@ -1418,6 +1444,7 @@ function lowerFunction(
     parameterCount: fn.signature.params.length,
     reassignable: builder.reassignable,
     discarded: builder.discarded,
+    extended: builder.extended,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };
 }

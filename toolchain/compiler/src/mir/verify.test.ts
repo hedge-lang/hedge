@@ -73,6 +73,7 @@ function body(blocks: readonly BasicBlock[]): Body {
     parameterCount: 0,
     reassignable: new Set(),
     discarded: new Set(),
+    extended: new Set(),
     blocks,
   };
 }

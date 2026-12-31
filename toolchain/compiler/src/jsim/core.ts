@@ -98,6 +98,8 @@ import {
   mismatchedReceiverCleanup,
   paramReleases,
   patternTakes,
+  patternClears,
+  patternReleases,
   releasedByDeclaration,
   releaseStatements,
   discardRelease,
@@ -180,12 +182,21 @@ function lowerDestructuringLetStatement(
   ctx.patternBindings.mutRef = false;
   const bound = withRefutablePatternThrow(continuation([]));
   const left = unnamedReleases(ctx, tempName, statement.pattern.tokenId);
+  const matched = [tempDecl, ...predecls, ...bound];
+  const planned = ctx.drops.locals.get(statement.pattern.tokenId);
+  if (planned?.endsWithStatement !== true) {
+    return [...matched, ...left, ...patternTakes(ctx, statement.pattern)];
+  }
+  if (left.length === 0) {
+    return [...matched, ...patternTakes(ctx, statement.pattern)];
+  }
+  // What is left of a new value is released here, in a block of its own, once
+  // the names that took the rest are protected.
+  const clears = patternClears(ctx, statement.pattern);
   return [
-    tempDecl,
-    ...predecls,
-    ...bound,
-    ...left,
-    ...patternTakes(ctx, statement.pattern),
+    ...matched,
+    ...patternReleases(ctx, statement.pattern),
+    { kind: "BlockStatement", body: [...left, ...clears] },
   ];
 }
 
@@ -330,6 +341,14 @@ export function parseStatement(
         ),
       );
       const identity = simpleBindingIdentity(statement.pattern);
+      // `_` keeps nothing, so a new value bound to it is a discarded one.
+      if (
+        statement.pattern.kind === "WildcardPattern" &&
+        isSome(value) &&
+        ctx.drops.locals.has(identity.tokenId)
+      ) {
+        return [discardRelease(ctx, identity.tokenId, value.value)];
+      }
       const mutable = simpleBindingMutable(statement.pattern);
       const name = bindLocalName(ctx, identity.text);
       recordEmittedName(ctx, identity.tokenId, name);
