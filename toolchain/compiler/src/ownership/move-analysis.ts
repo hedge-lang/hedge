@@ -317,7 +317,10 @@ function partsOf(gone: Gone | undefined): readonly MovedPart[] {
 /** Where only some paths moved the whole, what the others moved of it. */
 function maybeMoved(sides: readonly (Gone | undefined)[]): Gone {
   const [first = [], ...rest] = sides.map(partsOf);
-  return { kind: "MaybeMoved", parts: rest.reduce(allParts, first) };
+  return {
+    kind: "MaybeMoved",
+    parts: rest.reduce((known, side) => allParts(known, side), first),
+  };
 }
 
 function eitherPartly(left: Gone | undefined, right: Gone | undefined): Gone {
