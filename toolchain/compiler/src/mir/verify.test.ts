@@ -67,8 +67,8 @@ function body(blocks: readonly BasicBlock[]): Body {
     name: "f",
     tokenId: 0,
     locals: [
-      { name: none(), type: unit },
-      { name: none(), type: unit },
+      { name: none(), type: unit, declaredAt: none() },
+      { name: none(), type: unit, declaredAt: none() },
     ],
     parameterCount: 0,
     reassignable: new Set(),

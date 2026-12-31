@@ -23,6 +23,9 @@ export interface Local {
   /** `none()` for the result and for temporaries. */
   readonly name: Option<string>;
   readonly type: Semantics.Type;
+  /** The token that names a binding, or that begins the pattern whose
+   * leftovers an unnamed local holds. */
+  readonly declaredAt: Option<number>;
 }
 
 export type Projection =

@@ -6,6 +6,8 @@ import type { Projection } from "../mir/ast.js";
 export interface MovedPart {
   readonly path: readonly Projection[];
   readonly tokenId: number;
+  /** Moved on every path leading here, not only on some. */
+  readonly onEveryPath: boolean;
 }
 
 /**

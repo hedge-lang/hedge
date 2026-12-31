@@ -138,7 +138,8 @@ export function allocateBinding(
     `Cannot lower a ${pattern.kind} yet`,
   );
   const name = some(pattern.name.text);
-  return addLocal(builder, { name, type: pattern.type });
+  const declaredAt = some(pattern.name.tokenId);
+  return addLocal(builder, { name, type: pattern.type, declaredAt });
 }
 
 /** Makes an allocated binding visible to the uses that name it. */
@@ -162,7 +163,7 @@ export function declareTemporary(
   builder: Builder,
   type: Semantics.Type,
 ): LocalId {
-  const local = addLocal(builder, { name: none(), type });
+  const local = addLocal(builder, { name: none(), type, declaredAt: none() });
   builder.temporaries.push(local);
   rank(builder, local);
   return local;

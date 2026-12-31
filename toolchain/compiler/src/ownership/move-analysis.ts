@@ -1,6 +1,6 @@
 /** Move checking as a dataflow over the places of each MIR body. */
 
-import { assertNever } from "../assert.js";
+import { assert, assertNever } from "../assert.js";
 import {
   errorDiagnostic,
   type Diagnostic,
@@ -33,7 +33,8 @@ import { moveRejection, type HasDropImpl } from "./move-limits.js";
 type Unmoved =
   | { readonly kind: "Uninitialized" }
   | { readonly kind: "MaybeUninitialized" }
-  | { readonly kind: "MaybeMoved" }
+  /** `parts` are those moved on the paths that did not move the whole. */
+  | { readonly kind: "MaybeMoved"; readonly parts: readonly MovedPart[] }
   /** Already reported, so later uses of it say nothing more. */
   | { readonly kind: "Reported" };
 
@@ -67,7 +68,7 @@ function fieldOperands(fields: Fields): readonly Operand[] {
   return fields.fields.map((field) => field.operand);
 }
 
-function operandsOf(value: Rvalue): readonly Operand[] {
+export function operandsOf(value: Rvalue): readonly Operand[] {
   switch (value.kind) {
     case "Use":
     case "Unary":
@@ -210,7 +211,7 @@ function take(state: State, place: Place, tokenId: number): void {
   if (!isTracked(path)) return;
   if (gone !== undefined && gone.kind !== "Partly") return;
   const parts = gone?.parts ?? [];
-  const part: MovedPart = { path, tokenId };
+  const part: MovedPart = { path, tokenId, onEveryPath: true };
   state.set(index, { kind: "Partly", parts: [...parts, part] });
 }
 
@@ -286,26 +287,49 @@ function allParts(
   left: readonly MovedPart[],
   right: readonly MovedPart[],
 ): readonly MovedPart[] {
-  const parts = [...left];
+  const sometimes = (part: MovedPart): MovedPart => ({
+    ...part,
+    onEveryPath: false,
+  });
+  const parts = left.map(sometimes);
   for (const part of right) {
     const at = parts.findIndex((known) => samePart(known, part));
     const known = parts[at];
-    if (known === undefined) parts.push(part);
-    else if (part.tokenId < known.tokenId) parts[at] = part;
+    const before = left[at];
+    if (known === undefined || before === undefined) {
+      parts.push(sometimes(part));
+      continue;
+    }
+    parts[at] = {
+      path: known.path,
+      tokenId: Math.min(known.tokenId, part.tokenId),
+      onEveryPath: before.onEveryPath && part.onEveryPath,
+    };
   }
   return parts;
 }
 
+function partsOf(gone: Gone | undefined): readonly MovedPart[] {
+  if (gone?.kind === "Partly" || gone?.kind === "MaybeMoved") return gone.parts;
+  return [];
+}
+
+/** Where only some paths moved the whole, what the others moved of it. */
+function maybeMoved(sides: readonly (Gone | undefined)[]): Gone {
+  const [first = [], ...rest] = sides.map(partsOf);
+  return {
+    kind: "MaybeMoved",
+    parts: rest.reduce((known, side) => allParts(known, side), first),
+  };
+}
+
 function eitherPartly(left: Gone | undefined, right: Gone | undefined): Gone {
-  const parts = [left, right].map((side) =>
-    side?.kind === "Partly" ? side.parts : [],
-  );
   const whole = [left, right].filter((side) => side?.kind !== "Partly");
   if (whole.every((side) => side === undefined)) {
-    return { kind: "Partly", parts: allParts(parts[0] ?? [], parts[1] ?? []) };
+    return { kind: "Partly", parts: allParts(partsOf(left), partsOf(right)) };
   }
   if (whole.some(isUnset)) return { kind: "MaybeUninitialized" };
-  return { kind: "MaybeMoved" };
+  return maybeMoved([left, right]);
 }
 
 /** What two paths agree on, or else the worse of the two. */
@@ -322,10 +346,10 @@ function either(left: Gone | undefined, right: Gone | undefined): Gone {
 function eitherWhole(sides: readonly (Gone | undefined)[]): Gone {
   if (sides.includes(undefined)) {
     if (sides.some(isUnset)) return { kind: "MaybeUninitialized" };
-    return { kind: "MaybeMoved" };
+    return maybeMoved(sides);
   }
   if (sides.some((side) => side?.kind === "MaybeMoved")) {
-    return { kind: "MaybeMoved" };
+    return maybeMoved(sides);
   }
   if (sides.some((side) => side?.kind === "MaybeUninitialized")) {
     return { kind: "MaybeUninitialized" };
@@ -335,14 +359,25 @@ function eitherWhole(sides: readonly (Gone | undefined)[]): Gone {
   return moves[0] ?? { kind: "Uninitialized" };
 }
 
+function isSamePartList(
+  left: readonly MovedPart[],
+  right: readonly MovedPart[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((part, at) => {
+      const other = right[at];
+      return (
+        part.tokenId === other?.tokenId &&
+        part.onEveryPath === other.onEveryPath
+      );
+    })
+  );
+}
+
 function isSameGone(left: Gone | undefined, right: Gone): boolean {
   if (left?.kind !== right.kind) return false;
-  if (left.kind === "Partly" && right.kind === "Partly") {
-    return (
-      left.parts.length === right.parts.length &&
-      left.parts.every((part, at) => part.tokenId === right.parts[at]?.tokenId)
-    );
-  }
+  if (!isSamePartList(partsOf(left), partsOf(right))) return false;
   if (left.kind !== "Moved" || right.kind !== "Moved") return true;
   return left.tokenId === right.tokenId;
 }
@@ -417,6 +452,17 @@ function flowOrder(body: Body): readonly number[] {
   return finished.reverse();
 }
 
+/** Releasing what is not there does nothing, so it cannot throw. */
+function cannotTake(terminator: Terminator, edge: Edge, state: State): boolean {
+  if (terminator.kind !== "MayThrow") return false;
+  const { operation, unwind } = terminator;
+  if (operation.kind !== "Drop" && operation.kind !== "Replace") return false;
+  if (edge.target.index !== unwind.index) return false;
+  const { local, projections } = operation.place;
+  if (projections.length > 0) return false;
+  return holdingOf(state.get(local.index)) === "Empty";
+}
+
 /** Carries the state leaving a block to each block it leads to, naming those
  * whose entry that changed. */
 function propagate(
@@ -427,6 +473,7 @@ function propagate(
   run(flow, block);
   const changed: number[] = [];
   for (const edge of edges(block.terminator)) {
+    if (cannotTake(block.terminator, edge, flow.state)) continue;
     let reaching = flow.state;
     const written = writtenOn(block.terminator, edge);
     if (isSome(written)) {
@@ -508,6 +555,87 @@ function checkBody(
     run({ body, state: new Map(entry), hasDropImpl, report }, block);
   });
   return diagnostics;
+}
+
+/** Whether there is a value in a local: nothing is there once it has been
+ * moved, or before it is given one. */
+export type Holding = "Held" | "Empty" | "EmptyOnSomePaths";
+
+export interface ReleaseSite {
+  readonly operation: "Drop" | "Replace";
+  readonly tokenId: number;
+  readonly place: Place;
+  readonly holding: Holding;
+  /** The places within the local that have been moved on some path. */
+  readonly moved: readonly (readonly Projection[])[];
+  readonly gone: Gone | undefined;
+  /** Reached only because something threw. */
+  readonly unwinding: boolean;
+}
+
+/** The blocks reached without anything having thrown. */
+function ordinaryBlocks(body: Body): ReadonlySet<number> {
+  const reached = new Set([0]);
+  for (const at of reached) {
+    const terminator = body.blocks[at]?.terminator;
+    assert(terminator !== undefined, "Expected a block");
+    for (const { target } of edges(terminator)) {
+      const thrown =
+        terminator.kind === "MayThrow" &&
+        target.index === terminator.unwind.index;
+      if (!thrown) reached.add(target.index);
+    }
+  }
+  return reached;
+}
+
+function holdingOf(gone: Gone | undefined): Holding {
+  if (gone?.kind === "Moved" || gone?.kind === "Uninitialized") return "Empty";
+  if (gone?.kind === "MaybeMoved" || gone?.kind === "MaybeUninitialized") {
+    return "EmptyOnSomePaths";
+  }
+  return "Held";
+}
+
+/** What the release at `site` finds of the place at `path` in its local. */
+export function holdingAt(
+  { gone }: ReleaseSite,
+  path: readonly Projection[],
+): Holding {
+  if (gone?.kind !== "Partly") return holdingOf(gone);
+  const around = gone.parts.filter((part) => {
+    const met = overlap(path, part.path);
+    return met === "Inside" || met === "Same";
+  });
+  if (around.some((part) => part.onEveryPath)) return "Empty";
+  if (around.length > 0) return "EmptyOnSomePaths";
+  return "Held";
+}
+
+/** What each reachable release in `body` finds, a replaced value included. */
+export function releaseSites(
+  body: Body,
+  hasDropImpl: HasDropImpl,
+): readonly ReleaseSite[] {
+  const report = (): void => undefined;
+  const ordinary = ordinaryBlocks(body);
+  return [...stateOnEntry(body, hasDropImpl)].flatMap(
+    ([at, entry]): ReleaseSite[] => {
+      const block = body.blocks[at];
+      if (block?.terminator.kind !== "MayThrow") return [];
+      const { operation } = block.terminator;
+      if (operation.kind !== "Drop" && operation.kind !== "Replace") return [];
+      const state = new Map(entry);
+      run({ body, state, hasDropImpl, report }, block);
+      const { kind, tokenId, place } = operation;
+      const gone = state.get(place.local.index);
+      const holding = holdingOf(gone);
+      const moved = partsOf(gone).map((part) => part.path);
+      const unwinding = !ordinary.has(at);
+      const site = { operation: kind, tokenId, place, holding, moved, gone };
+      return [{ ...site, unwinding }];
+    },
+  );
 }
 
 export function checkMoves(

@@ -70,6 +70,7 @@ export function localOf(
   const local = addLocal(builder, {
     name: some(binding.name),
     type: binding.type,
+    declaredAt: some(binding.tokenId),
   });
   builder.scope.push(local);
   rank(builder, local);
