@@ -618,41 +618,6 @@ describe("checking moves on the MIR", (): void => {
       at: 34,
     },
     {
-      use: "a field of a mut binding taken by a call",
-      source: "fn f(mut p: P) { take(p.a); }",
-      message:
-        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
-      at: 22,
-    },
-    {
-      use: "a let pattern on a mut binding",
-      source: "fn f(mut p: P) { let P { a, .. } = p; }",
-      message:
-        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
-      at: 25,
-    },
-    {
-      use: "a match arm on a mut binding",
-      source: "fn f(mut p: P) { match p { P { a, .. } => {} } }",
-      message:
-        "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
-      at: 31,
-    },
-    {
-      use: "an element of a mut array",
-      source: "fn f(mut a: [S; 2]) { let [x, ..] = a; }",
-      message:
-        "cannot move `a.0` out of `mut` binding `a`; moving a field out of a `mut` binding is not supported yet",
-      at: 27,
-    },
-    {
-      use: "a rest of a mut array",
-      source: "fn f(mut a: [S; 3]) { let [_, ..tail] = a; }",
-      message:
-        "cannot move `a[..]` out of `mut` binding `a`; moving a field out of a `mut` binding is not supported yet",
-      at: 32,
-    },
-    {
       use: "a match arm on a tuple struct with a Drop impl",
       source:
         "struct T(S, S); impl Drop for T { fn drop(&mut self) {} } fn f(t: T) { match t { T(a, _) => {} } }",
@@ -704,13 +669,6 @@ describe("checking moves on the MIR", (): void => {
       source: "fn f(r: &P) { r.consume(); } impl P { fn consume(self) {} }",
       message: "cannot move `*r` out of a reference",
       at: 14,
-    },
-    {
-      use: "a struct update taking a field of a mut binding",
-      source: "fn f(mut x: P) { let y = P { a: S { v: 1 }, ..x }; }",
-      message:
-        "cannot move `x.b` out of `mut` binding `x`; moving a field out of a `mut` binding is not supported yet",
-      at: 25,
     },
     {
       use: "a whole referent passed to a call",

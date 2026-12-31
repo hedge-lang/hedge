@@ -96,10 +96,5 @@ export function moveRejection(
       typeName: bareTypeName(owner.name),
     });
   }
-  if (name === "" || !body.reassignable.has(place.local.index)) return none();
-  return some({
-    kind: "OwnCannotMoveOutOfMutBinding",
-    place: written(name, projections),
-    name,
-  });
+  return none();
 }

@@ -278,7 +278,10 @@ function declarationOrder(left: PlannedPart, right: PlannedPart): number {
 function releaseParts(
   ctx: JsimContext,
   binding: Binding,
-  parts: readonly PlannedPart[],
+  {
+    parts,
+    reassignable,
+  }: { parts: readonly PlannedPart[]; reassignable: boolean },
 ): JSIM.LetStatement[] {
   const ordered = [...parts].sort(declarationOrder);
   return ordered.flatMap((part): JSIM.LetStatement[] => {
@@ -289,9 +292,10 @@ function releaseParts(
     );
     const label = [binding.source, ...fields].join("_");
     const released = { value, abstract: part.abstract, label };
-    if (isSome(part.flag)) {
-      const key = partKey(binding.tokenId, part.path);
-      return guard(ctx, binding.tokenId, released, key);
+    let flagKey: string | undefined;
+    if (isSome(part.flag)) flagKey = partKey(binding.tokenId, part.path);
+    if (flagKey !== undefined || reassignable) {
+      return guard(ctx, binding.tokenId, released, flagKey);
     }
     const name = reserveLocalName(ctx, `dropShadow_${label}`);
     return [shadow(ctx, binding.tokenId, name, released)];
@@ -339,7 +343,7 @@ export function releaseStatements(
         partKey(binding.tokenId, []),
       );
     case "Parts":
-      return releaseParts(ctx, binding, release.parts);
+      return releaseParts(ctx, binding, release);
     default:
       return assertNever(release);
   }

@@ -63,7 +63,13 @@ type Release =
   /** Whether it is still held depends on which release is reached. */
   | ({ readonly kind: "FlaggedGuard" } & Flag)
   /** What is left of a value that has had places moved out of it. */
-  | { readonly kind: "Parts"; readonly parts: readonly PlannedPart[] };
+  | {
+      readonly kind: "Parts";
+      readonly parts: readonly PlannedPart[];
+      /** Whether a part may be assigned later, so that what it holds is read
+       * where it is released. */
+      readonly reassignable: boolean;
+    };
 
 export interface PlannedPart {
   readonly path: readonly Projection[];
@@ -387,7 +393,8 @@ function releaseOfLocal(
   }
   const parts = partsAt({ types, uses, moved }, [], type);
   if (parts.length === 0) return none();
-  return some({ kind: "Parts", parts });
+  const reassignable = body.reassignable.has(index);
+  return some({ kind: "Parts", parts, reassignable });
 }
 
 export interface DropContext {

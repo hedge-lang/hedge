@@ -4024,15 +4024,6 @@ describe("partial moves by destructuring a struct", (): void => {
     ]);
   });
 
-  it("rejects destructuring a field out of a `mut` binding", (): void => {
-    const result = compile(
-      chainProgram("", "let mut", "let Inner { x, .. } = o.i;"),
-    );
-    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot move `o.i.x` out of `mut` binding `o`; moving a field out of a `mut` binding is not supported yet",
-    ]);
-  });
-
   it("leaves the owner whole when a field pattern binds nothing", (): void => {
     const js = emittedJs(
       chainProgram("", "let", "let Inner { .. } = o.i; let t = o.c; print(0);"),
@@ -4080,21 +4071,6 @@ describe("partial moves by destructuring a struct", (): void => {
     `);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
       "use of partially moved value `p`: `p.a` was moved out",
-    ]);
-  });
-
-  it("rejects destructuring a non-Copy field out of a `mut` binding", (): void => {
-    const result = compile(`
-      struct Loud { id: i32 }
-      impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
-      struct Pair { a: Loud, b: Loud }
-      fn main() {
-        let mut p = Pair { a: Loud { id: 1 }, b: Loud { id: 2 } };
-        let Pair { a, .. } = p;
-      }
-    `);
-    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
     ]);
   });
 });

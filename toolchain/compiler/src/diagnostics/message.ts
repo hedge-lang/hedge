@@ -528,8 +528,6 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot move out of \`${kind.place}\`; borrow the element with \`&\` or destructure the array with a pattern`;
     case "OwnCannotMoveOutOfDropType":
       return `cannot move \`${kind.place}\` out of \`${kind.typeName}\` because it implements \`Drop\``;
-    case "OwnCannotMoveOutOfMutBinding":
-      return `cannot move \`${kind.place}\` out of \`mut\` binding \`${kind.name}\`; moving a field out of a \`mut\` binding is not supported yet`;
     case "OwnCannotMoveInGuard":
       return `cannot move \`${kind.name}\` in its match guard: the arm is not chosen yet`;
     case "SemMutBorrowInGuard":
