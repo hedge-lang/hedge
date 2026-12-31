@@ -1,0 +1,48 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+
+fn destructured() {
+  let p = Pair { a: loud(1), b: loud(2) };
+  let Pair { a, b } = p;
+  print(100); print(",");
+}
+
+fn match_arm() {
+  let p = Pair { a: loud(3), b: loud(4) };
+  match p { Pair { a, .. } => { print(200); print(","); } }
+  print(201); print(",");
+}
+
+fn whole_value() {
+  let p = loud(5);
+  match p { q => { print(300); print(","); } }
+  print(301); print(",");
+}
+
+fn if_let() {
+  let p = Pair { a: loud(6), b: loud(7) };
+  if let Pair { b, .. } = p { print(400); print(","); }
+  print(401); print(",");
+}
+
+fn guarded(c: bool) {
+  let p = Pair { a: loud(8), b: loud(9) };
+  match p { Pair { a, .. } if c => { print(500); print(","); }, _ => {} }
+  print(501); print(",");
+}
+
+fn main() {
+  destructured();
+  match_arm();
+  whole_value();
+  if_let();
+  guarded(true);
+  guarded(false);
+}
