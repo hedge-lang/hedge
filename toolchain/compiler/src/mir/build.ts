@@ -1204,27 +1204,49 @@ function lowerDiscarded(
     lowerAssign(builder, expression);
     return;
   }
-  if (expression.kind === "MatchExpression") {
-    lowerMatch(builder, none(), expression);
-    return;
-  }
-  if (expression.kind === "IfExpression") {
-    lowerIf(builder, none(), expression);
-    return;
-  }
-  if (expression.kind === "Block") {
-    lowerBlock(builder, none(), expression);
+  if (expression.type.kind === "UnitType" && lowerFlow(builder, expression)) {
     return;
   }
   if (!isPlaceExpression(builder, expression)) {
-    lowerOperand(builder, expression);
+    if (constant(builder, expression) !== undefined) return;
+    lowerInto(builder, unkept(builder, expression), expression);
     return;
   }
   // Naming a place on its own still takes its value.
   const place = lowerPlace(builder, expression);
   checkIndexes(builder, place, expression.tokenId);
   const operand = read(place, expression.type, expression.tokenId);
-  save(builder, operand, expression);
+  const taken = use(operand, false);
+  store(builder, unkept(builder, expression), expression.tokenId, taken);
+}
+
+/** Lowers a `match`, `if` or block that yields nothing, and says whether
+ * `expression` was one. */
+function lowerFlow(
+  builder: Builder,
+  expression: Semantics.Expression,
+): boolean {
+  if (expression.kind === "MatchExpression") {
+    lowerMatch(builder, none(), expression);
+    return true;
+  }
+  if (expression.kind === "IfExpression") {
+    lowerIf(builder, none(), expression);
+    return true;
+  }
+  if (expression.kind === "Block") {
+    lowerBlock(builder, none(), expression);
+    return true;
+  }
+  return false;
+}
+
+/** A result nothing keeps lives in a temporary until its statement ends. */
+function unkept(builder: Builder, expression: Semantics.Expression): Place {
+  const temporary = localPlace(declareTemporary(builder, expression.type));
+  declaredBy(builder, temporary, expression.tokenId);
+  builder.discarded.add(temporary.local.index);
+  return temporary;
 }
 
 /** A `let` with no value declares its binding, to be assigned later. */
@@ -1375,6 +1397,7 @@ function lowerFunction(
     aliases: new Map(),
     choices: new Map(),
     reassignable: new Set(),
+    discarded: new Set(),
     blocks: [],
     labels: new Map(),
     labelCount: 0,
@@ -1394,6 +1417,7 @@ function lowerFunction(
     locals: builder.locals,
     parameterCount: fn.signature.params.length,
     reassignable: builder.reassignable,
+    discarded: builder.discarded,
     blocks: finishBlocks(builder, fn.body.tokenId),
   };
 }

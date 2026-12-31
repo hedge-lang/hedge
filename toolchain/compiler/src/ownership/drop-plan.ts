@@ -379,14 +379,15 @@ export interface DropContext {
 }
 
 /**
- * An unnamed local holds a parameter that was destructured, or what a pattern
- * left behind. Any other is a temporary, which is not planned here.
+ * An unnamed local holds a parameter that was destructured, what a pattern
+ * left behind, or a discarded result. Any other is a temporary, which is not
+ * planned here.
  */
 function isPlanned(body: Body, index: number, release: Release): boolean {
   const name = body.locals[index]?.name;
   if (name !== undefined && isSome(name)) return true;
   if (index > 0 && index <= body.parameterCount) return true;
-  return release.kind === "Parts";
+  return body.discarded.has(index) || release.kind === "Parts";
 }
 
 /** Every planned local of a program, by where it is declared. */

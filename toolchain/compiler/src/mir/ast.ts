@@ -278,6 +278,8 @@ export interface Body {
   readonly parameterCount: number;
   /** The positions of the locals that a `mut` binding names. */
   readonly reassignable: ReadonlySet<number>;
+  /** The positions of the temporaries holding a result nothing keeps. */
+  readonly discarded: ReadonlySet<number>;
   readonly blocks: readonly BasicBlock[];
 }
 

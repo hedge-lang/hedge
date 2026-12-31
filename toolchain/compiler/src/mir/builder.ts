@@ -85,6 +85,7 @@ export interface Builder {
   readonly locals: Local[];
   /** The positions of the locals of `mut` bindings. */
   readonly reassignable: Set<number>;
+  readonly discarded: Set<number>;
   /** Keyed by the `tokenId` of the identifier that declared the binding. */
   readonly localsByBinding: Map<number, LocalId>;
   /** Names a guard reads where they were matched, before they are bound. */

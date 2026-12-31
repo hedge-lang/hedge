@@ -77,6 +77,22 @@ function shadow(
   return declareRelease(ctx, tokenId, name, { value: held, dispose: true });
 }
 
+/** A result nothing keeps, in a block of its own so that it is released where
+ * its statement ends. */
+export function discardRelease(
+  ctx: JsimContext,
+  tokenId: number,
+  value: JSIM.Expression,
+): JSIM.Statement {
+  const planned = ctx.drops.locals.get(tokenId);
+  if (planned === undefined) return value;
+  const { abstract } = planned;
+  const name = reserveLocalName(ctx, "discarded");
+  const released = { value, abstract, label: name };
+  const declaration = shadow(ctx, tokenId, name, released);
+  return { kind: "BlockStatement", body: [declaration] };
+}
+
 /** The name of a flag already declared, which its clears all follow. */
 export function knownFlagName(ctx: JsimContext, key: string): string {
   const name = ctx.flagNames.at(-1)?.get(key);

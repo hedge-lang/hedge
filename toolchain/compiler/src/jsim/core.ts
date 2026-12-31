@@ -100,6 +100,7 @@ import {
   patternTakes,
   releasedByDeclaration,
   releaseStatements,
+  discardRelease,
   replacement,
 } from "./drops.js";
 import { deferClears } from "./clears.js";
@@ -359,6 +360,11 @@ export function parseStatement(
       ];
     }
     case "ExpressionStatement":
+      if (ctx.drops.locals.has(statement.expression.tokenId)) {
+        const { expression } = statement;
+        const value = parseExpression(ctx, expression);
+        return [discardRelease(ctx, expression.tokenId, value)];
+      }
       if (statement.expression.kind === "Block") {
         return [jsimBlockStatement(ctx, statement.expression)];
       }
