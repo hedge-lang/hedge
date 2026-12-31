@@ -179,3 +179,65 @@ describe("drop determinism and RAII spec", (): void => {
     },
   );
 });
+
+describe("releasing values when an operation throws", (): void => {
+  // `tick(n)` indexes out of bounds at the chosen step.
+  const program = (failAt: number, c: boolean): string => `
+    struct Loud { id: i32 }
+    impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
+    struct Pair { a: Loud, b: Loud }
+    struct Holder { v: Loud, n: i32 }
+
+    fn boom() -> i32 { let a = [0]; let i: usize = 9; a[i] }
+    fn tick(step: i32) -> i32 { if step == ${String(failAt)} { boom() } else { step } }
+    fn loud(id: i32) -> Loud { Loud { id: id } }
+    fn make(id: i32, n: i32) -> Loud { loud(id) }
+    fn eat(x: Loud, n: i32) {}
+    fn take(x: Loud) {}
+
+    fn run(c: bool) {
+      let a = loud(1);
+      tick(1);
+      let mut b = loud(2);
+      eat(a, tick(2));
+      b = make(3, tick(3));
+      let p = Pair { a: loud(4), b: loud(5) };
+      tick(4);
+      if c { take(p.a); }
+      tick(5);
+      let h = Holder { v: b, n: tick(6) };
+      tick(7);
+      let q = loud(6);
+      match q { r => { tick(8); } }
+      tick(9);
+    }
+
+    fn main() { run(${String(c)}); }
+  `;
+
+  it.each([
+    { failAt: 1, moved: "1", kept: "1" },
+    { failAt: 2, moved: "21", kept: "21" },
+    { failAt: 3, moved: "12", kept: "12" },
+    { failAt: 4, moved: "12543", kept: "12543" },
+    { failAt: 5, moved: "12453", kept: "12543" },
+    { failAt: 6, moved: "12453", kept: "12543" },
+    { failAt: 7, moved: "12435", kept: "12354" },
+    { failAt: 8, moved: "124635", kept: "126354" },
+    { failAt: 9, moved: "124635", kept: "126354" },
+    { failAt: 0, moved: "124635", kept: "126354" },
+  ])(
+    "releases each value once, in order, when step $failAt throws",
+    ({ failAt, moved, kept }) => {
+      const exitCode = failAt === 0 ? 0 : 1;
+
+      const whenMoved = executeHedgeCode(program(failAt, true));
+      const whenKept = executeHedgeCode(program(failAt, false));
+
+      expect(whenMoved?.stdout.join("")).toBe(moved);
+      expect(whenKept?.stdout.join("")).toBe(kept);
+      expect(whenMoved?.exitCode).toBe(exitCode);
+      expect(whenKept?.exitCode).toBe(exitCode);
+    },
+  );
+});
