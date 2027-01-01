@@ -4104,6 +4104,50 @@ describe("releasing a value when a later operand throws", (): void => {
     expect(outputBeforeThrow(js)).toEqual(["1"]);
   });
 
+  const reassigning = `
+    struct Pair { a: Loud, b: Loud }
+    fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+    impl Loud { fn take(self, n: i32) {} }
+    impl Add for Loud { type Output = Loud; fn add(self, o: Loud) -> Loud { self } }
+  `;
+
+  it.each([
+    {
+      shape: "an argument assigns the binding",
+      body: "let mut x = loud(1); eat(x, { x = loud(2); at(5) });",
+      released: ["1", "2"],
+    },
+    {
+      shape: "an argument assigns the struct of a field",
+      body: "let mut p = pair(1, 2); eat(p.a, { p = pair(3, 4); at(5) });",
+      released: ["2", "1", "4", "3"],
+    },
+    {
+      shape: "a method argument refills the receiver",
+      body: "let mut p = pair(1, 2); p.a.take({ p.a = loud(3); at(5) });",
+      released: ["1", "2", "3"],
+    },
+    {
+      shape: "a right operand assigns the binding",
+      body: "let mut x = loud(1); let y = x + { x = loud(2); at(5); loud(3) };",
+      released: ["1", "2"],
+    },
+    {
+      shape: "an update base assigns the struct",
+      body: "let mut p = pair(1, 2); let q = Pair { a: p.a, ..{ p = pair(3, 4); at(5); pair(5, 6) } };",
+      released: ["2", "1", "4", "3"],
+    },
+  ])(
+    "releases a moved value once when $shape and then throws",
+    ({ body, released }) => {
+      const js = emittedJs(`${prelude} ${reassigning}
+        fn main() { ${body} }
+      `);
+
+      expect(outputBeforeThrow(js)).toEqual(released);
+    },
+  );
+
   it("releases two values handed over together", (): void => {
     const js = emittedJs(`${prelude}
       fn main() { let x = loud(1); let y = loud(2); two(x, y, at(5)); }
@@ -5872,4 +5916,91 @@ describe("assigning through a rest binding of a &mut array", (): void => {
     `);
     expect(runEmittedJs(js)).toEqual(["7", "3"]);
   });
+});
+
+/** Moves a throw to each point of a program in turn: however far it gets, every
+ * value it made is released exactly once. */
+describe("releasing values however far a program gets", (): void => {
+  const prelude = `struct L { id: i32 } impl Drop for L { fn drop(&mut self) { print(-self.id); } }
+struct P { a: L, b: L }
+impl Add for L { type Output = L; fn add(self, o: L) -> L { self } }
+impl AddAssign for L { fn add_assign(&mut self, o: L) {} }
+impl L { fn eat(self, n: i32) {} fn peek(&self, x: L) {} }
+fn l(id: i32) -> L { print(id); L { id: id } }
+fn p(x: i32, y: i32) -> P { P { a: l(x), b: l(y) } }
+fn two(x: L, n: i32) {} fn both(x: L, y: L) {} fn yes(x: L) -> bool { true }
+fn boom() -> i32 { let x = [1]; let i: usize = 5; x[i] }
+`;
+
+  const scenarios: readonly (readonly [string, string])[] = [
+    [
+      "plain",
+      `let x = l(1); k(); let y = l(2); k(); two(x, k()); k(); two(l(3), k()); k(); both(l(4), { k(); l(5) }); k();`,
+    ],
+    [
+      "assign",
+      `let mut x = l(1); k(); x = { k(); l(2) }; k(); let mut q = p(3, 4); k(); q.a = { k(); l(5) }; k(); two(q.b, k()); k(); q.b = l(6); k();`,
+    ],
+    [
+      "move field",
+      `let mut q = p(1, 2); k(); two(q.a, k()); k(); q.a = l(3); k(); let z = q.b; k();`,
+    ],
+    [
+      "literal",
+      `let mut q = p(1, 2); k(); let r = P { a: q.a, b: { k(); l(3) } }; k(); let s = P { a: { k(); l(4) }, ..r }; k();`,
+    ],
+    [
+      "operators",
+      `let mut x = l(1); k(); let y = x + { k(); l(2) }; k(); let mut z = l(3); z += { k(); l(4) }; k(); l(5).peek({ k(); l(6) }); k(); l(7).eat(k()); k();`,
+    ],
+    [
+      "arrays",
+      `let mut v = [l(1), { k(); l(2) }, { k(); l(3) }]; k(); v[0] = { k(); l(4) }; k(); let [h, ..t] = v; k(); two(h, k()); k();`,
+    ],
+    [
+      "control",
+      `let q = p(1, 2); k(); match q { P { a, .. } if { k(); false } => two(a, 0), P { b, .. } => two(b, k()) } k(); let r = p(3, 4); let c = true; let w = c && yes(r.a); k(); if c { let _ = r.b; k(); }`,
+    ],
+    [
+      "reassign arg",
+      `let mut q = p(1, 2); k(); two(q.a, { q = p(3, 4); k() }); k(); let mut x = l(5); two(x, { x = l(6); k() }); k();`,
+    ],
+    [
+      "reassign operand",
+      `let mut x = l(1); k(); let y = x + { x = l(2); k(); l(3) }; k(); let mut q = p(4, 5); q.a.eat({ q.a = l(6); k() }); k();`,
+    ],
+    [
+      "reassign base",
+      `let mut q = p(1, 2); k(); let r = P { a: q.a, ..{ q = p(3, 4); k(); p(5, 6) } }; k();`,
+    ],
+  ];
+
+  /** `body` with its calls to `k` numbered, the `at`th of which throws. */
+  function throwingAt(body: string, at: number): string {
+    let next = 0;
+    const numbered = body.replace(/k\(\)/g, () => `k(${String(++next)})`);
+    return `${prelude}
+      fn k(n: i32) -> i32 { if n == ${String(at)} { boom() } else { n } }
+      fn main() { ${numbered} }`;
+  }
+
+  it.each(scenarios)(
+    "releases each value once in the %s program",
+    (_, body) => {
+      const points = body.split("k()").length - 1;
+      for (let at = 1; at <= points; at++) {
+        // A program prints an id as it makes each value, and the same id negated
+        // as it releases it.
+        const js = emittedJs(throwingAt(body, at));
+        const printed = outputBeforeThrow(js).map(Number);
+        const made = printed.filter((id) => id > 0);
+        const released = printed.filter((id) => id < 0).map((id) => -id);
+
+        expect(made.length).toBeGreaterThan(0);
+        expect(released.sort(), `throw at point ${String(at)}`).toEqual(
+          made.sort(),
+        );
+      }
+    },
+  );
 });

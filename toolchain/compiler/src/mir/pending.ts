@@ -60,9 +60,10 @@ function literalParts(
   return undefined;
 }
 
-/** Notes which of a call's or literal's operands are new values that a later
- * one could throw past. A named binding has its flag for that. `borrowed` is an
- * operand that is not handed over. */
+/** Notes which of a call's or literal's operands a later one could throw past
+ * with nothing else owning them: new values, and moves from a place that a later
+ * one assigns over. A named binding otherwise has its flag for that. `borrowed`
+ * is an operand that is not handed over. */
 export function notePending(
   builder: Builder,
   key: number,
@@ -74,7 +75,14 @@ export function notePending(
     .lastIndexOf(true);
   const held = operands.flatMap((each, index) => {
     if (index >= passAt || index === borrowed) return [];
-    if (!builder.needsDrop(each.type) || !isNewValue(builder, each)) return [];
+    if (!builder.needsDrop(each.type)) return [];
+    // Only a place needs to know what is assigned later.
+    if (
+      !isNewValue(builder, each) &&
+      !isReplaced(builder, each, assignedIn(builder, operands.slice(index + 1)))
+    ) {
+      return [];
+    }
     return [{ index, type: each.type }];
   });
   if (held.length > 0) builder.pending.set(key, { held, passAt });
@@ -136,6 +144,29 @@ function replaces(assigned: Path, moved: Path): boolean {
   return assigned.steps.every((step, at) => step === moved.steps[at]);
 }
 
+/** The places that `expressions` assign to. */
+function assignedIn(
+  builder: Builder,
+  expressions: readonly Semantics.Expression[],
+): readonly Path[] {
+  return expressions.flatMap(within).flatMap((each) => {
+    if (each.kind !== "AssignExpression") return [];
+    const path = pathOf(builder, each.lhs);
+    return path === undefined ? [] : [path];
+  });
+}
+
+/** Whether `expression` is a place that one of `assigned` replaces. */
+function isReplaced(
+  builder: Builder,
+  expression: Semantics.Expression,
+  assigned: readonly Path[],
+): boolean {
+  const moved = pathOf(builder, expression);
+  if (moved === undefined) return false;
+  return assigned.some((place) => replaces(place, moved));
+}
+
 /** Notes what is moved in `operand` from a place that `later` assigns over,
  * which has to be given up before the assignment runs. */
 export function noteReassigned(
@@ -143,16 +174,10 @@ export function noteReassigned(
   operand: Semantics.Expression,
   later: readonly Semantics.Expression[],
 ): void {
-  const assigned = later.flatMap(within).flatMap((each) => {
-    if (each.kind !== "AssignExpression") return [];
-    const path = pathOf(builder, each.lhs);
-    return path === undefined ? [] : [path];
-  });
+  const assigned = assignedIn(builder, later);
   if (assigned.length === 0) return;
   for (const each of within(operand)) {
-    const moved = pathOf(builder, each);
-    if (moved === undefined) continue;
-    if (assigned.some((place) => replaces(place, moved))) {
+    if (isReplaced(builder, each, assigned)) {
       builder.handedAtOnce.add(each.tokenId);
     }
   }
