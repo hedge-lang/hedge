@@ -26,6 +26,9 @@ export interface ScopeFrame {
    * local declared outside it, and a method, emitted at module scope, cannot
    * reach a local `fn` there either. */
   readonly kind: "block" | "fn" | "method";
+  /** Stands in for a block the analyzer has not walked yet, so it holds none
+   * of the bindings that could shadow a const. */
+  readonly provisional: boolean;
 }
 
 /** Who may name a declaration: its written visibility and where it sits. */

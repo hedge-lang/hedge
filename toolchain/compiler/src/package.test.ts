@@ -1486,6 +1486,42 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    {
+      reads: "a parameter",
+      source: "fn f(N: usize) { BODY } fn main() {}",
+      message:
+        "const `M`'s initializer must be a compile-time constant expression",
+      init: "N",
+    },
+    {
+      reads: "an outer local",
+      source: "fn main() { let N = 5; { BODY } }",
+      message:
+        "const `M`'s initializer must be a compile-time constant expression",
+      init: "N",
+    },
+    {
+      reads: "itself",
+      source: "fn main() { BODY }",
+      message: "const `M` cannot be defined in terms of itself",
+      init: "M",
+    },
+  ])(
+    "reports once a block const that reads $reads and is an array length in its block",
+    ({ source, message, init }): void => {
+      const body = `const M: usize = ${init}; struct P {} impl P { fn g(a: [i32; M]) {} }`;
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; ${source.replace("BODY", body)}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([["main.hedge", message]]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

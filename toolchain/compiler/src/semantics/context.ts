@@ -39,6 +39,7 @@ export function newScopeFrame(kind: ScopeFrame["kind"] = "block"): ScopeFrame {
     enums: new Map(),
     traits: new Map(),
     kind,
+    provisional: false,
   };
 }
 
@@ -467,7 +468,7 @@ export function constFrames(
       ([name, decl]) => ctx.frames[0]?.constDecls.get(name) !== decl,
     );
     if (own.length === 0) return [];
-    const frame = newScopeFrame();
+    const frame = { ...newScopeFrame(), provisional: true };
     for (const [name, decl] of own) frame.constDecls.set(name, decl);
     return [frame];
   });

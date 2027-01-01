@@ -106,6 +106,7 @@ function moduleScope(
       enums: new Map(frame.enums),
       traits: new Map(frame.traits),
       kind: frame.kind,
+      provisional: frame.provisional,
     },
     methodIndex: new Map(outer.methodIndex),
     assocConstIndex: new Map(

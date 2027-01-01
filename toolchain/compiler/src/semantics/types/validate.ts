@@ -25,6 +25,7 @@ import type {
   ConstEntry,
   SelfArgMethod,
   SelfContext,
+  ScopeFrame,
 } from "../model.js";
 import { INT_BOUNDS, constValueToLiteralExpression } from "../literals.js";
 import {
@@ -799,9 +800,10 @@ export function resolveConstRef(
   const [name] = segments;
   if (absolute || name === undefined) return { kind: "NotFoldable", tokenId };
   if (segments.length > 1) return resolveModuleConstRef(ctx, segments, tokenId);
-  const decl = ctx.frames[findConstFrameIndex(ctx, name)]?.constDecls.get(name);
+  const frame = ctx.frames[findConstFrameIndex(ctx, name)];
+  const decl = frame?.constDecls.get(name);
   if (decl !== undefined && ctx.constResolving.has(decl)) {
-    return rejectConstCycle(ctx, name, tokenId);
+    return rejectConstCycle(ctx, { name, tokenId, frame });
   }
   const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
   if (resolvesToConst(ctx, name)) {
@@ -822,12 +824,20 @@ export function resolveConstRef(
   return { kind: "Undeclared", tokenId, name };
 }
 
+/** A reference to a const still being folded. One of a block not walked yet
+ * is left to that walk to report, as `resolveConstDecl` leaves the rest. */
 function rejectConstCycle(
   ctx: AnalysisContext,
-  name: string,
-  tokenId: number,
+  reference: {
+    readonly name: string;
+    readonly tokenId: number;
+    readonly frame: ScopeFrame | undefined;
+  },
 ): ConstFoldOutcome {
-  emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
+  const { name, tokenId, frame } = reference;
+  if (frame?.provisional !== true) {
+    emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
+  }
   return { kind: "AlreadyDiagnosed", tokenId };
 }
 
@@ -851,7 +861,7 @@ function resolveModuleConstRef(
   const { module, name } = target.value;
   const decl = module.scope.frame.constDecls.get(name);
   if (decl !== undefined && ctx.constResolving.has(decl)) {
-    return rejectConstCycle(ctx, name, tokenId);
+    return rejectConstCycle(ctx, { name, tokenId, frame: module.scope.frame });
   }
   const entry = withinModule(ctx, module.scope, () =>
     resolveConstDecl(ctx, name),
@@ -930,7 +940,8 @@ export function acceptConstFold(
  * `ctx.constResolving` guarding against cycles. Emits exactly one diagnostic
  * for a genuinely broken const, at the point the problem actually is;
  * anything that transitively depends on a broken const inherits
- * `value: none()` silently (no cascade).
+ * `value: none()` silently (no cascade). A block's const read before its block
+ * is walked is neither memoized nor reported.
  */
 export function resolveConstDecl(
   ctx: AnalysisContext,
@@ -956,30 +967,65 @@ export function resolveConstDecl(
   const inner = ctx.frames.splice(frameIndex + 1);
   // The type can name the const too, as an array length.
   ctx.constResolving.add(decl);
+  // An early read of a block's const cannot see what shadows the names in it,
+  // so nothing it finds is reported or kept: walking the block folds it again.
+  const provisional = ctx.frames[frameIndex]?.provisional === true;
+  const entry = provisional
+    ? foldProvisionally(ctx, decl)
+    : foldDeclaredConst(ctx, name, decl);
+  ctx.constResolving.delete(decl);
+  ctx.frames.push(...inner);
+  if (!provisional) ctx.constEntries.set(decl, entry);
+  return entry;
+}
+
+function foldDeclaredConst(
+  ctx: AnalysisContext,
+  name: string,
+  decl: Parser.ConstDecl,
+): ConstEntry {
   // A local const is its own item, not a closure - it doesn't inherit an
   // enclosing function's generics any more than a nested fn/struct/enum
   // does (see genericParamStack's own doc comment).
   pushGenericParams(ctx, []);
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
   popGenericParams(ctx);
-  const width = foldWidthOf(declaredType);
-  const outcome = foldConstExpression(decl.value, width, (path, refTokenId) =>
-    resolveConstRef(ctx, path, refTokenId),
-  );
-  ctx.constResolving.delete(decl);
-
   const value = acceptConstFold(
     ctx,
     name,
     declaredType,
-    outcome,
+    foldInitializer(ctx, decl, declaredType),
     decl.value.tokenId,
   );
-  ctx.frames.push(...inner);
+  return { declaredType, value };
+}
 
-  const entry: ConstEntry = { declaredType, value };
-  ctx.constEntries.set(decl, entry);
-  return entry;
+/** `foldDeclaredConst` without a word about what is wrong. */
+function foldProvisionally(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+): ConstEntry {
+  const declaredType = resolveSignatureType(ctx, decl.type, decl.type.tokenId);
+  const outcome = foldInitializer(ctx, decl, declaredType);
+  if (
+    outcome.kind !== "Ok" ||
+    !valueMatchesDeclaredType(outcome.value, declaredType)
+  ) {
+    return { declaredType, value: none() };
+  }
+  return { declaredType, value: some(outcome.value) };
+}
+
+function foldInitializer(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+  declaredType: Semantics.Type,
+): ConstFoldOutcome {
+  return foldConstExpression(
+    decl.value,
+    foldWidthOf(declaredType),
+    (path, refTokenId) => resolveConstRef(ctx, path, refTokenId),
+  );
 }
 
 /**
