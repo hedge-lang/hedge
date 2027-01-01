@@ -1412,6 +1412,21 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([{ operand: "*self::R" }, { operand: "*package::R" }])(
+    "borrows through a dereferenced static reached by a module path ($operand)",
+    ({ operand }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: i32 = 1; static R: &'static i32 = &N;
+            fn main() { let r = &${operand}; print(*r); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

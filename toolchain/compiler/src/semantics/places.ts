@@ -12,7 +12,8 @@ import type * as Semantics from "./ast.js";
  * A borrow's operand is a legal place when it is a projection chain - any
  * combination of `FieldAccessExpression`/`IndexExpression`/
  * `DereferenceExpression` - grounded at its root in a bare local binding or
- * parameter name (a single-segment, non-absolute `PathExpression`). This
+ * parameter name (a single-segment, non-absolute `PathExpression`), or in a
+ * const or static reached by a module path. This
  * widens the original bare-local-only restriction on a borrow's operand;
  * `resolveBorrowBases` in `ownership/borrowck.ts` and the place model in
  * `ownership/place.ts` widen in lockstep to resolve the same root to a `BindingId` and walk the same
@@ -22,16 +23,22 @@ import type * as Semantics from "./ast.js";
  * existed to prevent.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
-function isBorrowablePlace(expr: Parser.Expression): boolean {
+function isBorrowablePlace(
+  ctx: AnalysisContext,
+  expr: Parser.Expression,
+): boolean {
   switch (expr.kind) {
     case "PathExpression":
-      return expr.path.segments.length === 1 && !expr.path.absolute;
+      return (
+        bareName(expr.path) !== undefined ||
+        isSome(constOrStaticRoot(ctx, expr))
+      );
     case "FieldAccessExpression":
-      return isBorrowablePlace(expr.object);
+      return isBorrowablePlace(ctx, expr.object);
     case "IndexExpression":
-      return isBorrowablePlace(expr.object);
+      return isBorrowablePlace(ctx, expr.object);
     case "DereferenceExpression":
-      return isBorrowablePlace(expr.operand);
+      return isBorrowablePlace(ctx, expr.operand);
     case "StringLiteral":
     case "IntLiteral":
     case "FloatLiteral":
@@ -154,8 +161,7 @@ export function checkIsBorrowable(
   analyzed: Semantics.Expression,
   tokenId: number,
 ): boolean {
-  if (isBorrowablePlace(operand)) return true;
-  if (isSome(constOrStaticRoot(ctx, operand))) return true;
+  if (isBorrowablePlace(ctx, operand)) return true;
   if (!wasReported(analyzed)) {
     emitError(ctx, { kind: "SemNotABorrowablePlace" }, tokenId);
   }
@@ -356,10 +362,11 @@ export function checkMutBorrowInGuard(
   emitError(ctx, { kind: "SemMutBorrowInGuard", name: name.value }, tokenId);
 }
 
-/** `=`/`op=` both require the same syntactic shape on the left - a bare
- * local/parameter, or a field/index/dereference projection of one - as a
- * `&mut` borrow does (`isBorrowablePlace`), since either one ultimately
- * needs a real assignable JS reference to lower to. Checked on the raw
+/** `=`/`op=` both require the same syntactic shape on the left as a borrow
+ * does (`isBorrowablePlace`), since either one ultimately needs a real
+ * assignable JS reference to lower to. A const or static, or a field or
+ * element of one, is never assignable; a dereference of one is left to the
+ * reference's own mutability. Checked on the raw
  * parser node, before mutability/operand validation, so a non-place LHS
  * (`(x + 1) = 2`) gets exactly this one diagnostic instead of a
  * nonsensical follow-on type/trait mismatch. */
@@ -373,7 +380,7 @@ export function checkIsAssignablePlace(
     emitError(ctx, { kind: "SemCannotAssignToImmutableBinding" }, tokenId);
     return false;
   }
-  if (isBorrowablePlace(rawLhs)) return true;
+  if (isBorrowablePlace(ctx, rawLhs)) return true;
   if (!wasReported(lhs)) {
     emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
   }
