@@ -887,6 +887,50 @@ describe("a path into another module", (): void => {
   const concrete =
     "struct M {} impl Neg for M { type Output = M; fn neg(self) -> M { M {} } } ";
 
+  const negBlanket =
+    "impl<T: Neg> Add for T { type Output = T; fn add(self, o: T) -> T { self } }";
+  const boolAdd =
+    "impl Add for bool { type Output = bool; fn add(self, o: bool) -> bool { self } }";
+  const boolNeg =
+    "impl Neg for bool { type Output = bool; fn neg(self) -> bool { self } }";
+
+  it.each([
+    {
+      split: "both concrete impls in another module",
+      a: negBlanket,
+      b: boolAdd + boolNeg,
+      c: "",
+    },
+    {
+      split: "the bound met in another module",
+      a: negBlanket + boolAdd,
+      b: boolNeg,
+      c: "",
+    },
+    {
+      split: "each impl in its own module",
+      a: negBlanket,
+      b: boolAdd,
+      c: boolNeg,
+    },
+  ])(
+    "rejects a bounded blanket impl that conflicts, with $split",
+    ({ a, b, c }): void => {
+      const result = compilePackage([
+        { path: "a.hedge", source: a },
+        { path: "b.hedge", source: b },
+        { path: "c.hedge", source: c },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "a.hedge",
+          "conflicting implementations of trait `Add` for type `bool`",
+        ],
+      ]);
+    },
+  );
+
   it.each([
     { holder: "main.hedge", main: blanket, utils: concrete },
     { holder: "utils.hedge", main: concrete, utils: blanket },

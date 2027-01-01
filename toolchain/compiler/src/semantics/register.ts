@@ -866,9 +866,9 @@ function overlapDependsOnBlanketBounds(
 }
 
 /** Reports each deferred bounded-blanket overlap whose concrete side
- * satisfies the blanket's bounds, once every impl is registered. */
-function reportPendingBlanketOverlaps(ctx: AnalysisContext): void {
-  // Taken, so that a later module does not report them again.
+ * satisfies the blanket's bounds, going by the impls now registered. */
+export function reportPendingBlanketOverlaps(ctx: AnalysisContext): void {
+  // Taken, so that no later call reports them again.
   for (const { incoming, existing } of ctx.pendingBlanketOverlaps.splice(0)) {
     const blanket = incoming.isBlanket ? incoming : existing;
     const concrete = incoming.isBlanket ? existing : incoming;
@@ -944,7 +944,6 @@ export function registerImpls(
       concreteImpls.push({ impl: incoming, decl: item });
     }
   }
-  reportPendingBlanketOverlaps(ctx);
   checkSupertraitCompleteness(ctx, concreteImpls);
 }
 

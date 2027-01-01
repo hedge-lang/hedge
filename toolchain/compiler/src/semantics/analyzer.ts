@@ -7,6 +7,7 @@ import {
   registerConstsAndStatics,
   registerImpls,
   reportForeignOverlaps,
+  reportPendingBlanketOverlaps,
   registerTraits,
 } from "./register.js";
 import type {
@@ -84,6 +85,7 @@ interface ModuleScope {
   readonly methodIndex: AnalysisContext["methodIndex"];
   readonly assocConstIndex: AnalysisContext["assocConstIndex"];
   readonly implRegistry: AnalysisContext["implRegistry"];
+  readonly pendingBlanketOverlaps: AnalysisContext["pendingBlanketOverlaps"];
   readonly facts: AnalysisContext["facts"];
   readonly diagnostics: Diagnostic[];
 }
@@ -96,6 +98,7 @@ function enterModule(ctx: AnalysisContext, scope: ModuleScope): void {
   ctx.assocConstIndex = scope.assocConstIndex;
   ctx.diagnostics = scope.diagnostics;
   ctx.implRegistry = scope.implRegistry;
+  ctx.pendingBlanketOverlaps = scope.pendingBlanketOverlaps;
   ctx.facts = scope.facts;
 }
 
@@ -129,6 +132,7 @@ function moduleScope(
       ]),
     ),
     implRegistry: [...outer.implRegistry],
+    pendingBlanketOverlaps: [],
     facts: copyFacts(outer.facts),
     diagnostics: [],
   };
@@ -211,17 +215,22 @@ function declaredBy(scope: ModuleScope, shared: ModuleScope): OwnIdentities {
   };
 }
 
-/** An overlap between two modules is reported once: at the blanket impl if
- * only one of the two is, and at the later module's otherwise. */
-function reportOverlapsAcross(
+/** Decides what each module's own registration could not: overlaps that turn
+ * on a blanket impl's bounds, which any module's impls may meet, and overlaps
+ * between modules. One between modules is reported once, at the blanket impl
+ * if only one of the two is, and at the later module's otherwise. */
+function reportPackageOverlaps(
   ctx: AnalysisContext,
   written: readonly {
     readonly scope: ModuleScope;
     readonly impls: AnalysisContext["implRegistry"];
   }[],
+  everyImpl: AnalysisContext["implRegistry"],
 ): void {
   for (const [at, { scope, impls }] of written.entries()) {
     enterModule(ctx, scope);
+    ctx.implRegistry = everyImpl;
+    reportPendingBlanketOverlaps(ctx);
     for (const impl of impls) {
       const others = written.flatMap((other, otherAt) =>
         other.impls.filter((theirs) => {
@@ -262,7 +271,11 @@ function shareImpls(
       if (other !== scope) other.implRegistry.push(...offered);
     }
   }
-  reportOverlapsAcross(ctx, written);
+  const everyImpl = [
+    ...shared.implRegistry,
+    ...written.flatMap(({ impls }) => impls),
+  ];
+  reportPackageOverlaps(ctx, written, everyImpl);
 }
 
 function isMemberVisible(
@@ -485,6 +498,7 @@ export function analyzeModules<
     methodIndex: ctx.methodIndex,
     assocConstIndex: ctx.assocConstIndex,
     implRegistry: ctx.implRegistry,
+    pendingBlanketOverlaps: ctx.pendingBlanketOverlaps,
     facts: ctx.facts,
     diagnostics: ctx.diagnostics,
   };

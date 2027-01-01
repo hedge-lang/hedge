@@ -113,8 +113,8 @@ export interface AnalysisContext {
    */
   implRegistry: RegisteredImpl[];
   /** Structural overlaps between a bounded blanket impl and a concrete one,
-   * decided only after every impl is registered. */
-  readonly pendingBlanketOverlaps: PendingBlanketOverlap[];
+   * decided only once every module's impls are registered. */
+  pendingBlanketOverlaps: PendingBlanketOverlap[];
   /** Every trait's own supertraits and required methods, keyed by trait
    * name - flat and program-wide for the same reason `implRegistry` is:
    * these are facts about the trait itself, not about where it happens to
