@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { build } from "./build.js";
@@ -20,6 +20,33 @@ async function writeSource(name: string, source: string): Promise<string> {
   await writeFile(file, source, "utf8");
   return file;
 }
+
+/** Writes `files`, named from the package root, into the temporary package. */
+async function writePackage(
+  files: Readonly<Record<string, string>>,
+): Promise<string> {
+  for (const [name, source] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, name)), { recursive: true });
+    await writeFile(join(dir, name), source, "utf8");
+  }
+  return dir;
+}
+
+describe("building a package", (): void => {
+  it("compiles a package of only src/main.hedge into dist/", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": `pub fn answer() -> i32 { 42 } fn main() { print(answer()); }`,
+    });
+
+    const exitCode = await build(root);
+
+    expect(exitCode).toBe(0);
+    const js = await readFile(join(root, "dist/main.js"), "utf8");
+    expect(js).toContain("function main()");
+    const typedef = await readFile(join(root, "dist/main.d.ts"), "utf8");
+    expect(typedef).toContain("answer");
+  });
+});
 
 describe("build", (): void => {
   it("compiles a file to JS with no options", async (): Promise<void> => {
