@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { messageOf } from "./diagnostics/index.js";
+import { isSome } from "./option.js";
+import { compilePackage, type PackageResult } from "./package.js";
+
+const root = { path: "main.hedge", source: "fn main() {}" };
+
+/** Every message the package drew, each with the path of its file. */
+function reported(result: PackageResult): string[][] {
+  return result.files.flatMap(({ path, diagnostics }) =>
+    diagnostics.map((each) => [path, messageOf(each)]),
+  );
+}
+
+describe("compiling the modules of a package", (): void => {
+  it.each([
+    { item: "a function", source: "fn helper() {}" },
+    { item: "a struct", source: "struct Helper { n: i32 }" },
+    { item: "a trait", source: "trait Helper { fn help(&self); }" },
+  ])("lets two modules each declare $item of one name", ({ source }) => {
+    const result = compilePackage([
+      root,
+      { path: "a.hedge", source },
+      { path: "b.hedge", source },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("rejects a bare call to another module's function", (): void => {
+    const result = compilePackage([
+      { path: "main.hedge", source: "fn main() { helper(); }" },
+      { path: "utils.hedge", source: "fn helper() {}" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", 'Cannot find name "helper" in this scope.'],
+    ]);
+  });
+
+  it("reports the errors of every module when one cannot be parsed", (): void => {
+    const result = compilePackage([
+      { path: "broken.hedge", source: "fn broken( {" },
+      { path: "main.hedge", source: "fn main() { missing(); }" },
+    ]);
+
+    expect(reported(result).map(([path]) => path)).toEqual([
+      "broken.hedge",
+      "broken.hedge",
+      "main.hedge",
+    ]);
+  });
+
+  it.each(["index.hedge", "net/index.hedge"])(
+    "rejects the reserved file name of %s",
+    (path) => {
+      const result = compilePackage([root, { path, source: "fn f() {}" }]);
+
+      expect(reported(result)).toEqual([
+        [path, "a file cannot be named `index.hedge`; the name is reserved"],
+      ]);
+      expect(isSome(result.code)).toBe(false);
+    },
+  );
+});
