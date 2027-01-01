@@ -180,6 +180,21 @@ describe("compiling the modules of a package", (): void => {
         impl Id { fn get(&self) -> i32 { self.n } }
       `,
     },
+    {
+      items: "methods that two traits add to i32",
+      source: `
+        trait Show { fn show(&self) -> i32; }
+        impl Show for i32 { fn show(&self) -> i32 { *self } }
+        fn read(n: i32) -> i32 { n.show() }
+      `,
+    },
+    {
+      items: "blanket impls of same-named traits",
+      source: `
+        trait Show { fn show(&self) -> i32; }
+        impl<T> Show for T { fn show(&self) -> i32 { 1 } }
+      `,
+    },
     { items: "constants of one name", source: "const LIMIT: i32 = 1;" },
     { items: "functions named main", source: "fn main() {}" },
   ])("keeps $items apart in two modules", ({ source }) => {
@@ -233,6 +248,92 @@ describe("compiling the modules of a package", (): void => {
     expect(starts).toEqual([
       [source.indexOf("missing")],
       [source.indexOf("missing")],
+    ]);
+  });
+
+  it("numbers a token by its place in its own file", (): void => {
+    const result = compilePackage([
+      { path: "a.hedge", source: "fn f() {}" },
+      { path: "b.hedge", source: "fn" },
+      root,
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["b.hedge", 'Expected an identifier, found "eof" at offset 2'],
+      ["b.hedge", "Unexpected end of input at token 2"],
+    ]);
+  });
+
+  it("draws no warning from the prelude for a type named like one of its parameters", (): void => {
+    const result = compilePackage([
+      { path: "main.hedge", source: "enum E { A } fn main() {}" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("recovers from a missing name in a later module", (): void => {
+    const result = compilePackage([
+      root,
+      { path: "z.hedge", source: "fn enum() {} fn f() { missing(); }" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["z.hedge", 'Expected an identifier, found keyword "enum" at offset 3'],
+      ["z.hedge", 'Cannot find name "missing" in this scope.'],
+    ]);
+  });
+
+  it("reports an overlap of impls in one module once", (): void => {
+    const source = `
+      trait S { fn s(&self); }
+      trait M {}
+      struct A { n: i32 }
+      impl M for A {}
+      impl<T: M> S for T { fn s(&self) {} }
+      impl S for A { fn s(&self) {} }
+    `;
+
+    const result = compilePackage([
+      { path: "a.hedge", source },
+      { path: "b.hedge", source: "fn f() {}" },
+      root,
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["a.hedge", "conflicting implementations of trait `S` for type `A`"],
+    ]);
+  });
+
+  it("rejects a move out of a Drop type in a module before the last", (): void => {
+    const source = `
+      struct Loud { id: i32 }
+      struct Guard { a: Loud }
+      impl Drop for Guard { fn drop(&mut self) {} }
+      fn f() { let g = Guard { a: Loud { id: 1 } }; let a = g.a; }
+    `;
+
+    const result = compilePackage([{ path: "a.hedge", source }, root]);
+
+    expect(reported(result)).toEqual([
+      [
+        "a.hedge",
+        "cannot move `g.a` out of `Guard` because it implements `Drop`",
+      ],
+    ]);
+  });
+
+  it("warns that a block's impl on a prelude type takes effect everywhere", (): void => {
+    const source =
+      "fn f() { trait T { fn t(&self); } impl T for Option<i32> { fn t(&self) {} } }";
+
+    const result = compilePackage([{ path: "main.hedge", source }]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "impl of trait `T` for `Option` takes effect everywhere in the program, not just this scope",
+      ],
     ]);
   });
 });

@@ -55,13 +55,13 @@ export function diagnose(source: string): AnalysisResult {
   return analyze(program.value, tokens);
 }
 
-/** `diagnose`, but with the std prelude compiled in front of `source` -
- * the same assembly `driver.ts` does, so a bare `impl Clone for X` here
+/** `diagnose`, but with the std prelude in scope, as `driver.ts` has it, so a bare `impl Clone for X` here
  * resolves against the real prelude declaration. */
 export function diagnoseWithPrelude(source: string): AnalysisResult {
-  const { program, tokens, parseDiagnostics } = assembleProgram(source);
+  const { program, prelude, tokens, parseDiagnostics } =
+    assembleProgram(source);
   assert(isSome(program), messageOf(parseDiagnostics[0], "Parse failed"));
-  return analyze(program.value, tokens);
+  return analyze(program.value, tokens, prelude);
 }
 
 /** A keyword token's own text, for asserting that a `tokenId` points at a

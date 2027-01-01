@@ -436,3 +436,11 @@ describe("std prelude traits", (): void => {
     );
   });
 });
+
+describe("diagnoseWithPrelude", (): void => {
+  it("draws no warning from the prelude for a type named like one of its parameters, as `compile` draws none", (): void => {
+    const result = diagnoseWithPrelude("enum E { A } fn main() {}");
+
+    expect(result.diagnostics).toEqual([]);
+  });
+});

@@ -1765,7 +1765,7 @@ describe("trait and impl declarations", (): void => {
     });
 
     it("records a `PartialEq`-dispatched `==` against the operator token", (): void => {
-      const { program, tokens } = assembleProgram(`
+      const { program, prelude, tokens } = assembleProgram(`
         struct P { x: i32 }
         impl PartialEq for P { fn eq(&self, other: &Self) -> bool { true } }
         fn main() {
@@ -1775,7 +1775,7 @@ describe("trait and impl declarations", (): void => {
         }
       `);
       assert(isSome(program), "Parse failed");
-      const result = analyze(program.value, tokens);
+      const result = analyze(program.value, tokens, prelude);
       expect(result.diagnostics).toEqual([]);
       const entry = [...result.facts.methodTargets.entries()].find(
         ([tokenId]) => !isPreludeToken(tokens, tokenId),

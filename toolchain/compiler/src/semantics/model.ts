@@ -41,7 +41,8 @@ export interface AnalysisContext {
   readonly untypedLets: Map<number, Option<Semantics.Type>>;
   /** The frames holding the bindings of each arm whose guard is being read. */
   readonly guardFrames: ScopeFrame[];
-  readonly diagnostics: Diagnostic[];
+  /** Where the module being analyzed collects its errors. */
+  diagnostics: Diagnostic[];
   /** The name `tokenId` of the function being analyzed, so that an error can
    * be attributed to it. */
   currentFunction: Option<number>;
@@ -90,10 +91,10 @@ export interface AnalysisContext {
    * together, resolved eagerly (a call site can precede the impl in source).
    * A `dyn Trait` or bounded-generic receiver resolves against
    * `traitRegistry` instead. */
-  readonly methodIndex: Map<string, readonly IndexedMethod[]>;
+  methodIndex: Map<string, readonly IndexedMethod[]>;
   /** Each concrete type's associated constants (`impl T { const N: U = ...; }`),
    * keyed by `typeIdentity` then constant name, holding the declared type. */
-  readonly assocConstIndex: Map<string, Map<string, Semantics.Type>>;
+  assocConstIndex: Map<string, Map<string, Semantics.Type>>;
   readonly facts: FactTables;
   /**
    * What `Self` means at the innermost currently-open trait or impl body -

@@ -18,13 +18,13 @@ function errors(source: string): readonly string[] {
 const NEEDS_TYPE = "type annotation needed for `x`";
 
 function mirOfF(source: string): string {
-  const { program, tokens } = assembleProgram(source);
+  const { program, prelude, tokens } = assembleProgram(source);
   assert(isSome(program), "Expected a program");
   const {
     program: analyzed,
     facts,
     dropImplApplies,
-  } = analyze(program.value, tokens);
+  } = analyze(program.value, tokens, prelude);
   const { bodies } = buildMir(analyzed, facts, dropImplApplies);
   const body = bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected fn f");

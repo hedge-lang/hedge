@@ -30,12 +30,13 @@ import { kindAt, skipToItemStartKeyword, tokenAt } from "./parse-utils.js";
 function missingItemNameIndex(
   tokens: readonly Token[],
   errorSpan: Option<Span>,
+  from: number,
 ): number | undefined {
   if (!isSome(errorSpan)) {
     return undefined;
   }
   const badNameIdx = tokens.findIndex(
-    (tok) => tok.span.start === errorSpan.value.start,
+    (tok, index) => index >= from && tok.span.start === errorSpan.value.start,
   );
   const before = tokens[badNameIdx - 1];
   const isFnOrStruct =
@@ -69,9 +70,9 @@ export interface ParseResult {
 }
 
 // eslint-disable-next-line complexity -- splitting would obscure the grammar rule.
-export function parse(tokens: readonly Token[]): ParseResult {
+export function parse(tokens: readonly Token[], from: number = 0): ParseResult {
   const diagnostics: Diagnostic[] = [];
-  let cursor = 0;
+  let cursor = from;
 
   // Program-level inner attributes (#![...]) apply to the module itself.
   const innerResult = collectInnerAttributes(tokens, cursor);
@@ -103,7 +104,11 @@ export function parse(tokens: readonly Token[]): ParseResult {
     const itemResult = parseItem(tokens, diagnostics, cursor);
     if (isErr(itemResult)) {
       diagnostics.push(itemResult.error);
-      const badNameIdx = missingItemNameIndex(tokens, itemResult.error.span);
+      const badNameIdx = missingItemNameIndex(
+        tokens,
+        itemResult.error.span,
+        from,
+      );
       if (badNameIdx === undefined) {
         return { program: none(), diagnostics };
       }
