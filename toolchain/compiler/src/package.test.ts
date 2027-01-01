@@ -1351,6 +1351,28 @@ describe("a const or static in another module", (): void => {
     ]);
   });
 
+  it.each([
+    {
+      from: "the module",
+      source: `const N: usize = M; const M: usize = 1;
+        fn main() { const M: usize = 2; struct P {}
+          impl P { fn f(a: [i32; N]) {} } P::f([0; 1]); let n: [i32; 1] = [0; N]; }`,
+    },
+    {
+      from: "an enclosing block",
+      source: `fn main() { const M: usize = 1; const N: usize = M;
+        { const M: usize = 2; struct P {} impl P { fn f(a: [i32; N]) {} }
+          P::f([0; 1]); } }`,
+    },
+  ])(
+    "builds a const of $from from the consts visible where it is declared",
+    ({ source }): void => {
+      const result = compilePackage([{ path: "main.hedge", source }]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

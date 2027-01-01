@@ -297,8 +297,9 @@ export interface StructuralScope {
   readonly structs: ReadonlyMap<string, number>;
   readonly enums: ReadonlyMap<string, number>;
   readonly traits: ReadonlyMap<string, number>;
-  /** A const can be an array length in the signature of an impl beside it. */
-  readonly consts: ReadonlyMap<string, Parser.ConstDecl>;
+  /** The consts of each enclosing block, outermost first. A const can be an
+   * array length in the signature of an impl beside it. */
+  readonly consts: readonly ReadonlyMap<string, Parser.ConstDecl>[];
   /** Every struct and enum above, by its name's tokenId. */
   readonly declarations: ReadonlyMap<
     number,

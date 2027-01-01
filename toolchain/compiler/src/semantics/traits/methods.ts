@@ -80,8 +80,8 @@ import {
   pushSelfContext,
   resolveTraitIdentity,
   structuralStructOrEnumType,
-  popFrame,
-  constFrame,
+  constFrames,
+  newScopeFrame,
 } from "../context.js";
 import { type Option, isSome, none, some, mapSome } from "../../option.js";
 import { assert } from "../../assert.js";
@@ -179,7 +179,7 @@ function structuralFrame(
   ctx: AnalysisContext,
   scope: StructuralScope,
 ): ScopeFrame {
-  const frame = constFrame(ctx, scope);
+  const frame = newScopeFrame();
   for (const [name, tokenId] of scope.structs) {
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Struct") continue;
@@ -214,7 +214,8 @@ export function buildMethodIndex(
     if (targetType === undefined) continue;
     const frame = frames.get(scope) ?? structuralFrame(ctx, scope);
     frames.set(scope, frame);
-    ctx.frames.push(frame);
+    const depth = ctx.frames.length;
+    ctx.frames.push(...constFrames(ctx, scope), frame);
     const targetId = typeIdentity(targetType);
     const entries = [...(ctx.methodIndex.get(targetId) ?? [])];
     const implGenericNames = new Set(genericParamNames(item.generics));
@@ -272,7 +273,7 @@ export function buildMethodIndex(
       resolveTraitIdentity(ref.name, scope),
     );
     indexAssociatedConsts(ctx, item, resolvedTargetType, targetId, traitId);
-    popFrame(ctx);
+    ctx.frames.splice(depth);
   }
 }
 

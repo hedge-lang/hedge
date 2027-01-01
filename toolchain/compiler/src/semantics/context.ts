@@ -451,23 +451,26 @@ export const EMPTY_STRUCTURAL_SCOPE: StructuralScope = {
   structs: new Map(),
   enums: new Map(),
   traits: new Map(),
-  consts: new Map(),
+  consts: [],
   declarations: new Map(),
 };
 
-/** A frame holding the consts `scope` sees that the module's own frame does
- * not: those of a block, which a signature there can name. */
-export function constFrame(
+/** One frame for each block `scope` sits in that declares consts, outermost
+ * first, so that a signature there reads them as its block does. The module's
+ * own are live already. */
+export function constFrames(
   ctx: AnalysisContext,
   scope: StructuralScope,
-): ScopeFrame {
-  const frame = newScopeFrame();
-  for (const [name, decl] of scope.consts) {
-    if (ctx.frames[0]?.constDecls.get(name) !== decl) {
-      frame.constDecls.set(name, decl);
-    }
-  }
-  return frame;
+): readonly ScopeFrame[] {
+  return scope.consts.flatMap((layer) => {
+    const own = [...layer].filter(
+      ([name, decl]) => ctx.frames[0]?.constDecls.get(name) !== decl,
+    );
+    if (own.length === 0) return [];
+    const frame = newScopeFrame();
+    for (const [name, decl] of own) frame.constDecls.set(name, decl);
+    return [frame];
+  });
 }
 
 /** Extends `scope` with every struct/enum/trait/const declared directly in
@@ -490,7 +493,7 @@ export function extendStructuralScope(
       item.kind === "Const",
   );
   if (!declaresName) return scope;
-  const consts = new Map(scope.consts);
+  const layer = new Map<string, Parser.ConstDecl>();
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
@@ -503,8 +506,9 @@ export function extendStructuralScope(
     else if (item.kind === "Enum") enums.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Trait")
       traits.set(item.name.text, item.name.tokenId);
-    else if (item.kind === "Const") consts.set(item.name.text, item);
+    else if (item.kind === "Const") layer.set(item.name.text, item);
   }
+  const consts = layer.size === 0 ? scope.consts : [...scope.consts, layer];
   return { structs, enums, traits, consts, declarations };
 }
 

@@ -62,7 +62,7 @@ import {
   resolveImplTargetIdentity,
   resolveTraitIdentity,
   scopedTypeName,
-  constFrame,
+  constFrames,
 } from "./context.js";
 import { childExpressions } from "../parser/walk.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -392,7 +392,8 @@ function resolveTraitMethodsQuiet(
 ): readonly Semantics.TraitMethod[] {
   const resolveTraitName = (name: string): string =>
     resolveTraitIdentity(name, scope);
-  ctx.frames.push(constFrame(ctx, scope));
+  const depth = ctx.frames.length;
+  ctx.frames.push(...constFrames(ctx, scope));
   pushSelfContext(ctx, {
     kind: "Trait",
     traitName: traitId,
@@ -430,7 +431,7 @@ function resolveTraitMethodsQuiet(
     },
   );
   popSelfContext(ctx);
-  ctx.frames.pop();
+  ctx.frames.splice(depth);
   return methods;
 }
 
