@@ -1,0 +1,84 @@
+/**
+ * @module
+ *
+ * Compiling the files of a package. The caller reads them; nothing here touches
+ * a file system.
+ */
+
+import type { Code } from "./codegen/output.js";
+import { errorDiagnostic, type Diagnostic } from "./diagnostics/index.js";
+import { compile, type CompileOptions } from "./driver.js";
+import { tokenize } from "./lexer/lexer.js";
+import { isSome, none, type Option } from "./option.js";
+
+export interface SourceFile {
+  /** Where the file is under `src/`, with `/` between the names. */
+  readonly path: string;
+  readonly source: string;
+}
+
+export interface FileDiagnostics {
+  readonly path: string;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface PackageResult {
+  /** What is wrong with the package as a whole. */
+  readonly diagnostics: readonly Diagnostic[];
+  readonly files: readonly FileDiagnostics[];
+  readonly code: Option<Code>;
+}
+
+const ROOT_MODULE = "main.hedge";
+
+/** Whether the whole of `name` is one identifier. `_` binds nothing. */
+function isModuleName(name: string): boolean {
+  const [first] = tokenize(name).tokens;
+  if (name === "_" || first?.kind !== "ident") return false;
+  return first.span.start === 0 && first.span.end === name.length;
+}
+
+/** What is wrong with the names that `path` gives its module. */
+function nameProblems(path: string): readonly Diagnostic[] {
+  const names = path.replace(/\.hedge$/u, "").split("/");
+  if (names.at(-1) === "index") {
+    return [errorDiagnostic({ kind: "PackageReservedFileName" }, none())];
+  }
+  return names
+    .filter((name) => !isModuleName(name))
+    .map((name) =>
+      errorDiagnostic({ kind: "PackageInvalidModuleName", name }, none()),
+    );
+}
+
+function compileModule(
+  { path, source }: SourceFile,
+  options: CompileOptions,
+): FileDiagnostics & { readonly code: Option<Code> } {
+  const problems = nameProblems(path);
+  const compiled = compile(source, options);
+  let { code } = compiled;
+  if (problems.length > 0) code = none();
+  return { path, diagnostics: [...problems, ...compiled.diagnostics], code };
+}
+
+export function compilePackage(
+  files: readonly SourceFile[],
+  options: CompileOptions = {},
+): PackageResult {
+  // Each file is a module of its own, and nothing yet names one from another.
+  const compiled = files.map((file) => compileModule(file, options));
+  const root = compiled.find((file) => file.path === ROOT_MODULE);
+  if (root === undefined) {
+    const missing = errorDiagnostic({ kind: "PackageMissingRoot" }, none());
+    return { diagnostics: [missing], files: [], code: none() };
+  }
+  if (!compiled.every((file) => isSome(file.code))) {
+    return { diagnostics: [], files: compiled, code: none() };
+  }
+  if (compiled.length === 1) {
+    return { diagnostics: [], files: compiled, code: root.code };
+  }
+  const several = errorDiagnostic({ kind: "PackageCannotEmitModules" }, none());
+  return { diagnostics: [several], files: compiled, code: none() };
+}

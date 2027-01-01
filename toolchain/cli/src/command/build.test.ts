@@ -4,6 +4,7 @@ import {
   readdir,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ beforeEach(async (): Promise<void> => {
 });
 
 afterEach(async (): Promise<void> => {
+  vi.restoreAllMocks();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -55,9 +57,59 @@ describe("building a package", (): void => {
     expect(typedef).toContain("answer");
   });
 
+  it("ignores what is under src/ but is not a .hedge file", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() {}",
+      "src/notes.md": "not Hedge",
+      "src/old.hed": "not Hedge",
+      "src/drafts/read-me.txt": "not Hedge",
+    });
+
+    await expect(build(root)).resolves.toBe(0);
+  });
+
+  it("skips the hidden files and folders under src/", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() {}",
+      "src/.draft.hedge": "not Hedge",
+      "src/.cache/old.hedge": "not Hedge",
+    });
+
+    await expect(build(root)).resolves.toBe(0);
+  });
+
+  it.each(["notes", "gone.hedge", ".#main.hedge"])(
+    "builds past a link named %s that points nowhere",
+    async (name): Promise<void> => {
+      const root = await writePackage({ "src/main.hedge": "fn main() {}" });
+      await symlink(join(root, "nowhere"), join(root, "src", name), "junction");
+
+      await expect(build(root)).resolves.toBe(0);
+    },
+  );
+
+  it("reads the modules of a linked folder", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() {}",
+      "shared/utils.hedge": "fn helper() { missing(); }",
+    });
+    await symlink(join(root, "shared"), join(root, "src/shared"), "junction");
+    const written = vi.spyOn(stderr, "write").mockReturnValue(true);
+
+    const exitCode = await build(root);
+
+    expect(exitCode).toBe(1);
+    expect(written.mock.calls).toEqual([
+      [
+        `${join(root, "src", "shared", "utils.hedge")}: error[HEDGE-NAME-001]: Cannot find name "missing" in this scope.\n`,
+      ],
+    ]);
+  });
+
   it.each([
     { lacking: "src/main.hedge", name: "src/net.hedge" },
-    { lacking: "a src/ directory", name: "main.hedge" },
+    { lacking: "src/ directory", name: "main.hedge" },
+    { lacking: "directory at src, only a file", name: "src" },
   ])("rejects a package with no $lacking", async ({ name }): Promise<void> => {
     const root = await writePackage({ [name]: "fn connect() {}" });
     const written = vi.spyOn(stderr, "write").mockReturnValue(true);
@@ -68,7 +120,6 @@ describe("building a package", (): void => {
     expect(written.mock.calls).toEqual([
       ["error[HEDGE-PACKAGE-001]: a package needs a `src/main.hedge` file\n"],
     ]);
-    written.mockRestore();
   });
 
   it("reports each file's errors under its path", async (): Promise<void> => {
@@ -87,7 +138,6 @@ describe("building a package", (): void => {
           `${join(root, "src", "net", "http.hedge")}: error[HEDGE-NAME-001]: Cannot find name "missing" in this scope.\n`,
       ],
     ]);
-    written.mockRestore();
   });
 
   it("writes nothing for a package of more than one file, and says why", async (): Promise<void> => {
@@ -106,7 +156,6 @@ describe("building a package", (): void => {
       ],
     ]);
     await expect(readdir(root)).resolves.toEqual(["src"]);
-    written.mockRestore();
   });
 });
 

@@ -101,4 +101,8 @@ export type DiagnosticCode =
   | "HEDGE-TRAIT-011" // inherent impl on a primitive type outside the prelude
   // Items and slice gating.
   | "HEDGE-ITEM-001" // item not permitted in this position
-  | "HEDGE-UNSUPPORTED-001"; // construct not yet supported by the analyzer
+  | "HEDGE-UNSUPPORTED-001" // construct not yet supported by the analyzer
+  // The files of a package.
+  | "HEDGE-PACKAGE-001" // no root module
+  | "HEDGE-PACKAGE-002" // reserved file name
+  | "HEDGE-PACKAGE-003"; // name that is not an identifier

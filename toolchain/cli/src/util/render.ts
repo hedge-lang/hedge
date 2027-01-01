@@ -15,6 +15,14 @@ export function renderDiagnostics(diagnostics: readonly Diagnostic[]): string {
   return diagnostics.map(renderDiagnostic).join("\n");
 }
 
+/** As `renderDiagnostics`, each under the path of the file it is about. */
+export function renderFileDiagnostics(
+  path: string,
+  diagnostics: readonly Diagnostic[],
+): string[] {
+  return diagnostics.map((each) => `${path}: ${renderDiagnostic(each)}`);
+}
+
 function renderDiagnostic(diagnostic: Diagnostic): string {
   const code = `[${diagnostic.code}]`;
   const lines = [`${diagnostic.severity}${code}: ${messageOf(diagnostic)}`];

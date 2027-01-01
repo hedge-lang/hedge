@@ -342,6 +342,7 @@
               ["codegen"],
               ["prelude"],
               ["driver"],
+              ["package"],
               ["index", "testing"]
             ]
           }

@@ -36,6 +36,9 @@ export { verifyBody } from "./mir/verify.js";
 
 export { assembleProgram } from "./prelude.js";
 
+export { compilePackage } from "./package.js";
+export type { FileDiagnostics, PackageResult, SourceFile } from "./package.js";
+
 export { compile } from "./driver.js";
 export type { CompileOptions, CompileResult } from "./driver.js";
 

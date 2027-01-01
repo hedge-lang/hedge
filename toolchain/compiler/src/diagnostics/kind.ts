@@ -672,7 +672,11 @@ export type DiagnosticKind =
       readonly name: string;
       /** Only an error path disagrees about whether the value is owned. */
       readonly onlyIfThrown: boolean;
-    };
+    }
+  | { readonly kind: "PackageMissingRoot" }
+  | { readonly kind: "PackageReservedFileName" }
+  | { readonly kind: "PackageCannotEmitModules" }
+  | { readonly kind: "PackageInvalidModuleName"; readonly name: string };
 
 export type RadixName = "hex" | "octal" | "binary";
 
@@ -943,6 +947,10 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["OwnCannotMoveInGuard", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfDropType", "HEDGE-MOVE-002"],
   ["OwnConditionalDropFlag", "HEDGE-MOVE-004"],
+  ["PackageMissingRoot", "HEDGE-PACKAGE-001"],
+  ["PackageReservedFileName", "HEDGE-PACKAGE-002"],
+  ["PackageCannotEmitModules", "HEDGE-UNSUPPORTED-001"],
+  ["PackageInvalidModuleName", "HEDGE-PACKAGE-003"],
 ]);
 
 export function codeOf(kind: DiagnosticKind): DiagnosticCode {
