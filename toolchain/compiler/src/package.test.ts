@@ -1163,6 +1163,42 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([["main.hedge", message]]);
   });
 
+  it.each([
+    "S = 2;",
+    "S += 1;",
+    "A[0] = 2;",
+    "P.n = 2;",
+    "N = 2;",
+    "N += 1;",
+    "self::utils::S = 2;",
+    "self::utils::S += 1;",
+    "self::utils::N = 2;",
+  ])("rejects writing to a const or static with `%s`", (write): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `const N: i32 = 4; static S: i32 = 1; static A: [i32; 2] = [1, 2];
+          struct Q { n: i32 } static P: Q = Q { n: 1 }; fn main() { ${write} }`,
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "cannot assign to immutable binding"],
+    ]);
+  });
+
+  it("writes to a local that shadows a static", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "static S: i32 = 1; fn main() { let mut S = 0; S = 2; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

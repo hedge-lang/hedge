@@ -1,4 +1,5 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
+import { findModuleItem } from "./module-paths.js";
 import type { AnalysisContext } from "./model.js";
 import { emitError, getType, resolve, currentFrame } from "./context.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -90,7 +91,7 @@ export function checkMutBorrowRootIsNotItem(
   operand: Parser.Expression,
   tokenId: number,
 ): void {
-  const name = parserProjectionRootName(operand);
+  const name = bareName(parserProjectionRoot(operand));
   if (name === undefined) return;
   if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
   emitError(
@@ -100,18 +101,44 @@ export function checkMutBorrowRootIsNotItem(
   );
 }
 
-function parserProjectionRootName(expr: Parser.Expression): string | undefined {
+/** The path a chain of fields and indexes starts from. */
+function parserProjectionRoot(
+  expr: Parser.Expression,
+): Parser.Path | undefined {
   switch (expr.kind) {
     case "PathExpression":
-      return expr.path.segments.length === 1 && !expr.path.absolute
-        ? expr.path.segments[0]
-        : undefined;
+      return expr.path;
     case "FieldAccessExpression":
     case "IndexExpression":
-      return parserProjectionRootName(expr.object);
+      return parserProjectionRoot(expr.object);
     default:
       return undefined;
   }
+}
+
+function bareName(path: Parser.Path | undefined): string | undefined {
+  if (path === undefined || path.absolute || path.segments.length !== 1) {
+    return undefined;
+  }
+  return path.segments[0];
+}
+
+/** Whether `expr` is a place in a const or static, named directly or by module
+ * path. */
+function isInConstOrStatic(
+  ctx: AnalysisContext,
+  expr: Parser.Expression,
+): boolean {
+  const path = parserProjectionRoot(expr);
+  if (path === undefined) return false;
+  const name = bareName(path);
+  if (name !== undefined) {
+    return resolvesToConst(ctx, name) || resolvedNameIsStatic(ctx, name);
+  }
+  const target = findModuleItem(ctx, path.segments);
+  if (!isSome(target)) return false;
+  const { kind } = target.value.item;
+  return kind === "Const" || kind === "Static";
 }
 
 function rootPathName(expr: Semantics.Expression): string | undefined {
@@ -320,6 +347,10 @@ export function checkIsAssignablePlace(
   rawLhs: Parser.Expression,
   tokenId: number,
 ): boolean {
+  if (isInConstOrStatic(ctx, rawLhs)) {
+    emitError(ctx, { kind: "SemCannotAssignToImmutableBinding" }, tokenId);
+    return false;
+  }
   if (isBorrowablePlace(rawLhs)) return true;
   emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
   return false;
