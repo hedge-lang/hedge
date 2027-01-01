@@ -5,7 +5,6 @@ import type {
   AnalysisContext,
   DeclGenerics,
   GenericBindings,
-  ModuleItem,
 } from "./model.js";
 import {
   resolveOrReportGenericTypeArguments,
@@ -14,6 +13,7 @@ import {
 } from "./infer.js";
 import {
   emitError,
+  isVisible,
   lookupEnum,
   lookupStruct,
   lookupTrait,
@@ -183,12 +183,6 @@ function readModulePrefix(
   };
 }
 
-/** The one check every lookup across modules goes through. `pub` is not
- * enforced yet, so a module sees every item. */
-function isVisible(_item: ModuleItem, _from: readonly string[]): boolean {
-  return true;
-}
-
 function findFunction(
   ctx: AnalysisContext,
   modulePath: readonly string[],
@@ -197,7 +191,7 @@ function findFunction(
   const module = ctx.modules.get(modulePath.join("::"));
   const item = module?.items.get(name);
   if (module === undefined || item?.kind !== "Function") return none();
-  if (!isVisible(item, ctx.modulePath)) return none();
+  if (!isVisible(item.declared, ctx.modulePath)) return none();
   const found = module.frame.vars.get(name);
   if (found === undefined) return none();
   return some(found.type);

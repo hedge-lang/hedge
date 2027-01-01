@@ -29,14 +29,30 @@ export interface ScopeFrame {
   readonly kind: "block" | "fn" | "method";
 }
 
-/** What one module of the package offers a path from another. */
-/** What a module records of each named item it declares, for other modules. */
-export interface ModuleItem {
-  readonly kind: "Function" | "Other";
+/** Who may name a declaration: its written visibility and where it sits. */
+export interface Declaration {
   readonly visibility: Option<Parser.Visibility>;
   readonly module: readonly string[];
 }
 
+/** What a module records of each named item it declares, for other modules. */
+export interface ModuleItem {
+  readonly kind: "Function" | "Other";
+  readonly declared: Declaration;
+}
+
+/** Where a method or associated const comes from. A trait's is visible
+ * wherever the trait is; an inherent one has a visibility of its own. */
+export type MemberOrigin =
+  | { readonly kind: "trait"; readonly traitId: string }
+  | { readonly kind: "inherent"; readonly declared: Declaration };
+
+export interface AssociatedConst {
+  readonly type: Semantics.Type;
+  readonly origin: MemberOrigin;
+}
+
+/** What one module of the package offers a path from another. */
 export interface ModuleExports {
   /** The module's top scope, which holds each function's type once bound. */
   readonly frame: ScopeFrame;
@@ -115,7 +131,7 @@ export interface AnalysisContext {
   methodIndex: Map<string, readonly IndexedMethod[]>;
   /** Each concrete type's associated constants (`impl T { const N: U = ...; }`),
    * keyed by `typeIdentity` then constant name, holding the declared type. */
-  assocConstIndex: Map<string, Map<string, Semantics.Type>>;
+  assocConstIndex: Map<string, Map<string, AssociatedConst>>;
   facts: FactTables;
   /**
    * What `Self` means at the innermost currently-open trait or impl body -
@@ -351,9 +367,7 @@ export interface IndexedMethod {
    * own (safe to substitute) versus the method's own shadowing one (must
    * stay abstract). */
   readonly ownGenericParams: ReadonlySet<string>;
-  readonly origin:
-    | { readonly kind: "inherent" }
-    | { readonly kind: "trait"; readonly traitId: string };
+  readonly origin: MemberOrigin;
 }
 
 /** One step deeper into the impl's own target shape, on the way to an

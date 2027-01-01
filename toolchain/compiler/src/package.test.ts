@@ -392,6 +392,21 @@ describe("the code generated for a module of a package", (): void => {
 });
 
 describe("a path into another module", (): void => {
+  it.each(["fn", "pub fn"])(
+    "allows a call to another module's `%s` method while `pub` is not enforced",
+    (declared): void => {
+      const result = compilePackage([
+        main("let s = self::utils::make(); let n: i32 = s.get();"),
+        {
+          path: "utils.hedge",
+          source: `struct S {} impl S { ${declared} get(&self) -> i32 { 1 } } fn make() -> S { S {} }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
   it.each([
     "struct open {}",
     "enum open { A }",

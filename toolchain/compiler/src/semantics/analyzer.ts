@@ -1,4 +1,4 @@
-import { scopedTypeName } from "./context.js";
+import { scopedTypeName, isVisible } from "./context.js";
 import { fnSignatureType } from "./types/validate.js";
 import { buildMethodIndex } from "./traits/methods.js";
 import { dropImplApplies } from "./traits/dispatch.js";
@@ -16,6 +16,10 @@ import type {
   DepthedItem,
   ModuleExports,
   ModuleItem,
+  AssociatedConst,
+  Declaration,
+  IndexedMethod,
+  MemberOrigin,
   ScopeFrame,
   StructuralScope,
 } from "./model.js";
@@ -180,16 +184,13 @@ function bindFunctions(
   }
 }
 
-/** Declares and analyzes `scopes` together. Each step runs for all of them
- * before the next starts, so a step can read what any of them declared in an
- * earlier one. `shared` holds the items in scope in every one. */
-interface Declared {
+interface OwnIdentities {
   readonly types: ReadonlySet<string>;
   readonly traits: ReadonlySet<string>;
 }
 
 /** The identities of the types and traits `scope` declares itself. */
-function declaredBy(scope: ModuleScope, shared: ModuleScope): Declared {
+function declaredBy(scope: ModuleScope, shared: ModuleScope): OwnIdentities {
   const identities = ({
     frame,
   }: ModuleScope): { types: string[]; traits: string[] } => ({
@@ -264,6 +265,29 @@ function shareImpls(
   reportOverlapsAcross(ctx, written);
 }
 
+function isMemberVisible(
+  origin: MemberOrigin,
+  from: readonly string[],
+): boolean {
+  return origin.kind === "trait" || isVisible(origin.declared, from);
+}
+
+function visibleMethods(
+  methods: readonly IndexedMethod[],
+  from: readonly string[],
+): readonly IndexedMethod[] {
+  return methods.filter((method) => isMemberVisible(method.origin, from));
+}
+
+function visibleConsts(
+  consts: ReadonlyMap<string, AssociatedConst>,
+  from: readonly string[],
+): Map<string, AssociatedConst> {
+  return new Map(
+    [...consts].filter(([, each]) => isMemberVisible(each.origin, from)),
+  );
+}
+
 /** Gives every other module the methods and associated consts of each module's
  * own types. */
 function shareMethods(
@@ -275,13 +299,20 @@ function shareMethods(
       const methods = scope.methodIndex.get(type);
       const consts = scope.assocConstIndex.get(type);
       for (const other of scopes) {
-        if (methods !== undefined) other.methodIndex.set(type, methods);
-        if (consts !== undefined) other.assocConstIndex.set(type, consts);
+        if (methods !== undefined) {
+          other.methodIndex.set(type, visibleMethods(methods, other.path));
+        }
+        if (consts !== undefined) {
+          other.assocConstIndex.set(type, visibleConsts(consts, other.path));
+        }
       }
     }
   }
 }
 
+/** Declares and analyzes `scopes` together. Each step runs for all of them
+ * before the next starts, so a step can read what any of them declared in an
+ * earlier one. `shared` holds the items in scope in every one. */
 function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
   ctx: AnalysisContext,
   entries: readonly Entry[],
@@ -343,9 +374,9 @@ function exportedItem(
   const entry = (
     name: Parser.Identifier,
     kind: ModuleItem["kind"],
-    visibility: ModuleItem["visibility"],
+    visibility: Declaration["visibility"],
   ): readonly (readonly [string, ModuleItem])[] => [
-    [name.text, { kind, visibility, module }],
+    [name.text, { kind, declared: { visibility, module } }],
   ];
   switch (item.kind) {
     case "Function":

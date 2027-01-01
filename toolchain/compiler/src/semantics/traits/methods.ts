@@ -53,6 +53,8 @@ import type {
   GenericBindings,
   ImplGenericParamPositions,
   IndexedMethod,
+  AssociatedConst,
+  MemberOrigin,
   RegisteredImpl,
   ScopeFrame,
   StructuralScope,
@@ -80,7 +82,7 @@ import {
   newScopeFrame,
   popFrame,
 } from "../context.js";
-import { type Option, isSome, none, some } from "../../option.js";
+import { type Option, isSome, none, some, mapSome } from "../../option.js";
 import { assert } from "../../assert.js";
 import type * as Parser from "../../parser/ast.js";
 import type * as Semantics from "../ast.js";
@@ -265,7 +267,10 @@ export function buildMethodIndex(
       );
     }
     ctx.methodIndex.set(targetId, entries);
-    indexAssociatedConsts(ctx, item, resolvedTargetType, targetId);
+    const traitId = mapSome(shallow.traitRef, (ref) =>
+      resolveTraitIdentity(ref.name, scope),
+    );
+    indexAssociatedConsts(ctx, item, resolvedTargetType, targetId, traitId);
     popFrame(ctx);
   }
 }
@@ -382,19 +387,27 @@ function indexAssociatedConsts(
   item: Parser.ImplDecl,
   targetType: Semantics.Type,
   targetId: string,
+  traitId: Option<string>,
 ): void {
+  const originOf = (decl: Parser.ConstDecl): MemberOrigin => {
+    if (isSome(traitId)) return { kind: "trait", traitId: traitId.value };
+    return {
+      kind: "inherent",
+      declared: { visibility: decl.visibility, module: ctx.modulePath },
+    };
+  };
   const consts = item.items.filter(
     (decl): decl is Parser.ConstDecl => decl.kind === "Const",
   );
   if (consts.length === 0) return;
   pushSelfContext(ctx, inherentSelfContext(targetType));
   const byName =
-    ctx.assocConstIndex.get(targetId) ?? new Map<string, Semantics.Type>();
+    ctx.assocConstIndex.get(targetId) ?? new Map<string, AssociatedConst>();
   for (const decl of consts) {
-    byName.set(
-      decl.name.text,
-      resolveSlice1Type(ctx, decl.type, decl.type.tokenId),
-    );
+    byName.set(decl.name.text, {
+      type: resolveSlice1Type(ctx, decl.type, decl.type.tokenId),
+      origin: originOf(decl),
+    });
   }
   ctx.assocConstIndex.set(targetId, byName);
   popSelfContext(ctx);
@@ -434,7 +447,13 @@ function indexInherentMethods(
         implGenericParamPositions,
         targetTypeArguments,
         ownGenericParams: new Set(genericParamNames(decl.signature.generics)),
-        origin: { kind: "inherent" },
+        origin: {
+          kind: "inherent",
+          declared: {
+            visibility: decl.signature.visibility,
+            module: ctx.modulePath,
+          },
+        },
       },
     ];
   });
@@ -1065,7 +1084,7 @@ export function analyzeAssociatedItemPath(
   if (head === undefined || name === undefined) return none();
   const resolved = resolveAssocHead(ctx, head);
   if (resolved?.kind !== "type") return none();
-  const constType = ctx.assocConstIndex.get(resolved.typeId)?.get(name);
+  const constType = ctx.assocConstIndex.get(resolved.typeId)?.get(name)?.type;
   if (constType === undefined && resolved.isEnum) return none();
   const semanticPath: Semantics.PathExpression = {
     kind: "PathExpression",

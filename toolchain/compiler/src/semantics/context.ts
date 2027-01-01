@@ -12,6 +12,7 @@ import type {
   ScopedVariable,
   SelfContext,
   StructuralScope,
+  Declaration,
 } from "./model.js";
 import type { Span } from "../span.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -620,4 +621,13 @@ export function lastPathSegment(path: Parser.Path): string {
   const segment = path.segments.at(-1);
   assert(segment !== undefined, "ICE: path pattern has no segments");
   return segment;
+}
+
+/** The one check every lookup across modules goes through. `pub` is not
+ * enforced yet, so a module sees every declaration. */
+export function isVisible(
+  _declared: Declaration,
+  _from: readonly string[],
+): boolean {
+  return true;
 }
