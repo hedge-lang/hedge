@@ -951,16 +951,6 @@ export function registerImpls(
   checkSupertraitCompleteness(ctx, concreteImpls);
 }
 
-/**
- * Registers every `Const`/`Static` declared directly in `items` into the
- * *current* (innermost) const/static scope frame - called once per scope,
- * right after that scope's frame is pushed (top-level `analyze()` for frame
- * 0, `analyzeBlock` for every nested one) and before any sequential
- * statement analysis, so forward/chained references within the same scope
- * resolve regardless of textual order. A name already registered in this
- * same frame is a redefinition diagnostic; a name only present in an outer
- * frame is shadowing, which is allowed.
- */
 /** Declares the consts of `items`, folding none. A type or signature may name
  * one as an array length, so a module declares them before either is read. */
 export function registerConsts(
