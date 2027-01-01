@@ -74,7 +74,7 @@ import {
   ARITHMETIC_OPS,
   EQUALITY_OPERATORS,
   RELATIONAL_OPERATORS,
-  compoundAssignMethodName,
+  compoundAssignCall,
   eitherOperandTraitDispatched,
   isTraitDispatchOperandType,
   traitDispatchCall,
@@ -2213,12 +2213,9 @@ function parseCompoundAssignExpression(
   compoundAssignExp: Semantics.CompoundAssignExpression,
 ): JSIM.Expression {
   if (isTraitDispatchOperandType(compoundAssignExp.lhs.type)) {
-    return {
-      kind: "MethodCallExpression",
-      receiver: parseExpression(ctx, compoundAssignExp.lhs),
-      method: compoundAssignMethodName(compoundAssignExp.operator),
-      arguments: [parseExpression(ctx, compoundAssignExp.rhs)],
-    };
+    const lhs = parseExpression(ctx, compoundAssignExp.lhs);
+    const rhs = parseExpression(ctx, compoundAssignExp.rhs);
+    return compoundAssignCall(ctx, compoundAssignExp, lhs, rhs);
   }
   return parseNativeCompoundAssignExpression(ctx, compoundAssignExp);
 }

@@ -1,0 +1,48 @@
+struct Total { n: i32 }
+
+impl AddAssign for Total {
+  fn add_assign(&mut self, rhs: Total) { self.n += rhs.n; }
+}
+
+struct Pair { a: Total }
+
+fn total(n: i32) -> Total { Total { n: n } }
+fn say(n: i32) { print(n); print(","); }
+
+fn a_binding() {
+  let mut x = total(1);
+  x += total(2);
+  say(x.n);
+}
+
+fn a_field() {
+  let mut p = Pair { a: total(3) };
+  p.a += total(4);
+  say(p.a.n);
+}
+
+fn an_element() {
+  let mut all = [total(5), total(6)];
+  let i: usize = 1;
+  all[i] += total(7);
+  say(all[i].n);
+}
+
+fn through_a_dereference(r: &mut Total) { *r += total(10); }
+
+fn through_a_reference(mut r: &mut Total) { r += total(20); }
+
+fn through_a_bound<T: AddAssign>(r: &mut T, v: T) { *r += v; }
+
+fn main() {
+  a_binding();
+  a_field();
+  an_element();
+  let mut x = total(8);
+  through_a_dereference(&mut x);
+  say(x.n);
+  through_a_reference(&mut x);
+  say(x.n);
+  through_a_bound(&mut x, total(30));
+  say(x.n);
+}

@@ -1037,7 +1037,10 @@ export function checkCompoundAssignOperands(
         },
         tokenId,
       );
+      return;
     }
+    const method = compoundAssignMethodName(op);
+    recordOperatorDispatchTarget(ctx, traitId, method, lhsReferent, tokenId);
     return;
   }
 

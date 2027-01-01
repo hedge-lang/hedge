@@ -1712,7 +1712,7 @@ describe("- / ! on a type with a Neg/Not impl", (): void => {
 });
 
 describe("compound-assignment operators lowering through an Assign-family impl", (): void => {
-  it("lowers `a += b` on a struct to the interim `a.add_assign(b)` method call", (): void => {
+  it("lowers `a += b` on a struct to a call to its impl of `AddAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl AddAssign for V {
@@ -1725,10 +1725,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.add_assign(b)");
+    expect(js).toContain("V$AddAssign$add_assign(");
   });
 
-  it("lowers `a &= b` on a struct to the interim `a.bitand_assign(b)` method call", (): void => {
+  it("lowers `a &= b` on a struct to a call to its impl of `BitAndAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl BitAndAssign for V {
@@ -1741,10 +1741,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.bitand_assign(b)");
+    expect(js).toContain("V$BitAndAssign$bitand_assign(");
   });
 
-  it("lowers `a <<= b` on a struct to the interim `a.shl_assign(b)` method call", (): void => {
+  it("lowers `a <<= b` on a struct to a call to its impl of `ShlAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl ShlAssign for V {
@@ -1757,10 +1757,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.shl_assign(b)");
+    expect(js).toContain("V$ShlAssign$shl_assign(");
   });
 
-  it("lowers `a += b` on an enum to the interim `a.add_assign(b)` method call", (): void => {
+  it("lowers `a += b` on an enum to a call to its impl of `AddAssign`", (): void => {
     const js = emittedJs(`
       enum Counter { Zero, One }
       impl AddAssign for Counter {
@@ -1773,16 +1773,15 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.add_assign(b)");
+    expect(js).toContain("Counter$AddAssign$add_assign(");
   });
 
-  it("lowers `a += b` on an `AddAssign`-bound generic parameter to the same interim method call, not a witness dispatch", (): void => {
+  it("lowers `a += b` on an `AddAssign`-bound generic parameter through its witness", (): void => {
     const js = emittedJs(`
       fn add_into<T: AddAssign>(mut a: T, b: T) { a += b; }
       fn main() { print("done"); }
     `);
-    expect(js).toContain("a.add_assign(b)");
-    expect(js).not.toContain("_witness_T_AddAssign.add_assign");
+    expect(js).toContain("_witness_T_AddAssign.add_assign(");
   });
 
   it("leaves native `i32` compound assignment as a plain assignment, not a method call", (): void => {
