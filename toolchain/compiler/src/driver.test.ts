@@ -4104,6 +4104,50 @@ describe("releasing a value when a later operand throws", (): void => {
     expect(outputBeforeThrow(js)).toEqual(["1"]);
   });
 
+  const reassigning = `
+    struct Pair { a: Loud, b: Loud }
+    fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+    impl Loud { fn take(self, n: i32) {} }
+    impl Add for Loud { type Output = Loud; fn add(self, o: Loud) -> Loud { self } }
+  `;
+
+  it.each([
+    {
+      shape: "an argument assigns the binding",
+      body: "let mut x = loud(1); eat(x, { x = loud(2); at(5) });",
+      released: ["1", "2"],
+    },
+    {
+      shape: "an argument assigns the struct of a field",
+      body: "let mut p = pair(1, 2); eat(p.a, { p = pair(3, 4); at(5) });",
+      released: ["2", "1", "4", "3"],
+    },
+    {
+      shape: "a method argument refills the receiver",
+      body: "let mut p = pair(1, 2); p.a.take({ p.a = loud(3); at(5) });",
+      released: ["1", "2", "3"],
+    },
+    {
+      shape: "a right operand assigns the binding",
+      body: "let mut x = loud(1); let y = x + { x = loud(2); at(5); loud(3) };",
+      released: ["1", "2"],
+    },
+    {
+      shape: "an update base assigns the struct",
+      body: "let mut p = pair(1, 2); let q = Pair { a: p.a, ..{ p = pair(3, 4); at(5); pair(5, 6) } };",
+      released: ["2", "1", "4", "3"],
+    },
+  ])(
+    "releases a moved value once when $shape and then throws",
+    ({ body, released }) => {
+      const js = emittedJs(`${prelude} ${reassigning}
+        fn main() { ${body} }
+      `);
+
+      expect(outputBeforeThrow(js)).toEqual(released);
+    },
+  );
+
   it("releases two values handed over together", (): void => {
     const js = emittedJs(`${prelude}
       fn main() { let x = loud(1); let y = loud(2); two(x, y, at(5)); }
