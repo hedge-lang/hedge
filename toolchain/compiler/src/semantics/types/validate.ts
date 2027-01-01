@@ -952,17 +952,18 @@ export function resolveConstDecl(
     return cached;
   }
 
-  // A local const is its own item, not a closure - it doesn't inherit an
-  // enclosing function's generics any more than a nested fn/struct/enum
-  // does (see genericParamStack's own doc comment).
   // A const first read from further in is still built from what is visible
   // where it is declared.
   const inner = ctx.frames.splice(frameIndex + 1);
+  // The type can name the const too, as an array length.
+  ctx.constResolving.add(decl);
+  // A local const is its own item, not a closure - it doesn't inherit an
+  // enclosing function's generics any more than a nested fn/struct/enum
+  // does (see genericParamStack's own doc comment).
   pushGenericParams(ctx, []);
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
   popGenericParams(ctx);
   const width = foldWidthOf(declaredType);
-  ctx.constResolving.add(decl);
   const outcome = foldConstExpression(decl.value, width, (path, refTokenId) =>
     resolveConstRef(ctx, path, refTokenId),
   );

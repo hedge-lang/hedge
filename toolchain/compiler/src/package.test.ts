@@ -1373,6 +1373,25 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    { how: "by its own name", length: "N" },
+    { how: "by a `self::` path", length: "self::N" },
+  ])(
+    "rejects a const whose type uses it as a length $how",
+    ({ length }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: [i32; ${length}] = 0; fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result).map(([, message]) => message)).toContain(
+        "const `N` cannot be defined in terms of itself",
+      );
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
