@@ -235,7 +235,12 @@ function failedPath(
   path: Parser.PathExpression,
   kind: DiagnosticKind,
 ): Option<Semantics.PathExpression> {
-  return some({ ...path, type: emitError(ctx, kind, path.tokenId) });
+  return some({
+    kind: "PathExpression",
+    tokenId: path.tokenId,
+    path: path.path,
+    type: emitError(ctx, kind, path.tokenId),
+  });
 }
 
 /** A type named `package` is still reachable by its name. */
@@ -252,18 +257,28 @@ function namesType(ctx: AnalysisContext, name: string): boolean {
 export function rejectPackageStruct(
   ctx: AnalysisContext,
   { path, tokenId }: Parser.StructExpression,
-): Option<Semantics.Type> {
+  checked: {
+    readonly fields: Semantics.FieldInit[];
+    readonly base: Option<Semantics.Expression>;
+  },
+): Option<Semantics.StructExpression> {
   const [head, ...rest] = path.segments;
   if (head !== "package" || rest.length === 0 || namesType(ctx, head)) {
     return none();
   }
-  return some(
-    emitError(
-      ctx,
-      { kind: "ParseKeywordNotSupported", keyword: head },
-      tokenId,
-    ),
+  const type = emitError(
+    ctx,
+    { kind: "ParseKeywordNotSupported", keyword: head },
+    tokenId,
   );
+  return some({
+    kind: "StructExpression",
+    tokenId,
+    path,
+    fields: checked.fields,
+    base: checked.base,
+    type,
+  });
 }
 
 /** A path to another module's function that leaves off where it starts. */
@@ -320,7 +335,8 @@ function analyzeModulePath(
   }
   ctx.facts.moduleUses.set(path.tokenId, name);
   return some({
-    ...path,
+    kind: "PathExpression",
+    tokenId: path.tokenId,
     path: { absolute: false, segments: [name] },
     type: found.value,
   });

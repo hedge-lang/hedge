@@ -1864,11 +1864,9 @@ function analyzeStructExpression(
     analyzeExpression(ctx, base),
   );
 
-  const rejected = rejectPackageStruct(ctx, structExpression);
-  if (isSome(rejected)) {
-    const checked = { fields: analyzedFields, base: analyzedBase };
-    return { ...structExpression, ...checked, type: rejected.value };
-  }
+  const checked = { fields: analyzedFields, base: analyzedBase };
+  const rejected = rejectPackageStruct(ctx, structExpression, checked);
+  if (isSome(rejected)) return rejected.value;
 
   if (structExpression.path.segments.length === 2) {
     const construction = analyzeEnumVariantStructConstruction(
