@@ -388,3 +388,22 @@ describe("the code generated for a module of a package", (): void => {
     expect(main?.code).toEqual(compile(source).code);
   });
 });
+
+describe("a path into another module", (): void => {
+  it("types a `self::` call to a child module's function by that function's signature", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "fn main() { let n: str = self::utils::helper(); }",
+      },
+      { path: "utils.hedge", source: "fn helper() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "type mismatch: explicit annotation does not match initializer type",
+      ],
+    ]);
+  });
+});
