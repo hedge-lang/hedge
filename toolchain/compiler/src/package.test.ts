@@ -392,6 +392,57 @@ describe("the code generated for a module of a package", (): void => {
 });
 
 describe("a path into another module", (): void => {
+  it.each([
+    {
+      reach: "a sibling",
+      path: "net/http.hedge",
+      source: "fn go() { let n: str = super::sibling::helper(); }",
+      target: "net/sibling.hedge",
+    },
+    {
+      reach: "the root",
+      path: "utils.hedge",
+      source: "fn go() { let n: str = super::helper(); }",
+      target: "main.hedge",
+    },
+    {
+      reach: "two levels up",
+      path: "net/http.hedge",
+      source: "fn go() { let n: str = super::super::utils::helper(); }",
+      target: "utils.hedge",
+    },
+    {
+      reach: "a sibling from inside a method",
+      path: "net/http.hedge",
+      source:
+        "struct S {} impl S { fn go(&self) { let n: str = super::sibling::helper(); } }",
+      target: "net/sibling.hedge",
+    },
+  ])(
+    "types a `super::` call reaching $reach by the function's signature",
+    ({ path, source, target }): void => {
+      const helper = "fn helper() -> i32 { 1 }";
+      const sources = [
+        { path, source },
+        { path: target, source: helper },
+      ];
+      if (target === "main.hedge") {
+        sources[1] = { path: target, source: `${helper} fn main() {}` };
+      } else {
+        sources.push(root);
+      }
+
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [
+          path,
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
   const helper = "fn helper() -> i32 { 1 }";
   const use = "fn go() { let n: str = package::utils::helper(); }";
 
