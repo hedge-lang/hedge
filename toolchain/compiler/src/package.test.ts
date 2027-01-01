@@ -1522,6 +1522,26 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    { by: "its own name", length: "N" },
+    { by: "a `self::` path", length: "self::N" },
+  ])(
+    "reads a const array length in an associated type by $by",
+    ({ length }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 2; struct P {}
+            trait T { type Item; fn f(&self, a: Self::Item); }
+            impl T for P { type Item = [i32; ${length}]; fn f(&self, a: Self::Item) {} }
+            fn main() { P {}.f([0; 2]); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

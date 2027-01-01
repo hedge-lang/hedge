@@ -358,9 +358,15 @@ function headerTypes(
     const traitArguments = isSome(item.traitRef)
       ? item.traitRef.value.typeArguments
       : [];
+    const associatedTypes = item.items.flatMap((member) =>
+      member.kind === "TypeAlias" && isSome(member.value)
+        ? [member.value.value]
+        : [],
+    );
     return [
       item.type,
       ...traitArguments,
+      ...associatedTypes,
       ...genericTypes(item.generics, item.whereClause),
     ];
   }
