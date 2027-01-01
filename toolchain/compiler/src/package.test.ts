@@ -74,8 +74,8 @@ describe("compiling the modules of a package", (): void => {
     { path: "_.hedge", name: "_" },
     { path: ".hedge", name: "" },
     { path: "net/a b.hedge", name: "a b" },
-    { path: "x/*c*/.hedge", name: "*c*" },
-    { path: "y //z.hedge", name: "y " },
+    { path: "y .hedge", name: "y " },
+    { path: " z.hedge", name: " z" },
     { path: "my-net/http.hedge", name: "my-net" },
   ])("rejects $path, which cannot name a module", ({ path, name }) => {
     const result = compilePackage([root, { path, source: "fn f() {}" }]);
@@ -98,5 +98,15 @@ describe("compiling the modules of a package", (): void => {
     const result = compilePackage([root, { path, source: "fn f() {}" }]);
 
     expect(reported(result)).toEqual([]);
+  });
+
+  it("says nothing about output when a module of several has an error", (): void => {
+    const result = compilePackage([
+      root,
+      { path: "utils.hedge", source: "fn helper() { missing(); }" },
+    ]);
+
+    expect(result.diagnostics).toEqual([]);
+    expect(isSome(result.code)).toBe(false);
   });
 });

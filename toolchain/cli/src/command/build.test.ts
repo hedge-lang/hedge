@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stderr } from "node:process";
@@ -80,6 +87,25 @@ describe("building a package", (): void => {
           `${join(root, "src", "net", "http.hedge")}: error[HEDGE-NAME-001]: Cannot find name "missing" in this scope.\n`,
       ],
     ]);
+    written.mockRestore();
+  });
+
+  it("writes nothing for a package of more than one file, and says why", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() {}",
+      "src/utils.hedge": "fn helper() {}",
+    });
+    const written = vi.spyOn(stderr, "write").mockReturnValue(true);
+
+    const exitCode = await build(root);
+
+    expect(exitCode).toBe(1);
+    expect(written.mock.calls).toEqual([
+      [
+        "error[HEDGE-UNSUPPORTED-001]: a package of more than one file cannot be compiled to JavaScript yet\n",
+      ],
+    ]);
+    await expect(readdir(root)).resolves.toEqual(["src"]);
     written.mockRestore();
   });
 });
