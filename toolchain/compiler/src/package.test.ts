@@ -392,6 +392,108 @@ describe("the code generated for a module of a package", (): void => {
 });
 
 describe("a path into another module", (): void => {
+  const utils = { path: "utils.hedge", source: "fn helper() -> i32 { 1 }" };
+  const main = (body: string): { path: string; source: string } => ({
+    path: "main.hedge",
+    source: `fn main() { ${body} }`,
+  });
+
+  it.each([
+    { segment: "module", call: "self::nope::helper", names: "self::nope" },
+    { segment: "item", call: "self::utils::nope", names: "self::utils::nope" },
+    { segment: "root item", call: "package::nope", names: "package::nope" },
+    {
+      segment: "module before the item",
+      call: "package::nope::deeper::helper",
+      names: "package::nope",
+    },
+  ])(
+    "reports a missing $segment in `$call` as a module not found",
+    ({ call, names }): void => {
+      const result = compilePackage([main(`${call}();`), utils]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", `module not found: \`${names}\``],
+      ]);
+    },
+  );
+
+  it("finds a module below a directory that has no file of its own", (): void => {
+    const result = compilePackage([
+      main("let n: i32 = self::net::sibling::open();"),
+      { path: "net/sibling.hedge", source: "fn open() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reports an item of a directory that has no file of its own as a module not found", (): void => {
+    const result = compilePackage([
+      main("self::net::open();"),
+      { path: "net/sibling.hedge", source: "fn open() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "module not found: `self::net::open`"],
+    ]);
+  });
+
+  it.each([
+    { path: "main.hedge", call: "super::helper" },
+    { path: "utils.hedge", call: "super::super::helper" },
+  ])(
+    "rejects `$call` in $path as climbing above the root",
+    ({ path, call }): void => {
+      const source = `fn main() { ${call}(); }`;
+      const sources = [{ path, source }];
+      if (path !== "main.hedge") sources.push(root);
+
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [path, `\`${call}\` climbs above the package root`],
+      ]);
+    },
+  );
+
+  it("rejects `utils::helper()` with the `self::` path to use", (): void => {
+    const result = compilePackage([main("utils::helper();"), utils]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "`utils::helper` does not start at a module; use `self::utils::helper`",
+      ],
+    ]);
+  });
+
+  it("suggests a `package::` path when the module is not a child", (): void => {
+    const result = compilePackage([
+      root,
+      { path: "net/http.hedge", source: "fn go() { utils::helper(); }" },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "net/http.hedge",
+        "`utils::helper` does not start at a module; use `package::utils::helper`",
+      ],
+    ]);
+  });
+
+  it("still reads `utils::A` as the variant of an enum named like a module", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "enum utils { A } fn main() { let x = utils::A; }",
+      },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it.each([
     {
       reach: "a sibling",
