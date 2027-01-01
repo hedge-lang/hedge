@@ -1199,6 +1199,67 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it.each(["&self::utils::S", "&self::utils::N", "&self::utils::A[0]"])(
+    "borrows a const or static with `%s`",
+    (borrow): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { let r = ${borrow}; let n: i32 = *r; }`,
+        },
+        {
+          path: "utils.hedge",
+          source:
+            "const N: i32 = 4; static S: i32 = 5; static A: [i32; 1] = [1];",
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each(["self::utils::S", "self::utils::N"])(
+    "rejects `&mut %s` as a borrow of something not declared mut",
+    (path): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `fn main() { let r = &mut ${path}; }` },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          `Cannot borrow "${path}" as &mut because it is not declared mut.`,
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      use: "self::utils::nope = 1;",
+      message: "module not found: `self::utils::nope`",
+    },
+    {
+      use: "utils::S = 1;",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+    {
+      use: "let r = &utils::S;",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+  ])(
+    "reports only the path when `$use` reaches nothing",
+    ({ use, message }) => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `fn main() { ${use} }` },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([["main.hedge", message]]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

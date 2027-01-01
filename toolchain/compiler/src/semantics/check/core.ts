@@ -85,7 +85,7 @@ import {
   checkMutBorrowRootDeclaredMut,
   checkMutBorrowInGuard,
   checkMutBorrowRootIsNotItem,
-  isBorrowablePlace,
+  checkIsBorrowable,
   placeMutabilityViolation,
 } from "../places.js";
 import {
@@ -1334,17 +1334,8 @@ function analyzeReferenceExpression(
 ): Semantics.ReferenceExpression {
   const operand = analyzeExpression(ctx, expression.operand);
 
-  if (!isBorrowablePlace(expression.operand)) {
-    const type = emitError(
-      ctx,
-      { kind: "SemNotABorrowablePlace" },
-      expression.tokenId,
-    );
-    return {
-      ...expression,
-      operand,
-      type,
-    };
+  if (!checkIsBorrowable(ctx, expression.operand, expression.tokenId)) {
+    return { ...expression, operand, type: ALREADY_REPORTED };
   }
 
   if (expression.mutable) {

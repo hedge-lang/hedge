@@ -1,5 +1,5 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
-import { findModuleItem } from "./module-paths.js";
+import { findModuleItem, modulePathFailure } from "./module-paths.js";
 import type { AnalysisContext } from "./model.js";
 import { emitError, getType, resolve, currentFrame } from "./context.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -22,7 +22,7 @@ import type * as Semantics from "./ast.js";
  * existed to prevent.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
-export function isBorrowablePlace(expr: Parser.Expression): boolean {
+function isBorrowablePlace(expr: Parser.Expression): boolean {
   switch (expr.kind) {
     case "PathExpression":
       return expr.path.segments.length === 1 && !expr.path.absolute;
@@ -91,17 +91,15 @@ export function checkMutBorrowRootIsNotItem(
   operand: Parser.Expression,
   tokenId: number,
 ): void {
-  const name = bareName(parserProjectionRoot(operand));
-  if (name === undefined) return;
-  if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
+  const item = constOrStaticRoot(ctx, operand);
+  if (!isSome(item)) return;
   emitError(
     ctx,
-    { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: item.value },
     tokenId,
   );
 }
 
-/** The path a chain of fields and indexes starts from. */
 function parserProjectionRoot(
   expr: Parser.Expression,
 ): Parser.Path | undefined {
@@ -123,22 +121,49 @@ function bareName(path: Parser.Path | undefined): string | undefined {
   return path.segments[0];
 }
 
-/** Whether `expr` is a place in a const or static, named directly or by module
+/** The const or static `expr` is a place in, as written: by name or by module
  * path. */
-function isInConstOrStatic(
+function constOrStaticRoot(
+  ctx: AnalysisContext,
+  expr: Parser.Expression,
+): Option<string> {
+  const path = parserProjectionRoot(expr);
+  if (path === undefined) return none();
+  const written = path.segments.join("::");
+  const name = bareName(path);
+  if (name !== undefined) {
+    const isItem =
+      resolvesToConst(ctx, name) || resolvedNameIsStatic(ctx, name);
+    return isItem ? some(written) : none();
+  }
+  const target = findModuleItem(ctx, path.segments);
+  if (!isSome(target)) return none();
+  const { kind } = target.value.item;
+  return kind === "Const" || kind === "Static" ? some(written) : none();
+}
+
+/** Whether analyzing `expr` already reported that its path reaches nothing. */
+function startsAtUnreachedPath(
   ctx: AnalysisContext,
   expr: Parser.Expression,
 ): boolean {
   const path = parserProjectionRoot(expr);
-  if (path === undefined) return false;
-  const name = bareName(path);
-  if (name !== undefined) {
-    return resolvesToConst(ctx, name) || resolvedNameIsStatic(ctx, name);
+  if (path === undefined || bareName(path) !== undefined) return false;
+  return isSome(modulePathFailure(ctx, path.segments));
+}
+
+/** Whether `&` may take `operand`, reporting why not. */
+export function checkIsBorrowable(
+  ctx: AnalysisContext,
+  operand: Parser.Expression,
+  tokenId: number,
+): boolean {
+  if (isBorrowablePlace(operand)) return true;
+  if (isSome(constOrStaticRoot(ctx, operand))) return true;
+  if (!startsAtUnreachedPath(ctx, operand)) {
+    emitError(ctx, { kind: "SemNotABorrowablePlace" }, tokenId);
   }
-  const target = findModuleItem(ctx, path.segments);
-  if (!isSome(target)) return false;
-  const { kind } = target.value.item;
-  return kind === "Const" || kind === "Static";
+  return false;
 }
 
 function rootPathName(expr: Semantics.Expression): string | undefined {
@@ -347,11 +372,13 @@ export function checkIsAssignablePlace(
   rawLhs: Parser.Expression,
   tokenId: number,
 ): boolean {
-  if (isInConstOrStatic(ctx, rawLhs)) {
+  if (isSome(constOrStaticRoot(ctx, rawLhs))) {
     emitError(ctx, { kind: "SemCannotAssignToImmutableBinding" }, tokenId);
     return false;
   }
   if (isBorrowablePlace(rawLhs)) return true;
-  emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
+  if (!startsAtUnreachedPath(ctx, rawLhs)) {
+    emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
+  }
   return false;
 }
