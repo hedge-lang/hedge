@@ -317,6 +317,9 @@ function analyzeModulePath(
   path: Parser.PathExpression,
 ): Option<Semantics.PathExpression> {
   const { segments } = path.path;
+  // `package::A` is the item of a type named `package`, if one is in scope. A
+  // longer path can only be a module path.
+  if (segments.length === 2 && namesType(ctx, segments[0] ?? "")) return none();
   const prefix = readModulePrefix(ctx, segments);
   if (prefix.kind === "None") return analyzeUnprefixedPath(ctx, path);
   if (prefix.kind === "AboveRoot") {

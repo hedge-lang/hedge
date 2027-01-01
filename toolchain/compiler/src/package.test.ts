@@ -576,6 +576,31 @@ describe("a path into another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it("reads `package::A` as a variant, not the function `A`, where an enum is named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A } fn A() {} fn main() { let x: package = package::A; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("still reads `package::utils::helper` as a function where an enum is named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A } fn main() { let n: i32 = package::utils::helper(); }",
+      },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("rejects `utils::helper()` with the `self::` path to use", (): void => {
     const result = compilePackage([main("utils::helper();"), utils]);
 
