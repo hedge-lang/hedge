@@ -151,6 +151,16 @@ function recordLocalUse(
   }
 }
 
+/** The module a path's prefix starts from. */
+function moduleBase(
+  ctx: AnalysisContext,
+  head: string | undefined,
+): Option<readonly string[]> {
+  if (head === "self") return some(ctx.modulePath);
+  if (head === "package") return some([]);
+  return none();
+}
+
 /** A `self::` path to a function, which is then known by its own name. */
 function analyzeModulePath(
   ctx: AnalysisContext,
@@ -158,8 +168,9 @@ function analyzeModulePath(
 ): Option<Semantics.PathExpression> {
   const [head, ...rest] = path.path.segments;
   const name = rest.pop();
-  if (head !== "self" || name === undefined) return none();
-  const module = ctx.modules.get([...ctx.modulePath, ...rest].join("::"));
+  const base = moduleBase(ctx, head);
+  if (!isSome(base) || name === undefined) return none();
+  const module = ctx.modules.get([...base.value, ...rest].join("::"));
   if (module?.functionNames.has(name) !== true) return none();
   const found = module.frame.vars.get(name);
   if (found === undefined) return none();
