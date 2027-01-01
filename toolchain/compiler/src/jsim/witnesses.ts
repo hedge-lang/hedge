@@ -24,7 +24,6 @@ import type {
 import { type Option, isSome, none, some, unwrapSomeOr } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
-import { WITNESS_CACHE_HELPER_NAME } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** Reserves a collision-safe emitted name for a hidden witness parameter
@@ -506,8 +505,10 @@ export function reserveHoistedWitnessConsts(ctx: JsimContext): void {
 
 /** The hoisted witness-object and primitive-witness declarations, built
  * from what was referenced during lowering - prepended to the program. */
-export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
-  const cache = reserveTopLevelName(ctx, WITNESS_CACHE_HELPER_NAME);
+export function hoistedWitnessDecls(
+  ctx: JsimContext,
+  cache: string,
+): JSIM.Item[] {
   const decls: JSIM.Item[] = [];
   if (ctx.primitiveEqWitness.name !== undefined) {
     decls.push({

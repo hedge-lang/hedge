@@ -20,11 +20,15 @@ import { isSome, none, some } from "../option.js";
 import type { Token } from "../lexer/token.js";
 import { isPreludeToken } from "../lexer/synthetic-span.js";
 import type * as JSIM from "./ast.js";
+import { WITNESS_CACHE_HELPER_NAME } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** A second name for each module function that a module path names and a
  * nested function hides. A function is hoisted, so it can be read here. */
-function declareModuleAliases(ctx: JsimContext): JSIM.LetStatement[] {
+function declareModuleAliases(
+  ctx: JsimContext,
+  staticNames: ReadonlySet<string>,
+): JSIM.LetStatement[] {
   const { moduleUses, nestedFunctionNames } = ctx.facts;
   const hidden = [...new Set(moduleUses.values())].filter((name) =>
     nestedFunctionNames.has(name),
@@ -33,7 +37,7 @@ function declareModuleAliases(ctx: JsimContext): JSIM.LetStatement[] {
     const alias = reserveTopLevelName(
       ctx,
       `__hedgeModule_${name}`,
-      nestedFunctionNames,
+      new Set([...nestedFunctionNames, ...staticNames]),
     );
     ctx.moduleAliases.set(name, alias);
     return {
@@ -81,7 +85,19 @@ export function toJsim(
   reserveMethodFreeFnNames(ctx, methodOwners);
   reserveHoistedWitnessConsts(ctx);
   reserveSpecializedNames(ctx);
-  const moduleAliases = declareModuleAliases(ctx);
+  // A static emits a function of its own name. A local of the same name only
+  // shadows it, so these stay out of `topLevelNames`.
+  const staticNames = new Set(
+    program.items
+      .filter((item) => item.kind === "Static")
+      .map((item) => item.name.text),
+  );
+  const moduleAliases = declareModuleAliases(ctx, staticNames);
+  const witnessCache = reserveTopLevelName(
+    ctx,
+    WITNESS_CACHE_HELPER_NAME,
+    staticNames,
+  );
   const preludeFns = new Set<string>();
   const bodyItems = [
     ...methodOwners.flatMap((owner) => {
@@ -101,7 +117,7 @@ export function toJsim(
     items: pruneUnreferencedFunctions(
       [
         ...moduleAliases,
-        ...hoistedWitnessDecls(ctx),
+        ...hoistedWitnessDecls(ctx, witnessCache),
         ...bodyItems,
         ...specializedFunctionCopies(ctx, bodyItems),
       ],

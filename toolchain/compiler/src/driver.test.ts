@@ -1020,6 +1020,36 @@ describe("module path codegen", (): void => {
   });
 });
 
+describe("generated names beside a static", (): void => {
+  it("calls the module's function past a static named like its alias", (): void => {
+    const js = emittedJs(`
+      fn helper() -> i32 { 1 }
+      static __hedgeModule_helper: i32 = 2;
+      fn main() {
+        fn helper() -> i32 { 9 }
+        print(self::helper() + __hedgeModule_helper);
+      }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["3"]);
+  });
+
+  it("builds a witness beside a static named like the cache helper", (): void => {
+    const js = emittedJs(`
+      trait Tr { fn a(&self) -> i32; fn d(&self) -> i32 { self.a() } }
+      struct P {}
+      impl Tr for P { fn a(&self) -> i32 { 5 } }
+      struct G<T> { t: T }
+      impl<T: Tr> Tr for G<T> { fn a(&self) -> i32 { self.t.a() } }
+      fn run<T: Tr>(x: T) -> i32 { G { t: x }.d() }
+      static __hedgeCachedWitness: i32 = 2;
+      fn main() { print(run(P {}) + __hedgeCachedWitness); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["7"]);
+  });
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`
