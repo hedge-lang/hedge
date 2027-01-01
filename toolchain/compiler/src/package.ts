@@ -71,7 +71,7 @@ export function compilePackage(
   const root = compiled.find((file) => file.path === ROOT_MODULE);
   if (root === undefined) {
     const missing = errorDiagnostic({ kind: "PackageMissingRoot" }, none());
-    return { diagnostics: [missing], files: [], code: none() };
+    return { diagnostics: [missing], files: compiled, code: none() };
   }
   if (!compiled.every((file) => isSome(file.code))) {
     return { diagnostics: [], files: compiled, code: none() };

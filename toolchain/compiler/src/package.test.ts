@@ -132,4 +132,17 @@ describe("compiling the modules of a package", (): void => {
       ],
     ]);
   });
+
+  it("reports the errors of every module when there is no root", (): void => {
+    const result = compilePackage([
+      { path: "net.hedge", source: "fn connect() { missing(); }" },
+    ]);
+
+    expect(result.diagnostics.map((each) => messageOf(each))).toEqual([
+      "a package needs a `src/main.hedge` file",
+    ]);
+    expect(reported(result)).toEqual([
+      ["net.hedge", 'Cannot find name "missing" in this scope.'],
+    ]);
+  });
 });

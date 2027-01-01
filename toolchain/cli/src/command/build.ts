@@ -85,7 +85,8 @@ async function sourcesIn(
       const entered = await realpath(join(src, path));
       if (reading.some((each) => contains(entered, each))) continue;
       found.push(...(await sourcesIn(src, path, reading)));
-    } else if (name.endsWith(".hedge")) {
+      // Reading a named pipe or a device may never finish.
+    } else if (name.endsWith(".hedge") && target.isFile()) {
       found.push({ path, source: await readFile(join(src, path), "utf8") });
     }
   }
@@ -97,7 +98,8 @@ async function targetOf(path: string): Promise<Stats | undefined> {
   try {
     return await stat(path);
   } catch (error: unknown) {
-    if (hasCode(error, "ENOENT") || hasCode(error, "ELOOP")) return undefined;
+    const nowhere = ["ENOENT", "ENOTDIR", "ELOOP"];
+    if (nowhere.some((code) => hasCode(error, code))) return undefined;
     throw error;
   }
 }

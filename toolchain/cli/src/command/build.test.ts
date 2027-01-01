@@ -7,6 +7,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stderr } from "node:process";
@@ -83,6 +84,28 @@ describe("building a package", (): void => {
     async (name): Promise<void> => {
       const root = await writePackage({ "src/main.hedge": "fn main() {}" });
       await symlink(join(root, "nowhere"), join(root, "src", name), "junction");
+
+      await expect(build(root)).resolves.toBe(0);
+    },
+  );
+
+  it("builds past a link that runs through a file", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() {}",
+      "notes.txt": "",
+    });
+    const through = join(root, "notes.txt", "child");
+    await symlink(through, join(root, "src/gone.hedge"), "junction");
+
+    await expect(build(root)).resolves.toBe(0);
+  });
+
+  // Windows has no named pipes in the file system.
+  it.runIf(process.platform !== "win32")(
+    "does not read a named pipe called .hedge",
+    async (): Promise<void> => {
+      const root = await writePackage({ "src/main.hedge": "fn main() {}" });
+      execFileSync("mkfifo", [join(root, "src/pipe.hedge")]);
 
       await expect(build(root)).resolves.toBe(0);
     },
