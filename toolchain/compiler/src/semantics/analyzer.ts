@@ -213,7 +213,7 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
       analyzeAttribute(ctx, attr),
     );
     const items = source.items.map((item) => analyzeItem(ctx, item));
-    return { entry, program: { ...source, attributes, items } };
+    return { entry, program: { kind: "Program", attributes, items } };
   });
 }
 
