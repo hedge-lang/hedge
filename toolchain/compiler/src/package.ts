@@ -34,8 +34,8 @@ const ROOT_MODULE = "main.hedge";
 /** Whether the whole of `name` is one identifier. `_` binds nothing. */
 function isModuleName(name: string): boolean {
   const [first] = tokenize(name).tokens;
-  if (name === "_" || first?.kind !== "ident") return false;
-  return first.span.start === 0 && first.span.end === name.length;
+  // The text of `r#name` is `name`, so the raw spelling does not match.
+  return name !== "_" && first?.kind === "ident" && first.text === name;
 }
 
 /** What is wrong with the names that `path` gives its module. */

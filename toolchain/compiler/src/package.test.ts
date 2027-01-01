@@ -77,6 +77,8 @@ describe("compiling the modules of a package", (): void => {
     { path: "y .hedge", name: "y " },
     { path: " z.hedge", name: " z" },
     { path: "my-net/http.hedge", name: "my-net" },
+    { path: "r#match.hedge", name: "r#match" },
+    { path: "r#net/http.hedge", name: "r#net" },
   ])("rejects $path, which cannot name a module", ({ path, name }) => {
     const result = compilePackage([root, { path, source: "fn f() {}" }]);
 
@@ -108,5 +110,26 @@ describe("compiling the modules of a package", (): void => {
 
     expect(result.diagnostics).toEqual([]);
     expect(isSome(result.code)).toBe(false);
+  });
+
+  it("passes the compile options on to each module", (): void => {
+    const source = `
+      struct Loud { id: i32 }
+      impl Drop for Loud { fn drop(&mut self) {} }
+      fn take(x: Loud) {}
+      fn f(c: bool) { let x = Loud { id: 1 }; if c { take(x); } }
+      fn main() {}
+    `;
+
+    const result = compilePackage([{ path: "main.hedge", source }], {
+      warnDropFlags: true,
+    });
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "`x` needs a runtime drop flag: it is moved on some paths but not others",
+      ],
+    ]);
   });
 });

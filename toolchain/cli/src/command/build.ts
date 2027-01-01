@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import type { Stats } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import { stderr, stdout } from "node:process";
 
 import {
@@ -21,7 +28,8 @@ export async function build(
   path: string,
   options: CompileOptions = {},
 ): Promise<number> {
-  if ((await stat(path)).isDirectory()) return buildPackage(path, options);
+  const target = await targetOf(path);
+  if (target?.isDirectory()) return buildPackage(path, options);
   const result = compile(await readFile(path, "utf8"), options);
   report([renderDiagnostics(result.diagnostics)]);
   return emit(result.code, path, path.replace(/\.hed(ge)?$/u, ""));
@@ -32,7 +40,7 @@ async function buildPackage(
   options: CompileOptions,
 ): Promise<number> {
   const src = join(root, "src");
-  const result = compilePackage(await sourcesIn(src, ""), options);
+  const result = compilePackage(await sourcesIn(src, "", []), options);
   report([
     renderDiagnostics(result.diagnostics),
     ...result.files.flatMap((file) =>
@@ -50,9 +58,14 @@ function report(rendered: readonly string[]): void {
 }
 
 /** The source files in `src/<folder>` and below, in the order of their paths.
- * Hidden entries are not part of a package, and neither is a link that points
- * nowhere. A package with no `src/` directory has none. */
-async function sourcesIn(src: string, folder: string): Promise<SourceFile[]> {
+ * Hidden entries are not part of a package, and neither is a link that leads
+ * nowhere or back into a folder being read. A package with no `src/` directory
+ * has none. `above` holds the real paths of the folders being read. */
+async function sourcesIn(
+  src: string,
+  folder: string,
+  above: readonly string[],
+): Promise<SourceFile[]> {
   const entries = await readdir(join(src, folder), {
     withFileTypes: true,
   }).catch((error: unknown) => {
@@ -68,7 +81,10 @@ async function sourcesIn(src: string, folder: string): Promise<SourceFile[]> {
     const target = await targetOf(join(src, path));
     if (target === undefined) continue;
     if (target.isDirectory()) {
-      found.push(...(await sourcesIn(src, path)));
+      const reading = [...above, await realpath(join(src, folder))];
+      const entered = await realpath(join(src, path));
+      if (reading.some((each) => contains(entered, each))) continue;
+      found.push(...(await sourcesIn(src, path, reading)));
     } else if (name.endsWith(".hedge")) {
       found.push({ path, source: await readFile(join(src, path), "utf8") });
     }
@@ -76,12 +92,20 @@ async function sourcesIn(src: string, folder: string): Promise<SourceFile[]> {
   return found;
 }
 
-/** What is at `path`, following links, if anything is. */
+/** What is at `path`, following links, if they lead to anything. */
 async function targetOf(path: string): Promise<Stats | undefined> {
-  return stat(path).catch((error: unknown) => {
-    if (hasCode(error, "ENOENT")) return undefined;
+  try {
+    return await stat(path);
+  } catch (error: unknown) {
+    if (hasCode(error, "ENOENT") || hasCode(error, "ELOOP")) return undefined;
     throw error;
-  });
+  }
+}
+
+/** Whether `path` is `folder` or is somewhere under it. */
+function contains(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return !inside.startsWith("..") && !isAbsolute(inside);
 }
 
 function joined(folder: string, name: string): string {

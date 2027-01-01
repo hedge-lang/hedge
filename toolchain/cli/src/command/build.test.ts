@@ -88,6 +88,17 @@ describe("building a package", (): void => {
     },
   );
 
+  it.each([
+    { target: "itself", link: "src/me", at: "src/me" },
+    { target: "its own folder", link: "src/again", at: "src" },
+    { target: "the package root", link: "src/up", at: "" },
+  ])("builds past a link to $target", async ({ link, at }): Promise<void> => {
+    const root = await writePackage({ "src/main.hedge": "fn main() {}" });
+    await symlink(join(root, at), join(root, link), "junction");
+
+    await expect(build(root)).resolves.toBe(0);
+  });
+
   it("reads the modules of a linked folder", async (): Promise<void> => {
     const root = await writePackage({
       "src/main.hedge": "fn main() {}",
@@ -160,6 +171,12 @@ describe("building a package", (): void => {
 });
 
 describe("build", (): void => {
+  it("fails to open a file that does not exist", async (): Promise<void> => {
+    await expect(build(join(dir, "nope.hedge"))).rejects.toThrow(
+      /^ENOENT: no such file or directory, open /u,
+    );
+  });
+
   it("compiles a file to JS with no options", async (): Promise<void> => {
     const file = await writeSource(
       "main.hedge",
