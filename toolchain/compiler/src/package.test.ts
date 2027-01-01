@@ -336,4 +336,37 @@ describe("compiling the modules of a package", (): void => {
       ],
     ]);
   });
+
+  it("does not satisfy an operator with another module's blanket impl", (): void => {
+    const blanket =
+      "impl<T> Add for T { type Output = Self; fn add(self, o: T) -> T { self } }";
+    const user =
+      "struct B { n: i32 } fn g() { let c = B { n: 1 } + B { n: 2 }; }";
+
+    const result = compilePackage([
+      { path: "a.hedge", source: blanket },
+      { path: "b.hedge", source: user },
+      root,
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["b.hedge", "the trait bound `B: Add` is not satisfied"],
+      ["b.hedge", "the trait bound `B: Add` is not satisfied"],
+    ]);
+  });
+
+  it("finds no conflict between an impl and another module's blanket impl", (): void => {
+    const blanket =
+      "impl<T> Add for T { type Output = Self; fn add(self, o: T) -> T { self } }";
+    const own =
+      "struct B { n: i32 } impl Add for B { type Output = B; fn add(self, o: B) -> B { self } }";
+
+    const result = compilePackage([
+      { path: "a.hedge", source: blanket },
+      { path: "b.hedge", source: own },
+      root,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
 });

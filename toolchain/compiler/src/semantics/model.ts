@@ -77,7 +77,7 @@ export interface AnalysisContext {
    * how deeply the impl itself is nested, so scoping it like a type name
    * would make coherence checking depend on textual position.
    */
-  readonly implRegistry: RegisteredImpl[];
+  implRegistry: RegisteredImpl[];
   /** Structural overlaps between a bounded blanket impl and a concrete one,
    * decided only after every impl is registered. */
   readonly pendingBlanketOverlaps: PendingBlanketOverlap[];

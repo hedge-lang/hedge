@@ -59,14 +59,15 @@ export interface ModulesAnalysis<Module> {
 }
 
 /** What one module declares and what is found wrong with it. Each has its own
- * top scope, seeded from the shared one, so that no module sees another's
- * names or methods. */
+ * top scope and impls, seeded from the shared ones, so that no module sees
+ * another's names, methods or impls. */
 interface ModuleScope {
   readonly source: Parser.Program;
   readonly allItems: readonly DepthedItem[];
   readonly frame: ScopeFrame;
   readonly methodIndex: AnalysisContext["methodIndex"];
   readonly assocConstIndex: AnalysisContext["assocConstIndex"];
+  readonly implRegistry: AnalysisContext["implRegistry"];
   readonly diagnostics: Diagnostic[];
 }
 
@@ -76,6 +77,7 @@ function enterModule(ctx: AnalysisContext, scope: ModuleScope): void {
   ctx.methodIndex = scope.methodIndex;
   ctx.assocConstIndex = scope.assocConstIndex;
   ctx.diagnostics = scope.diagnostics;
+  ctx.implRegistry = scope.implRegistry;
 }
 
 /** A scope for `source` that starts with everything `outer` has declared. */
@@ -105,6 +107,7 @@ function moduleScope(
         new Map(byName),
       ]),
     ),
+    implRegistry: [...outer.implRegistry],
     diagnostics: [],
   };
 }
@@ -251,6 +254,7 @@ export function analyzeModules<
     frame: rootFrame,
     methodIndex: ctx.methodIndex,
     assocConstIndex: ctx.assocConstIndex,
+    implRegistry: ctx.implRegistry,
     diagnostics: ctx.diagnostics,
   };
   const [library] = analyzeScopes(ctx, [{ scope: shared }], []);
