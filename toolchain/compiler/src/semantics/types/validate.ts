@@ -774,6 +774,14 @@ export function resolveStaticType(
   return type;
 }
 
+/** A module's statics are bound after the consts a type may need, so one not
+ * bound yet is found among the module's items. */
+function namesStatic(ctx: AnalysisContext, name: string): boolean {
+  if (findStaticFrameIndex(ctx, name) >= 0) return true;
+  const item = ctx.modules.get(ctx.modulePath.join("::"))?.items.get(name);
+  return item?.kind === "Static";
+}
+
 /**
  * Resolves a reference inside a const-folded expression, by name or by module
  * path, to another const's value, a "references a static" rejection, or
@@ -806,7 +814,7 @@ export function resolveConstRef(
     // expression.
     return { kind: "NotFoldable", tokenId };
   }
-  if (findStaticFrameIndex(ctx, name) >= 0) {
+  if (namesStatic(ctx, name)) {
     return { kind: "NotFoldable", tokenId };
   }
   return { kind: "Undeclared", tokenId, name };
@@ -1240,6 +1248,54 @@ export function resolveTraitMethodSignature(
   };
 }
 
+/** The type a signature is registered with. `resolveSlice1Type` reads only a
+ * literal array length, so any other is folded here. */
+export function resolveSignatureType(
+  ctx: AnalysisContext,
+  written: Parser.Type,
+  fallbackTokenId: number,
+): Semantics.Type {
+  return withFoldedLengths(
+    ctx,
+    written,
+    resolveSlice1Type(ctx, written, fallbackTokenId),
+  );
+}
+
+/** `resolved` with each array length of `written` folded. A length that does
+ * not fold is reported where the signature is checked. */
+function withFoldedLengths(
+  ctx: AnalysisContext,
+  written: Parser.Type,
+  resolved: Semantics.Type,
+): Semantics.Type {
+  if (written.kind === "ReferenceType" && resolved.kind === "ReferenceType") {
+    const referent = withFoldedLengths(
+      ctx,
+      written.referent,
+      resolved.referent,
+    );
+    return { ...resolved, referent };
+  }
+  if (written.kind !== "ArrayType" || resolved.kind !== "ArrayType") {
+    return resolved;
+  }
+  const elementType = withFoldedLengths(
+    ctx,
+    written.elementType,
+    resolved.elementType,
+  );
+  const outcome = foldConstExpression(
+    written.length,
+    some({ kind: "unbounded" }),
+    (path, tokenId) => resolveConstRef(ctx, path, tokenId),
+  );
+  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") {
+    return { ...resolved, elementType };
+  }
+  return { ...resolved, elementType, length: Number(outcome.value.value) };
+}
+
 export function fnSignatureType(
   ctx: AnalysisContext,
   signature: Parser.FunctionSignature,
@@ -1258,10 +1314,10 @@ function resolveFnSignatureType(
   validateGenericParamDefaults(ctx, signature.generics);
   const filled = fillSignatureLifetimes(signature.receiver, {
     params: signature.params.map((p) =>
-      resolveSlice1Type(ctx, p.type, p.type.tokenId),
+      resolveSignatureType(ctx, p.type, p.type.tokenId),
     ),
     returnType: mapSome(signature.returnType, (returnType) =>
-      resolveSlice1Type(ctx, returnType, returnType.tokenId),
+      resolveSignatureType(ctx, returnType, returnType.tokenId),
     ),
   });
   const type: Semantics.FunctionType = {

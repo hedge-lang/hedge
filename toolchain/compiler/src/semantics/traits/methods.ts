@@ -20,6 +20,7 @@ import {
 import {
   buildImplDecl,
   resolveMethodSignatureTypes,
+  resolveSignatureType,
 } from "../types/validate.js";
 import {
   declaredGenericParamBoundRefs,
@@ -430,7 +431,7 @@ function indexInherentMethods(
         item.generics,
         item.whereClause,
         decl.signature,
-        resolveSlice1Type,
+        resolveSignatureType,
       );
     return [
       {

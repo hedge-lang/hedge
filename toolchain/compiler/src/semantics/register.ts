@@ -7,6 +7,7 @@ import {
   validateGenericParamDefaults,
   validateSlice1Type,
   validateTraitBoundNames,
+  resolveSignatureType,
 } from "./types/validate.js";
 import {
   declaredAssociatedTypeNames,
@@ -405,7 +406,7 @@ function resolveTraitMethodsQuiet(
             item.whereClause,
             decl,
             false,
-            resolveSlice1Type,
+            resolveSignatureType,
             resolveTraitName,
           ),
         ];
@@ -418,7 +419,7 @@ function resolveTraitMethodsQuiet(
             item.whereClause,
             decl.signature,
             true,
-            resolveSlice1Type,
+            resolveSignatureType,
             resolveTraitName,
           ),
         ];
@@ -961,29 +962,36 @@ export function registerConstsAndStatics(
   ctx: AnalysisContext,
   items: readonly Parser.Item[],
 ): void {
-  // Pre-scanned up front, independent of registration order: a static gets
-  // `bind()`-registered into `currentScope` as this loop runs (below), so a
-  // same-frame const/static name collision would otherwise be order-
-  // dependent - caught (mislabeled "collides with an existing function
-  // name") only when the static happens to be processed first, missed
-  // entirely when the const comes first. Checking against this frame's full
-  // const-name set, decided before either kind is registered, reports
-  // exactly one correctly-labeled diagnostic regardless of file order.
-  const constNamesInFrame = new Set(
-    items.filter((item) => item.kind === "Const").map((item) => item.name.text),
-  );
+  registerConsts(ctx, items);
+  registerStatics(ctx, items);
+}
 
+/** Declares the consts of `items`, folding none. A type or signature may name
+ * one as an array length, so a module declares them before either is read. */
+export function registerConsts(
+  ctx: AnalysisContext,
+  items: readonly Parser.Item[],
+): void {
   // A block-local function is only bound into scope as the statement walk
   // reaches it, after this registration, so `currentScope` cannot be what
   // detects a same-block function name.
   const functionNamesInFrame = new Set(items.flatMap(declaredFunctionName));
-
   for (const item of items) {
-    if (item.kind === "Const") {
-      registerConst(ctx, functionNamesInFrame, item);
-    } else if (item.kind === "Static") {
-      registerStatic(ctx, constNamesInFrame, item);
-    }
+    if (item.kind === "Const") registerConst(ctx, functionNamesInFrame, item);
+  }
+}
+
+/** Declares the statics of `items`, whose types must be readable. */
+export function registerStatics(
+  ctx: AnalysisContext,
+  items: readonly Parser.Item[],
+): void {
+  // A const and static of one name are reported at the static, in either order.
+  const constNamesInFrame = new Set(
+    items.filter((item) => item.kind === "Const").map((item) => item.name.text),
+  );
+  for (const item of items) {
+    if (item.kind === "Static") registerStatic(ctx, constNamesInFrame, item);
   }
 }
 
@@ -1014,7 +1022,6 @@ function registerConst(
 ): void {
   const frame = currentFrame(ctx);
   const constFrame = frame.constDecls;
-  const staticFrame = frame.staticTypes;
   const currentScope = frame.vars;
 
   if (constFrame.has(item.name.text)) {
@@ -1028,23 +1035,16 @@ function registerConst(
       item.name.tokenId,
     );
   } else {
-    // A same-frame static collision is reported once, from the static
-    // branch below (via `constNamesInFrame`) - skip the function check
-    // here for a name that's actually a static, so a static processed
-    // earlier in this same loop (and thus already `bind()`-ed into
-    // `currentScope`) doesn't produce a second, mislabeled diagnostic.
+    // A reference to this name would be ambiguous: `analyzeExpression` always
+    // tries `analyzeConstReference` first (see its "PathExpression" case), so
+    // `X()` against a same-named function would inline the const and try to
+    // call its literal value instead of calling the function. Still registers
+    // below so the const is still usable under its own name; the diagnostic
+    // already blocks codegen.
     if (
-      !staticFrame.has(item.name.text) &&
-      (currentScope.has(item.name.text) ||
-        functionNamesInFrame.has(item.name.text))
+      currentScope.has(item.name.text) ||
+      functionNamesInFrame.has(item.name.text)
     ) {
-      // A reference to this name would be ambiguous: `analyzeExpression`
-      // always tries `analyzeConstReference` first (see its
-      // "PathExpression" case), so `X()` against a same-named function
-      // would inline the const and try to call its literal value
-      // instead of calling the function - a real miscompile, not just
-      // shadowing. Still registers below so the const is still usable
-      // under its own name; the diagnostic already blocks codegen.
       emitError(
         ctx,
         { kind: "SemConstCollidesWithFunction", name: item.name.text },

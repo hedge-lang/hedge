@@ -1075,6 +1075,57 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it.each(["N", "self::utils::N"])(
+    "gives `[i32; %s]` its length in a parameter, a field and a trait method",
+    (length): void => {
+      const own = length === "N" ? "const N: usize = 4;" : "";
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${own} fn f(a: [i32; ${length}]) {} struct S { a: [i32; ${length}] }
+            trait T { fn g(a: [i32; ${length}]); }
+            fn main() { f([0; 4]); let s = S { a: [0; 4] }; let l: [i32; ${length}] = [0; ${length}]; }`,
+        },
+        { path: "utils.hedge", source: "const N: usize = 4;" },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("rejects a const built from a static where a field needs its value", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "static S: usize = 4; const N: usize = S; struct A { a: [i32; N] } fn main() {}",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "const `N`'s initializer must be a compile-time constant expression",
+      ],
+    ]);
+  });
+
+  it.each([
+    {
+      where: "an impl method",
+      source:
+        "struct P {} impl P { fn f(a: [i32; 2 + 2]) {} } fn main() { P::f([0; 4]); }",
+    },
+    {
+      where: "a nested fn",
+      source: "fn main() { fn f(a: [i32; 2 + 2]) {} f([0; 4]); }",
+    },
+  ])("folds an array length in the signature of $where", ({ source }) => {
+    const result = compilePackage([{ path: "main.hedge", source }]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

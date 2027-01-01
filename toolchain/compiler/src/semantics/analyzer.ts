@@ -4,7 +4,8 @@ import { dropImplApplies } from "./traits/dispatch.js";
 import {
   collectAllItems,
   refreshTraitTypes,
-  registerConstsAndStatics,
+  registerConsts,
+  registerStatics,
   resolveFrameConsts,
   registerImpls,
   reportForeignOverlaps,
@@ -326,6 +327,9 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
   each(({ source }) => {
     registerTypeNames(ctx, source.items);
   });
+  each(({ source }) => {
+    registerConsts(ctx, source.items);
+  });
   each(({ allItems }) => {
     registerTraits(ctx, allItems);
   });
@@ -348,7 +352,7 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
     bindFunctions(ctx, source.items);
   });
   each(({ source }) => {
-    registerConstsAndStatics(ctx, source.items);
+    registerStatics(ctx, source.items);
   });
   // A const may be built from one of any module, so all are declared first.
   each(() => {
