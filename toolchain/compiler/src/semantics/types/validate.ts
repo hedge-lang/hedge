@@ -942,18 +942,15 @@ export function resolveConstDecl(
     frameIndex >= 0,
     `resolveConstDecl called for undeclared const \`${name}\``,
   );
-  const valueFrame = ctx.frames[frameIndex]?.constValues;
-  assert(valueFrame !== undefined, "const value scope frame missing");
-
-  const cached = valueFrame.get(name);
-  if (cached !== undefined) {
-    return cached;
-  }
   const decl = ctx.frames[frameIndex]?.constDecls.get(name);
   assert(
     decl !== undefined,
     `resolveConstDecl found no decl for \`${name}\` in its own frame`,
   );
+  const cached = ctx.constEntries.get(decl);
+  if (cached !== undefined) {
+    return cached;
+  }
 
   // A local const is its own item, not a closure - it doesn't inherit an
   // enclosing function's generics any more than a nested fn/struct/enum
@@ -977,7 +974,7 @@ export function resolveConstDecl(
   );
 
   const entry: ConstEntry = { declaredType, value };
-  valueFrame.set(name, entry);
+  ctx.constEntries.set(decl, entry);
   return entry;
 }
 

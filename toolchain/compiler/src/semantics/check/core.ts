@@ -69,7 +69,8 @@ import {
 } from "../substitute.js";
 import {
   analyzeConstStatement,
-  registerConstsAndStatics,
+  registerConsts,
+  registerStatics,
   resolveFrameConsts,
 } from "../register.js";
 import { reconcileExpressionType } from "../reconcile.js";
@@ -814,8 +815,10 @@ function analyzeBlock(
   expectedType?: Semantics.Type,
 ): Semantics.Block {
   pushFrame(ctx);
+  // A generic default may name a const of this block as an array length.
+  registerConsts(ctx, block.statements);
   registerTypeDecls(ctx, block.statements);
-  registerConstsAndStatics(ctx, block.statements);
+  registerStatics(ctx, block.statements);
   resolveFrameConsts(ctx);
   const analyzedStatements = block.statements.map((statement) =>
     analyzeStatement(ctx, statement),

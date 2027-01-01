@@ -15,7 +15,6 @@ import type * as Semantics from "./ast.js";
 export interface ScopeFrame {
   readonly vars: Map<string, ScopedVariable>;
   readonly constDecls: Map<string, Parser.ConstDecl>;
-  readonly constValues: Map<string, ConstEntry>;
   readonly staticTypes: Map<string, Semantics.Type>;
   readonly types: Map<string, Semantics.StructDecl>;
   readonly enums: Map<string, Semantics.EnumDecl>;
@@ -95,6 +94,10 @@ export interface AnalysisContext {
   readonly tokens: readonly Token[];
   /** The consts whose initializers are being folded, to detect a cycle. */
   readonly constResolving: Set<Parser.ConstDecl>;
+  /** Each folded const, by its declaration: a signature indexed ahead of its
+   * block reads the same const through another frame, and it must be folded,
+   * and reported, once. */
+  readonly constEntries: Map<Parser.ConstDecl, ConstEntry>;
   /**
    * The currently-open item's own type-parameter names, pushed/popped per
    * `fn`/`struct`/`enum`. Only the top is ever consulted - a nested local
@@ -294,6 +297,8 @@ export interface StructuralScope {
   readonly structs: ReadonlyMap<string, number>;
   readonly enums: ReadonlyMap<string, number>;
   readonly traits: ReadonlyMap<string, number>;
+  /** A const can be an array length in the signature of an impl beside it. */
+  readonly consts: ReadonlyMap<string, Parser.ConstDecl>;
   /** Every struct and enum above, by its name's tokenId. */
   readonly declarations: ReadonlyMap<
     number,

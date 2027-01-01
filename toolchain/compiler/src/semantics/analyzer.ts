@@ -100,7 +100,6 @@ function moduleScope(
     frame: {
       vars: new Map(frame.vars),
       constDecls: new Map(frame.constDecls),
-      constValues: new Map(frame.constValues),
       staticTypes: new Map(frame.staticTypes),
       types: new Map(frame.types),
       enums: new Map(frame.enums),
@@ -474,6 +473,7 @@ export function analyzeModules<
     currentFunction: none(),
     tokens,
     constResolving: new Set(),
+    constEntries: new Map(),
     genericParamStack: [],
     genericParamBoundStack: [],
     implRegistry: [],

@@ -34,7 +34,6 @@ export function newScopeFrame(kind: ScopeFrame["kind"] = "block"): ScopeFrame {
   return {
     vars: new Map(),
     constDecls: new Map(),
-    constValues: new Map(),
     staticTypes: new Map(),
     types: new Map(),
     enums: new Map(),
@@ -452,10 +451,26 @@ export const EMPTY_STRUCTURAL_SCOPE: StructuralScope = {
   structs: new Map(),
   enums: new Map(),
   traits: new Map(),
+  consts: new Map(),
   declarations: new Map(),
 };
 
-/** Extends `scope` with every struct/enum/trait declared directly in
+/** A frame holding the consts `scope` sees that the module's own frame does
+ * not: those of a block, which a signature there can name. */
+export function constFrame(
+  ctx: AnalysisContext,
+  scope: StructuralScope,
+): ScopeFrame {
+  const frame = newScopeFrame();
+  for (const [name, decl] of scope.consts) {
+    if (ctx.frames[0]?.constDecls.get(name) !== decl) {
+      frame.constDecls.set(name, decl);
+    }
+  }
+  return frame;
+}
+
+/** Extends `scope` with every struct/enum/trait/const declared directly in
  * `items` (not recursing into nested bodies) - shadowing whatever the
  * enclosing scope already bound for the same name, the same way a real
  * nested block's own type declarations shadow an outer one. A same-name
@@ -465,13 +480,17 @@ export function extendStructuralScope(
   scope: StructuralScope,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): StructuralScope {
-  // Most item lists declare no type, such as an impl body, and copying the
-  // maps for each of them is quadratic in the number of types.
-  const declaresType = items.some(
+  // Most item lists declare none of these, such as an impl body, and copying
+  // the maps for each of them is quadratic in the number of declarations.
+  const declaresName = items.some(
     (item) =>
-      item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait",
+      item.kind === "Struct" ||
+      item.kind === "Enum" ||
+      item.kind === "Trait" ||
+      item.kind === "Const",
   );
-  if (!declaresType) return scope;
+  if (!declaresName) return scope;
+  const consts = new Map(scope.consts);
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
@@ -484,8 +503,9 @@ export function extendStructuralScope(
     else if (item.kind === "Enum") enums.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Trait")
       traits.set(item.name.text, item.name.tokenId);
+    else if (item.kind === "Const") consts.set(item.name.text, item);
   }
-  return { structs, enums, traits, declarations };
+  return { structs, enums, traits, consts, declarations };
 }
 
 /**

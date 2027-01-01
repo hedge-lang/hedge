@@ -80,8 +80,8 @@ import {
   pushSelfContext,
   resolveTraitIdentity,
   structuralStructOrEnumType,
-  newScopeFrame,
   popFrame,
+  constFrame,
 } from "../context.js";
 import { type Option, isSome, none, some, mapSome } from "../../option.js";
 import { assert } from "../../assert.js";
@@ -179,7 +179,7 @@ function structuralFrame(
   ctx: AnalysisContext,
   scope: StructuralScope,
 ): ScopeFrame {
-  const frame = newScopeFrame();
+  const frame = constFrame(ctx, scope);
   for (const [name, tokenId] of scope.structs) {
     const item = scope.declarations.get(tokenId);
     if (item?.kind !== "Struct") continue;

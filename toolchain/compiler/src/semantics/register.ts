@@ -62,6 +62,7 @@ import {
   resolveImplTargetIdentity,
   resolveTraitIdentity,
   scopedTypeName,
+  constFrame,
 } from "./context.js";
 import { childExpressions } from "../parser/walk.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -391,6 +392,7 @@ function resolveTraitMethodsQuiet(
 ): readonly Semantics.TraitMethod[] {
   const resolveTraitName = (name: string): string =>
     resolveTraitIdentity(name, scope);
+  ctx.frames.push(constFrame(ctx, scope));
   pushSelfContext(ctx, {
     kind: "Trait",
     traitName: traitId,
@@ -428,6 +430,7 @@ function resolveTraitMethodsQuiet(
     },
   );
   popSelfContext(ctx);
+  ctx.frames.pop();
   return methods;
 }
 
@@ -958,14 +961,6 @@ export function registerImpls(
  * same frame is a redefinition diagnostic; a name only present in an outer
  * frame is shadowing, which is allowed.
  */
-export function registerConstsAndStatics(
-  ctx: AnalysisContext,
-  items: readonly Parser.Item[],
-): void {
-  registerConsts(ctx, items);
-  registerStatics(ctx, items);
-}
-
 /** Declares the consts of `items`, folding none. A type or signature may name
  * one as an array length, so a module declares them before either is read. */
 export function registerConsts(

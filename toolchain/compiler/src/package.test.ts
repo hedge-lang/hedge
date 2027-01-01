@@ -1315,6 +1315,42 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([["main.hedge", message]]);
   });
 
+  it.each([
+    {
+      where: "a generic default",
+      use: "struct W<T = [i32; N]> { v: T } let w: W = W { v: [0; 2] };",
+    },
+    {
+      where: "an impl method",
+      use: "struct P {} impl P { fn f(a: [i32; N]) {} } P::f([0; 2]);",
+    },
+    {
+      where: "a trait method",
+      use: `struct P {} trait T { fn g(&self, a: [i32; N]); }
+        impl T for P { fn g(&self, a: [i32; 2]) {} } let p = P {}; p.g([0; 2]);`,
+    },
+  ])(
+    "reads the block's const, not the one it shadows, in $where",
+    ({ use }): void => {
+      const source = `const N: usize = 1; fn main() { const N: usize = 2; ${use} }`;
+
+      const result = compilePackage([{ path: "main.hedge", source }]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("reports a bad block const once when a nested impl names it", (): void => {
+    const source = `fn main() { const N: usize = 1 / 0;
+      struct P {} impl P { fn f(a: [i32; N]) {} } }`;
+
+    const result = compilePackage([{ path: "main.hedge", source }]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "attempt to divide by zero in a constant expression"],
+    ]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
