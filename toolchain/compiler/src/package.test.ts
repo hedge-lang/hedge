@@ -392,6 +392,55 @@ describe("the code generated for a module of a package", (): void => {
 });
 
 describe("a path into another module", (): void => {
+  const helper = "fn helper() -> i32 { 1 }";
+  const use = "fn go() { let n: str = package::utils::helper(); }";
+
+  it.each([
+    {
+      from: "the root",
+      sources: [
+        {
+          path: "main.hedge",
+          source: "fn main() { let n: str = package::utils::helper(); }",
+        },
+        { path: "utils.hedge", source: helper },
+      ],
+      at: "main.hedge",
+    },
+    {
+      from: "a nested module",
+      sources: [
+        root,
+        { path: "net/http.hedge", source: use },
+        { path: "utils.hedge", source: helper },
+      ],
+      at: "net/http.hedge",
+    },
+    {
+      from: "a module naming the root's function",
+      sources: [
+        { path: "main.hedge", source: `${helper} fn main() {}` },
+        {
+          path: "utils.hedge",
+          source: "fn go() { let n: str = package::helper(); }",
+        },
+      ],
+      at: "utils.hedge",
+    },
+  ])(
+    "types a `package::` call from $from by the function's signature",
+    ({ sources, at }): void => {
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [
+          at,
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
   it("types a `self::` call to a child module's function by that function's signature", (): void => {
     const result = compilePackage([
       {
