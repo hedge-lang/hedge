@@ -172,7 +172,7 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
   ctx: AnalysisContext,
   entries: readonly Entry[],
   shared: readonly DepthedItem[],
-): readonly (Entry & { readonly program: Semantics.Program })[] {
+): readonly { readonly entry: Entry; readonly program: Semantics.Program }[] {
   const each = (step: (scope: ModuleScope) => void): void => {
     for (const { scope } of entries) {
       enterModule(ctx, scope);
@@ -213,7 +213,7 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
       analyzeAttribute(ctx, attr),
     );
     const items = source.items.map((item) => analyzeItem(ctx, item));
-    return { ...entry, program: { ...source, attributes, items } };
+    return { entry, program: { ...source, attributes, items } };
   });
 }
 
@@ -270,9 +270,9 @@ export function analyzeModules<
   }));
   const analyzed = analyzeScopes(ctx, scoped, shared.allItems);
   return {
-    modules: analyzed.map(({ module, scope, program }) => ({
+    modules: analyzed.map(({ entry: { module, scope }, program }) => ({
       module,
-      diagnostics: [...library.scope.diagnostics, ...scope.diagnostics],
+      diagnostics: [...library.entry.scope.diagnostics, ...scope.diagnostics],
       program: {
         ...program,
         items: [...library.program.items, ...program.items],
