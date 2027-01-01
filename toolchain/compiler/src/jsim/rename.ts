@@ -9,17 +9,17 @@ import { assert } from "../assert.js";
 /**
  * Collision-safe name derived from `base` - `base` itself, or that with a
  * numeric suffix if already claimed (by a user identifier, another
- * static's backing/init-flag name, or a function). Reserves the chosen
- * name in `ctx.topLevelNames` so nothing lowered afterward can reuse it.
+ * static's backing/init-flag name, or a function) or declared by a static or
+ * nested function. Reserves the chosen name in `ctx.topLevelNames` so nothing
+ * lowered afterward can reuse it.
  */
-export function reserveTopLevelName(
-  ctx: JsimContext,
-  base: string,
-  alsoTaken: ReadonlySet<string> = new Set(),
-): string {
+export function reserveTopLevelName(ctx: JsimContext, base: string): string {
   let candidate = base;
   let suffix = 2;
-  while (ctx.topLevelNames.has(candidate) || alsoTaken.has(candidate)) {
+  while (
+    ctx.topLevelNames.has(candidate) ||
+    ctx.shadowableNames.has(candidate)
+  ) {
     candidate = `${base}_${suffix}`;
     suffix += 1;
   }

@@ -84,6 +84,10 @@ export interface JsimContext {
    * static's hidden backing variable from colliding with any of these.
    */
   readonly topLevelNames: Set<string>;
+  /** Names the program emits that a local may shadow, so they are not in
+   * `topLevelNames`, but a generated name may not take: those of statics and
+   * nested functions. */
+  readonly shadowableNames: ReadonlySet<string>;
   /** For each module function whose name a nested function also takes, the
    * name a module path reads it by. */
   readonly moduleAliases: Map<string, string>;
@@ -185,6 +189,7 @@ export function createJsimContext(
   tokens: readonly Token[],
   drops: DropPlan,
   topLevelNames: Set<string>,
+  shadowableNames: ReadonlySet<string>,
   topLevelFunctionNames: ReadonlyMap<number, string>,
   facts: SemanticFacts,
 ): JsimContext {
@@ -202,6 +207,7 @@ export function createJsimContext(
     useNameByBindingId: [],
     witnessParamNames: [],
     topLevelNames,
+    shadowableNames,
     moduleAliases: new Map(),
     facts,
     specializedNames: new Map(),

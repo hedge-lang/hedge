@@ -25,20 +25,13 @@ import type * as Semantics from "../semantics/ast.js";
 
 /** A second name for each module function that a module path names and a
  * nested function hides. A function is hoisted, so it can be read here. */
-function declareModuleAliases(
-  ctx: JsimContext,
-  staticNames: ReadonlySet<string>,
-): JSIM.LetStatement[] {
+function declareModuleAliases(ctx: JsimContext): JSIM.LetStatement[] {
   const { moduleUses, nestedFunctionNames } = ctx.facts;
   const hidden = [...new Set(moduleUses.values())].filter((name) =>
     nestedFunctionNames.has(name),
   );
   return hidden.map((name) => {
-    const alias = reserveTopLevelName(
-      ctx,
-      `__hedgeModule_${name}`,
-      new Set([...nestedFunctionNames, ...staticNames]),
-    );
+    const alias = reserveTopLevelName(ctx, `__hedgeModule_${name}`);
     ctx.moduleAliases.set(name, alias);
     return {
       kind: "LetStatement",
@@ -74,10 +67,15 @@ export function toJsim(
       topLevelNames.add(item.name.text);
     }
   }
+  // A static emits a function of its own name.
+  const staticNames = program.items
+    .filter((item) => item.kind === "Static")
+    .map((item) => item.name.text);
   const ctx = createJsimContext(
     tokens,
     drops,
     topLevelNames,
+    new Set([...facts.nestedFunctionNames, ...staticNames]),
     topLevelFunctionNames,
     facts,
   );
@@ -85,19 +83,8 @@ export function toJsim(
   reserveMethodFreeFnNames(ctx, methodOwners);
   reserveHoistedWitnessConsts(ctx);
   reserveSpecializedNames(ctx);
-  // A static emits a function of its own name. A local of the same name only
-  // shadows it, so these stay out of `topLevelNames`.
-  const staticNames = new Set(
-    program.items
-      .filter((item) => item.kind === "Static")
-      .map((item) => item.name.text),
-  );
-  const moduleAliases = declareModuleAliases(ctx, staticNames);
-  const witnessCache = reserveTopLevelName(
-    ctx,
-    WITNESS_CACHE_HELPER_NAME,
-    staticNames,
-  );
+  const moduleAliases = declareModuleAliases(ctx);
+  const witnessCache = reserveTopLevelName(ctx, WITNESS_CACHE_HELPER_NAME);
   const preludeFns = new Set<string>();
   const bodyItems = [
     ...methodOwners.flatMap((owner) => {

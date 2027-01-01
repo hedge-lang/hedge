@@ -1050,6 +1050,38 @@ describe("generated names beside a static", (): void => {
   });
 });
 
+describe("generated names beside a declaration spelled the same", (): void => {
+  it.each([
+    { spelled: "static P$a", declaration: "static P$a: i32 = 1;", local: "" },
+    { spelled: "fn P$a", declaration: "", local: "fn P$a(p: P) -> i32 { 1 }" },
+    {
+      spelled: "static __witness_Tr_P",
+      declaration: "static __witness_Tr_P: i32 = 1;",
+      local: "",
+    },
+    {
+      spelled: "fn __witness_Tr_P",
+      declaration: "",
+      local: "fn __witness_Tr_P() -> i32 { 1 }",
+    },
+  ])(
+    "runs its own methods beside a `$spelled`",
+    ({ declaration, local }): void => {
+      const js = emittedJs(`
+        struct P {}
+        impl P { fn a(&self) -> i32 { 5 } }
+        trait Tr { fn v(&self) -> i32; }
+        impl Tr for P { fn v(&self) -> i32 { 5 } }
+        fn call<T: Tr>(t: T) -> i32 { t.v() }
+        ${declaration}
+        fn main() { ${local} print(P {}.a() + call(P {})); }
+      `);
+
+      expect(runEmittedJs(js)).toEqual(["10"]);
+    },
+  );
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`
