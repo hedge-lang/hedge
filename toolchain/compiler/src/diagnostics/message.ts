@@ -536,6 +536,14 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `cannot assign to \`${kind.name}\` in its match guard: the arm is not chosen yet`;
     case "OwnCannotMoveOutOfReference":
       return `cannot move ${kind.place} out of a reference`;
+    case "PackageReservedFileName":
+      return "a file cannot be named `index.hedge`; the name is reserved";
+    case "PackageInvalidModuleName":
+      return `\`${kind.name}\` is not a valid identifier, so it cannot name a module`;
+    case "PackageCannotEmitModules":
+      return "a package of more than one file cannot be compiled to JavaScript yet";
+    case "PackageMissingRoot":
+      return "a package needs a `src/main.hedge` file";
     case "OwnConditionalDropFlag":
       return renderDropFlag(kind.name, kind.onlyIfThrown);
     default:

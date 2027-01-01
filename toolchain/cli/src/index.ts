@@ -29,6 +29,8 @@ export async function run(args: readonly string[]): Promise<number> {
 }
 
 function help(): number {
-  stdout.write("usage: hedge build <file.hedge> [--warn-drop-flags]\n");
+  stdout.write(
+    "usage: hedge build <file.hedge | package-directory> [--warn-drop-flags]\n",
+  );
   return 0;
 }

@@ -6,6 +6,12 @@ A module is a file, and a directory of files is a module tree nested the way the
 directories are. There are no `mod` blocks and no separate module declarations;
 the file system is the module structure.
 
+A package's modules are the `.hedge` files under its `src/` directory, and
+`src/main.hedge` is the root module. The name of a file or directory there names
+its module, so it must be an identifier, and the file name `index.hedge` is
+reserved. A file or directory whose name starts with `.` is not part of the
+package.
+
 ## Packages
 
 A package is the unit of distribution and the boundary for coherence: the orphan

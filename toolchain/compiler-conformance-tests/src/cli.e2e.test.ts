@@ -58,7 +58,9 @@ describe("cli e2e", { timeout: 30_000 }, (): void => {
   it("help prints usage and exits zero", (): void => {
     const result = runCli(["--help"]);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("usage: hedge build <file.hedge>");
+    expect(result.stdout).toContain(
+      "usage: hedge build <file.hedge | package-directory>",
+    );
   });
 
   it("version prints semantic version and exits zero", (): void => {
@@ -70,7 +72,9 @@ describe("cli e2e", { timeout: 30_000 }, (): void => {
   it("unknown command falls back to help", (): void => {
     const result = runCli(["unknown"]);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("usage: hedge build <file.hedge>");
+    expect(result.stdout).toContain(
+      "usage: hedge build <file.hedge | package-directory>",
+    );
   });
 
   it("build missing file exits non-zero and reports path failure", async (): Promise<void> => {

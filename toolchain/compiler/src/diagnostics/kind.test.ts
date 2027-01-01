@@ -358,6 +358,10 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "OwnCannotMoveOutOfReference", place: "*r" },
   { kind: "OwnCannotMoveInGuard", name: "s" },
   { kind: "OwnConditionalDropFlag", name: "x", onlyIfThrown: false },
+  { kind: "PackageMissingRoot" },
+  { kind: "PackageReservedFileName" },
+  { kind: "PackageCannotEmitModules" },
+  { kind: "PackageInvalidModuleName", name: "my-utils" },
 ];
 
 const KNOWN_CODES = new Set<DiagnosticCode>([
@@ -445,6 +449,9 @@ const KNOWN_CODES = new Set<DiagnosticCode>([
   "HEDGE-TRAIT-011",
   "HEDGE-ITEM-001",
   "HEDGE-UNSUPPORTED-001",
+  "HEDGE-PACKAGE-001",
+  "HEDGE-PACKAGE-002",
+  "HEDGE-PACKAGE-003",
 ]);
 
 describe("DiagnosticKind registry", (): void => {
