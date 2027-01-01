@@ -12,10 +12,14 @@ import { assert } from "../assert.js";
  * static's backing/init-flag name, or a function). Reserves the chosen
  * name in `ctx.topLevelNames` so nothing lowered afterward can reuse it.
  */
-export function reserveTopLevelName(ctx: JsimContext, base: string): string {
+export function reserveTopLevelName(
+  ctx: JsimContext,
+  base: string,
+  alsoTaken: ReadonlySet<string> = new Set(),
+): string {
   let candidate = base;
   let suffix = 2;
-  while (ctx.topLevelNames.has(candidate)) {
+  while (ctx.topLevelNames.has(candidate) || alsoTaken.has(candidate)) {
     candidate = `${base}_${suffix}`;
     suffix += 1;
   }

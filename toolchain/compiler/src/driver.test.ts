@@ -1004,6 +1004,22 @@ function emittedJs(source: string): string {
   return javascript.value;
 }
 
+describe("module path codegen", (): void => {
+  it("calls the module's function past nested functions named like it and like its alias", (): void => {
+    const js = emittedJs(`
+      fn helper() -> i32 { 1 }
+      fn main() {
+        fn helper() -> i32 { 2 }
+        fn __hedgeModule_helper() -> i32 { 3 }
+        print(self::helper());
+        print(helper() + __hedgeModule_helper());
+      }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["1", "5"]);
+  });
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`

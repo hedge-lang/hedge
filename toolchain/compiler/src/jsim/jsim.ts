@@ -30,7 +30,11 @@ function declareModuleAliases(ctx: JsimContext): JSIM.LetStatement[] {
     nestedFunctionNames.has(name),
   );
   return hidden.map((name) => {
-    const alias = reserveTopLevelName(ctx, `__hedgeModule_${name}`);
+    const alias = reserveTopLevelName(
+      ctx,
+      `__hedgeModule_${name}`,
+      nestedFunctionNames,
+    );
     ctx.moduleAliases.set(name, alias);
     return {
       kind: "LetStatement",
