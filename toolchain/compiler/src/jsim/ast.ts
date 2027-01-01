@@ -25,12 +25,22 @@ export type Item =
  * an imperative build. Not `export`ed and carries no `[Symbol.dispose]`,
  * unlike a `ConstDecl` / `StructExpression`.
  */
+/** What the runtime helper keeping built witnesses is called, unless the
+ * program declares that name itself. */
+export const WITNESS_CACHE_HELPER_NAME = "__hedgeCachedWitness";
+
+export interface WitnessFactory {
+  /** The name the helper is declared under in this program. */
+  readonly cache: string;
+  readonly params: readonly string[];
+}
+
 export interface WitnessObjectDecl {
   readonly kind: "WitnessObjectDecl";
   readonly name: string;
-  /** The witness parameters the object is built from. With any, `name` is a
-   * function of them, since they exist only inside a generic function. */
-  readonly params: readonly string[];
+  /** Present when the object is built from witness parameters, which exist
+   * only inside a generic function: `name` is then a function of them. */
+  readonly factory: Option<WitnessFactory>;
   readonly directSlots: readonly WitnessSlot[];
   readonly closureSlots: readonly WitnessSlot[];
   /** The concrete type's tag under a trait-specific field name, present only

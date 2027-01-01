@@ -28,8 +28,8 @@ export const ARRAY_DISPOSE_HELPER = `function ${ARRAY_DISPOSE_HELPER_NAME}(arr) 
 /** Keeps one witness object per set of witness parameters, which are few and
  * live as long as the program. A plain `Map`, since a parameter can be
  * `undefined` where a bound went unresolved. */
-export const WITNESS_CACHE_HELPER_NAME = "__hedgeCachedWitness";
-export const WITNESS_CACHE_HELPER = `function ${WITNESS_CACHE_HELPER_NAME}(build) {
+export function witnessCacheHelper(name: string): string {
+  return `function ${name}(build) {
   const root = new Map();
   return (...params) => {
     let node = root;
@@ -41,6 +41,7 @@ export const WITNESS_CACHE_HELPER = `function ${WITNESS_CACHE_HELPER_NAME}(build
     return node.get(root);
   };
 }`;
+}
 
 export const DISPOSABLE_OR_NULL_HELPER_NAME = "__hedgeDisposableOrNull";
 export const DISPOSABLE_OR_NULL_HELPER = `function ${DISPOSABLE_OR_NULL_HELPER_NAME}(value) {

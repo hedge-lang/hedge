@@ -5,8 +5,7 @@ import {
   DISPOSABLE_OR_NULL_HELPER,
   ARRAY_SLICE_VIEW_HELPER_NAME,
   ARRAY_SLICE_VIEW_HELPER,
-  WITNESS_CACHE_HELPER_NAME,
-  WITNESS_CACHE_HELPER,
+  witnessCacheHelper,
 } from "./helpers.js";
 import type { DisposableField } from "../semantics/facts.js";
 import { assert, assertNever } from "../assert.js";
@@ -1128,8 +1127,19 @@ function emitStaticPart(decl: StaticDecl): EmittedPart {
  */
 function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
   const object = emitWitnessObject(decl);
-  if (decl.params.length === 0) return `const ${decl.name} = ${object};`;
-  return `const ${decl.name} = ${WITNESS_CACHE_HELPER_NAME}((${decl.params.join(", ")}) => (${object}));`;
+  if (!isSome(decl.factory)) return `const ${decl.name} = ${object};`;
+  const { cache, params } = decl.factory.value;
+  return `const ${decl.name} = ${cache}((${params.join(", ")}) => (${object}));`;
+}
+
+/** The name of the witness cache helper, if any item needs one. */
+function witnessCacheName(items: Program["items"]): Option<string> {
+  for (const item of items) {
+    if (item.kind === "WitnessObjectDecl" && isSome(item.factory)) {
+      return some(item.factory.value.cache);
+    }
+  }
+  return none();
 }
 
 function emitWitnessObject(decl: WitnessObjectDecl): string {
@@ -1425,10 +1435,9 @@ export function generate(program: Program): Code {
     parts.unshift({ text: DISPOSABLE_OR_NULL_HELPER, mappings: [] });
   }
 
-  if (
-    parts.some((part) => part.text.includes(`${WITNESS_CACHE_HELPER_NAME}(`))
-  ) {
-    parts.unshift({ text: WITNESS_CACHE_HELPER, mappings: [] });
+  const cache = witnessCacheName(program.items);
+  if (isSome(cache)) {
+    parts.unshift({ text: witnessCacheHelper(cache.value), mappings: [] });
   }
 
   if (hasMain(program)) {

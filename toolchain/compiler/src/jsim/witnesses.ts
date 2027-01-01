@@ -24,6 +24,7 @@ import type {
 import { type Option, isSome, none, some, unwrapSomeOr } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
+import { WITNESS_CACHE_HELPER_NAME } from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
 
 /** Reserves a collision-safe emitted name for a hidden witness parameter
@@ -249,6 +250,21 @@ function witnessParams(
     },
   );
   return [...new Set(names)];
+}
+
+function witnessFactory(
+  cache: string,
+  {
+    methods,
+    boundWitnesses,
+  }: {
+    readonly methods: readonly WitnessMethod[];
+    readonly boundWitnesses: readonly WitnessRef[];
+  },
+): Option<JSIM.WitnessFactory> {
+  const params = witnessParams(methods, boundWitnesses);
+  if (params.length === 0) return none();
+  return some({ cache, params });
 }
 
 /** What tells apart two witness objects for one impl target: the witnesses
@@ -491,12 +507,13 @@ export function reserveHoistedWitnessConsts(ctx: JsimContext): void {
 /** The hoisted witness-object and primitive-witness declarations, built
  * from what was referenced during lowering - prepended to the program. */
 export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
+  const cache = reserveTopLevelName(ctx, WITNESS_CACHE_HELPER_NAME);
   const decls: JSIM.Item[] = [];
   if (ctx.primitiveEqWitness.name !== undefined) {
     decls.push({
       kind: "WitnessObjectDecl",
       name: ctx.primitiveEqWitness.name,
-      params: [],
+      factory: none(),
       directSlots: [
         {
           method: "eq",
@@ -513,7 +530,7 @@ export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
     decls.push({
       kind: "WitnessObjectDecl",
       name: ctx.primitiveOrdWitness.name,
-      params: [],
+      factory: none(),
       directSlots: [
         {
           method: "partial_cmp",
@@ -574,7 +591,7 @@ export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
     decls.push({
       kind: "WitnessObjectDecl",
       name: witness.name,
-      params: witnessParams(witness.methods, witness.boundWitnesses),
+      factory: witnessFactory(cache, witness),
       directSlots: direct,
       closureSlots: closure,
       typeTag: witnessTypeTag(ctx, witness),
