@@ -458,7 +458,7 @@ function exportsOf(scope: ModuleScope): ModuleExports {
 export function analyzeModules<
   Module extends {
     readonly source: Parser.Program;
-    readonly modulePath?: readonly string[];
+    readonly modulePath: readonly string[];
   },
 >(
   prelude: readonly Parser.Item[],
@@ -507,12 +507,7 @@ export function analyzeModules<
   const enclosing = extendStructuralScope(EMPTY_STRUCTURAL_SCOPE, prelude);
   const scoped = modules.map((module) => ({
     module,
-    scope: moduleScope(
-      module.source,
-      module.modulePath ?? [],
-      shared,
-      enclosing,
-    ),
+    scope: moduleScope(module.source, module.modulePath, shared, enclosing),
   }));
   for (const { scope } of scoped) {
     ctx.modules.set(scope.path.join("::"), exportsOf(scope));
@@ -551,7 +546,11 @@ export function analyze(
   tokens: readonly Token[],
   prelude: readonly Parser.Item[] = [],
 ): AnalysisResult {
-  const { modules } = analyzeModules(prelude, [{ source: program }], tokens);
+  const { modules } = analyzeModules(
+    prelude,
+    [{ source: program, modulePath: [] }],
+    tokens,
+  );
   const [only] = modules;
   assert(only !== undefined, "one program makes one module");
   return {

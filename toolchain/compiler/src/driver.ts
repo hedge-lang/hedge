@@ -137,7 +137,7 @@ function compileAnalyzed(
 export function compileModules<
   Module extends {
     readonly source: string;
-    readonly modulePath?: readonly string[];
+    readonly modulePath: readonly string[];
   },
 >(
   modules: readonly Module[],
@@ -148,7 +148,7 @@ export function compileModules<
   const empty: Program = { kind: "Program", items: [], attributes: [] };
   const parsed = assembled.modules.map((each) => ({
     each,
-    modulePath: each.module.modulePath ?? [],
+    modulePath: each.module.modulePath,
     source: unwrapSomeOr(each.program, empty),
   }));
   const analysis = analyzeModules(prelude, parsed, tokens);
@@ -180,7 +180,7 @@ export function compile(
   source: string,
   options: CompileOptions = {},
 ): CompileResult {
-  const [only] = compileModules([{ source }], options);
+  const [only] = compileModules([{ source, modulePath: [] }], options);
   assert(only !== undefined, "one source makes one module");
   return { diagnostics: only.diagnostics, code: only.code };
 }

@@ -385,7 +385,10 @@ describe("the code generated for a module of a package", (): void => {
     `;
     const source = "fn main() {}";
 
-    const [, main] = compileModules([{ source: other }, { source }]);
+    const [, main] = compileModules([
+      { source: other, modulePath: ["other"] },
+      { source, modulePath: [] },
+    ]);
 
     expect(main?.code).toEqual(compile(source).code);
   });
