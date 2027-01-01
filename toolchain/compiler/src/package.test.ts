@@ -1049,6 +1049,32 @@ describe("a const or static in another module", (): void => {
     ]);
   });
 
+  it("reports a cycle between modules' consts once, where it closes", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const X: i32 = self::utils::Y; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const Y: i32 = package::X;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["utils.hedge", "const `X` cannot be defined in terms of itself"],
+    ]);
+  });
+
+  it("finds no cycle between two modules' consts of one name", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const N: i32 = self::utils::N + 1; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const N: i32 = 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
