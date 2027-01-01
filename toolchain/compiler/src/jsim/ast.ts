@@ -203,6 +203,11 @@ export interface DropGuardExpression {
 export interface ClearFlagsExpression {
   readonly kind: "ClearFlagsExpression";
   readonly flags: readonly string[];
+  /** The places `value` has been moved out of, which are left empty. */
+  readonly slots: readonly Expression[];
+  /** Whether it stays where `value` is read, never moved past a later
+   * operand. */
+  readonly fixed: boolean;
   readonly value: Expression;
   /** Marked once `value` is evaluated, so that nothing is marked if that
    * throws. Otherwise marked first. */
@@ -531,7 +536,8 @@ export interface ArraySliceViewExpression {
   readonly source: Expression;
   readonly start: number;
   readonly length: number;
-  readonly sourceLength: number;
+  /** A rest that takes its elements from `source` has an array of its own. */
+  readonly copied: boolean;
 }
 
 /**

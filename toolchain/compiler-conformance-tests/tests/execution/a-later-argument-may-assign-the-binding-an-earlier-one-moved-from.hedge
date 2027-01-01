@@ -1,0 +1,95 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+fn say(n: i32) { print(n); print(","); }
+fn two(x: Loud, n: i32) {}
+
+impl Loud {
+  fn eat(self, n: i32) {}
+}
+
+impl Add for Loud {
+  type Output = Loud;
+  fn add(self, o: Loud) -> Loud { self }
+}
+
+fn an_operand() {
+  let mut x = loud(17);
+  {
+    let s = x + { x = loud(18); loud(19) };
+    say(60);
+  }
+  say(61);
+}
+
+fn a_field_operand() {
+  let mut p = pair(20, 21);
+  {
+    let s = p.a + { p = pair(22, 23); loud(24) };
+    say(70);
+  }
+  say(71);
+}
+
+fn a_field_ahead_of_a_base() {
+  let mut p = pair(25, 26);
+  {
+    let q = Pair { a: p.a, ..{ p = pair(27, 28); pair(29, 30) } };
+    say(80);
+  }
+  say(81);
+}
+
+fn a_receiver() {
+  let mut p = pair(13, 14);
+  p.a.eat({ p = pair(15, 16); 0 });
+  say(50);
+}
+
+fn the_field_of_a_replaced_pair() {
+  let mut p = pair(1, 2);
+  two(p.a, { p = pair(3, 4); 0 });
+  say(10);
+}
+
+fn the_field_itself() {
+  let mut p = pair(5, 6);
+  two(p.a, { p.a = loud(7); 0 });
+  say(20);
+}
+
+fn a_whole_binding() {
+  let mut x = loud(8);
+  two(x, { x = loud(9); 0 });
+  say(30);
+}
+
+fn a_whole_binding_on_a_branch(c: bool) {
+  let mut x = loud(11);
+  two(x, {
+    if c {
+      x = loud(12);
+    }
+    0
+  });
+  say(40);
+}
+
+fn main() {
+  the_field_of_a_replaced_pair();
+  the_field_itself();
+  a_whole_binding();
+  a_whole_binding_on_a_branch(true);
+  a_whole_binding_on_a_branch(false);
+  a_receiver();
+  an_operand();
+  a_field_operand();
+  a_field_ahead_of_a_base();
+}

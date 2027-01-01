@@ -24,28 +24,44 @@ function cannotThrow(expression: JSIM.Expression): boolean {
   }
 }
 
-interface Lifted {
+interface Clears {
   readonly flags: readonly string[];
+  readonly slots: readonly JSIM.Expression[];
+}
+
+interface Lifted {
+  readonly clears: Clears;
   readonly value: JSIM.Expression;
+}
+
+function joined(all: readonly Clears[]): Clears {
+  return {
+    flags: all.flatMap(({ flags }) => flags),
+    slots: all.flatMap(({ slots }) => slots),
+  };
+}
+
+function isEmpty({ flags, slots }: Clears): boolean {
+  return flags.length === 0 && slots.length === 0;
 }
 
 /** Takes out the clears of the values `expression` is built from. A call has
  * already been handed its own. */
 function lift(expression: JSIM.Expression): Lifted {
-  if (expression.kind === "ClearFlagsExpression") {
+  if (expression.kind === "ClearFlagsExpression" && !expression.fixed) {
     const inner = lift(expression.value);
-    const flags = [...expression.flags, ...inner.flags];
-    return { flags, value: inner.value };
+    const clears = joined([expression, inner.clears]);
+    return { clears, value: inner.value };
   }
-  const flags: string[] = [];
+  const found: Clears[] = [];
   const value = overOperands(expression, (operands) =>
     operands.map((operand) => {
       const lifted = lift(operand);
-      flags.push(...lifted.flags);
+      found.push(lifted.clears);
       return lifted.value;
     }),
   );
-  return { flags, value };
+  return { clears: joined(found), value };
 }
 
 type OnOperands = (
@@ -115,20 +131,23 @@ function lastThatMayThrow(operands: readonly JSIM.Expression[]): number {
 function defer(nested: readonly JSIM.Expression[]): readonly JSIM.Expression[] {
   const operands = nested.map(deferWithin);
   const unsafe = lastThatMayThrow(operands);
-  const flags: string[] = [];
+  const found: Clears[] = [];
   const held = operands.map((operand, at) => {
     if (at >= unsafe) return operand;
     const lifted = lift(operand);
-    flags.push(...lifted.flags);
+    found.push(lifted.clears);
     return lifted.value;
   });
+  const clears = joined(found);
   const last = held.at(-1);
-  if (flags.length === 0 || last === undefined) return operands;
+  if (isEmpty(clears) || last === undefined) return operands;
   const cleared: JSIM.ClearFlagsExpression = {
     kind: "ClearFlagsExpression",
-    flags,
+    ...clears,
+    fixed: false,
     value: last,
-    after: !cannotThrow(last),
+    // A slot may be read by `value` itself.
+    after: clears.slots.length > 0 || !cannotThrow(last),
   };
   return [...held.slice(0, -1), cleared];
 }

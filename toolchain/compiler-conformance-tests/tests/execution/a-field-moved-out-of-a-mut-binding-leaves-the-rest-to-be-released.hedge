@@ -1,0 +1,52 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+fn say(n: i32) { print(n); print(","); }
+fn take(x: Loud) {}
+
+fn passed() {
+  let mut p = pair(1, 2);
+  take(p.a);
+  say(10);
+}
+
+fn bound() {
+  let mut p = pair(3, 4);
+  let y = p.a;
+  say(20);
+}
+
+fn destructured() {
+  let mut p = pair(5, 6);
+  let Pair { a, .. } = p;
+  say(30);
+}
+
+fn parameter(mut p: Pair) {
+  take(p.a);
+  say(40);
+}
+
+fn on_some_branches(c: bool) {
+  let mut p = pair(9, 11);
+  if c {
+    take(p.a);
+  }
+  say(50);
+}
+
+fn main() {
+  passed();
+  bound();
+  destructured();
+  parameter(pair(7, 8));
+  on_some_branches(true);
+  on_some_branches(false);
+}

@@ -6,7 +6,13 @@
  */
 
 import { isSome } from "../option.js";
-import { type Builder, isPlaceExpression, runsCode } from "./builder.js";
+import {
+  type Builder,
+  boundPlace,
+  isPlaceExpression,
+  runsCode,
+} from "./builder.js";
+import { childExpressions } from "../semantics/walk.js";
 import { constructorPath } from "./shapes.js";
 import type * as Semantics from "../semantics/ast.js";
 
@@ -81,4 +87,73 @@ export function noteStructPending(
   const values = expression.fields.map((field) => field.value);
   const bases = [expression.base].filter(isSome).map((base) => base.value);
   notePending(builder, expression.tokenId, [...values, ...bases]);
+}
+
+/** `expression` and every expression inside it. */
+function within(
+  expression: Semantics.Expression,
+): readonly Semantics.Expression[] {
+  return [expression, ...childExpressions(expression).flatMap(within)];
+}
+
+interface Path {
+  readonly local: number;
+  /** The fields stepped through. Any two elements may be the same one. */
+  readonly steps: readonly string[];
+}
+
+/** Where a place starts and how it gets there, if it is one. */
+function pathOf(
+  builder: Builder,
+  place: Semantics.Expression,
+): Path | undefined {
+  if (place.kind === "PathExpression") {
+    const local = boundPlace(builder, place)?.local.index;
+    return local === undefined ? undefined : { local, steps: [] };
+  }
+  if (place.kind === "FieldAccessExpression") {
+    return stepped(builder, place.object, place.field.text);
+  }
+  if (place.kind === "IndexExpression") {
+    return stepped(builder, place.object, "[]");
+  }
+  return undefined;
+}
+
+function stepped(
+  builder: Builder,
+  object: Semantics.Expression,
+  step: string,
+): Path | undefined {
+  const path = pathOf(builder, object);
+  if (path === undefined) return undefined;
+  return { local: path.local, steps: [...path.steps, step] };
+}
+
+/** Whether assigning to `assigned` replaces what is at `moved`. */
+function replaces(assigned: Path, moved: Path): boolean {
+  if (assigned.local !== moved.local) return false;
+  return assigned.steps.every((step, at) => step === moved.steps[at]);
+}
+
+/** Notes what is moved in `operand` from a place that `later` assigns over,
+ * which has to be given up before the assignment runs. */
+export function noteReassigned(
+  builder: Builder,
+  operand: Semantics.Expression,
+  later: readonly Semantics.Expression[],
+): void {
+  const assigned = later.flatMap(within).flatMap((each) => {
+    if (each.kind !== "AssignExpression") return [];
+    const path = pathOf(builder, each.lhs);
+    return path === undefined ? [] : [path];
+  });
+  if (assigned.length === 0) return;
+  for (const each of within(operand)) {
+    const moved = pathOf(builder, each);
+    if (moved === undefined) continue;
+    if (assigned.some((place) => replaces(place, moved))) {
+      builder.handedAtOnce.add(each.tokenId);
+    }
+  }
 }

@@ -214,7 +214,7 @@ export function discardRelease(
 }
 
 /** The name of a flag already declared, which its clears all follow. */
-export function knownFlagName(ctx: JsimContext, key: string): string {
+function knownFlagName(ctx: JsimContext, key: string): string {
   const name = ctx.flagNames.at(-1)?.get(key);
   assert(name !== undefined, "Expected a flag to be declared before cleared");
   return name;
@@ -381,55 +381,31 @@ function emptyings(
   ctx: JsimContext,
   declarations: readonly { readonly tokenId: number }[],
 ): JSIM.Statement[] {
-  const inside: JSIM.Statement[] = [];
-  const views: JSIM.ArraySliceViewExpression[] = [];
-  for (const { tokenId } of declarations) {
-    if (!ctx.drops.emptied.has(tokenId)) continue;
+  return declarations.flatMap(({ tokenId }): JSIM.Statement[] => {
+    if (!ctx.drops.emptied.has(tokenId)) return [];
     const slot = ctx.boundFrom.get(tokenId);
     assert(slot !== undefined, "Expected to know what a binding was read from");
-    if (slot.kind === "ArraySliceViewExpression") {
-      views.push(slot);
-    } else {
-      inside.push(assignment(slot, { kind: "TupleExpression", elements: [] }));
-    }
-  }
-  // An array nested in another is reached through it, so it goes first.
-  views.sort((a, b) => depthOf(b.source) - depthOf(a.source));
-  const arrays = views.map((view) => assignment(view.source, leftOutOf(view)));
-  return [...inside, ...arrays];
+    if (slot.kind === "ArraySliceViewExpression") return [emptyElements(slot)];
+    return [assignment(slot, { kind: "TupleExpression", elements: [] })];
+  });
 }
 
-function depthOf(place: JSIM.Expression): number {
-  if (
-    place.kind === "IndexExpression" ||
-    place.kind === "FieldAccessExpression"
-  ) {
-    return 1 + depthOf(place.object);
-  }
-  return 0;
-}
-
-function positionsFrom(start: number, end: number): readonly number[] {
-  return Array.from({ length: end - start }, (_, offset) => start + offset);
-}
-
-/** A new array of the elements `view` does not cover. */
-function leftOutOf(view: JSIM.ArraySliceViewExpression): JSIM.Expression {
-  // Never the whole length: an array type can be far too long to list.
-  const end = view.start + view.length;
-  const outside = [
-    ...positionsFrom(0, view.start),
-    ...positionsFrom(end, view.sourceLength),
-  ];
+/** Empties the elements a rest binding has taken its copy of. */
+function emptyElements(view: JSIM.ArraySliceViewExpression): JSIM.Expression {
+  const { source, start, length } = view;
+  const position = (at: number): JSIM.Expression => ({
+    kind: "NumberLiteral",
+    value: String(at),
+  });
   return {
-    kind: "ArrayExpression",
-    elements: outside.map((at) => ({
-      kind: "IndexExpression",
-      object: view.source,
-      index: { kind: "NumberLiteral", value: String(at) },
-      isArrayIndex: true,
-    })),
-    numericKind: none(),
+    kind: "MethodCallExpression",
+    receiver: source,
+    method: "fill",
+    arguments: [
+      { kind: "TupleExpression", elements: [] },
+      position(start),
+      position(start + length),
+    ],
   };
 }
 
@@ -474,11 +450,17 @@ export function givingUp(
   ctx: JsimContext,
   tokenId: number,
   value: JSIM.Expression,
+  { from, carried }: { from: JSIM.Expression; carried: readonly string[] },
 ): JSIM.Expression {
-  const cleared = ctx.clears.get(tokenId);
-  if (cleared === undefined) return value;
+  const cleared = ctx.clears.get(tokenId) ?? [];
   const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
-  return { kind: "ClearFlagsExpression", flags, value, after: true };
+  let slots: readonly JSIM.Expression[] = [];
+  if (ctx.drops.emptied.has(tokenId)) {
+    slots = carried.map((name) => partFieldAccess(from, name));
+  }
+  if (flags.length === 0 && slots.length === 0) return value;
+  const kind = "ClearFlagsExpression";
+  return { kind, flags, slots, fixed: false, value, after: true };
 }
 
 /** An update's fields in the order they are evaluated: the base comes last, so
@@ -491,6 +473,32 @@ export function withBase(
 ): (JSIM.StructField | JSIM.SpreadExpression)[] {
   const spread = makeSpread(operand(ctx, at, held(ctx, base.tokenId, value)));
   return [...written, spread];
+}
+
+/** A place that a field is read from is not the one moved out of, though the
+ * two share the token the plan knows the move by. */
+export function reachedInto(lowered: JSIM.Expression): JSIM.Expression {
+  if (lowered.kind !== "ClearFlagsExpression") return lowered;
+  if (lowered.flags.length === 0) return lowered.value;
+  return { ...lowered, slots: [], after: false };
+}
+
+/** What moving out of the place `value` reads marks, and empties. */
+export function takenHere(
+  ctx: JsimContext,
+  tokenId: number,
+  value: JSIM.Expression,
+  slot: () => JSIM.Expression,
+): JSIM.Expression {
+  const cleared = ctx.clears.get(tokenId) ?? [];
+  const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
+  const slots: JSIM.Expression[] = [];
+  if (ctx.drops.emptied.has(tokenId)) slots.push(slot());
+  if (flags.length === 0 && slots.length === 0) return value;
+  // A slot can only be emptied once it has been read.
+  const after = slots.length > 0;
+  const fixed = ctx.drops.handedAtOnce.has(tokenId);
+  return { kind: "ClearFlagsExpression", flags, slots, fixed, value, after };
 }
 
 function clearFlag(ctx: JsimContext, key: string): JSIM.AssignExpression {

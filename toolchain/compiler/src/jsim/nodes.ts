@@ -79,14 +79,14 @@ export function jsimArraySliceView(
   source: JSIM.Expression,
   start: number,
   length: number,
-  sourceLength: number,
+  copied: boolean,
 ): JSIM.Expression {
   return {
     kind: "ArraySliceViewExpression",
     source,
     start,
     length,
-    sourceLength,
+    copied,
   };
 }
 

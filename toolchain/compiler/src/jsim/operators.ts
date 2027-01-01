@@ -204,7 +204,7 @@ const COMPOUND_ASSIGN_METHOD_NAMES: ReadonlyMap<
   ["ShrAssign", "shr_assign"],
 ]);
 
-export function compoundAssignMethodName(
+function compoundAssignMethodName(
   op: Semantics.CompoundAssignExpression["operator"],
 ): string {
   const name = COMPOUND_ASSIGN_METHOD_NAMES.get(op);
@@ -212,6 +212,24 @@ export function compoundAssignMethodName(
     throw new Error(`ICE: no method name for compound-assign operator ${op}`);
   }
   return name;
+}
+
+/** `a += b` through an impl, which takes `a` by mutable reference. */
+export function compoundAssignCall(
+  ctx: JsimContext,
+  { operator, lhs, tokenId }: Semantics.CompoundAssignExpression,
+  left: JSIM.Expression,
+  right: JSIM.Expression,
+): JSIM.Expression {
+  const target = ctx.facts.methodTargets.get(tokenId);
+  // A value that is already a mutable reference is the cell itself.
+  const isCell = lhs.type.kind === "ReferenceType";
+  const receiver: JSIM.Expression =
+    target === undefined || isCell
+      ? left
+      : { kind: "RefCellExpression", place: left };
+  const method = compoundAssignMethodName(operator);
+  return traitDispatchCall(ctx, target, method, receiver, right, tokenId);
 }
 
 /** Turns what `partial_cmp` returned into what the operator asks. */

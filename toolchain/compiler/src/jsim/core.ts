@@ -13,6 +13,7 @@ import {
   typeTagFor,
   witnessArguments,
   witnessRefName,
+  coercionOf,
 } from "./witnesses.js";
 import {
   arrayElementNumericKind,
@@ -73,7 +74,7 @@ import {
   ARITHMETIC_OPS,
   EQUALITY_OPERATORS,
   RELATIONAL_OPERATORS,
-  compoundAssignMethodName,
+  compoundAssignCall,
   eitherOperandTraitDispatched,
   isTraitDispatchOperandType,
   traitDispatchCall,
@@ -96,12 +97,13 @@ import {
   withRefutablePatternThrow,
 } from "./nodes.js";
 import {
-  knownFlagName,
   mismatchedReceiverCleanup,
   paramReleases,
   patternTakes,
   patternClears,
   givingUp,
+  reachedInto,
+  takenHere,
   withBase,
   patternReleases,
   releasedByDeclaration,
@@ -506,17 +508,16 @@ export function parseExpression(
   const value = holdingOperands(ctx, expression, lower);
   // A method call or an operator shares its token with its first operand, and
   // only the operand is where the value is taken.
-  const cleared = ctx.clears.get(expression.tokenId);
-  if (cleared === undefined || !namesPlace(expression)) return value;
-  const flags = cleared.map(({ key }) => knownFlagName(ctx, key));
-  return { kind: "ClearFlagsExpression", flags, value, after: false };
+  if (!namesPlace(expression)) return value;
+  const slot = (): JSIM.Expression => parseExpressionDispatch(ctx, expression);
+  return takenHere(ctx, expression.tokenId, value, slot);
 }
 
 function lowerExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const coercion = ctx.facts.unsizeCoercions.get(expression.tokenId);
+  const coercion = coercionOf(ctx, expression);
   if (coercion !== undefined) {
     return jsimUnsizeBox(ctx, expression, coercion);
   }
@@ -1252,7 +1253,11 @@ function jsimStructExpression(
     dropFn: structDropFn(ctx, type, tokenId),
   };
   if (!isSome(base)) return literal;
-  return givingUp(ctx, tokenId, literal);
+  const from = parseExpression(ctx, base.value);
+  const carried = disposableFields
+    .map(({ name }) => name)
+    .filter((name) => fields.every((field) => field.name.text !== name));
+  return givingUp(ctx, tokenId, literal, { from, carried });
 }
 
 function jsimEnumTupleVariantConstruction(
@@ -1705,7 +1710,7 @@ function compileSlicePatternInto(
       valueExpr,
       beforeCount,
       restLength,
-      totalLength,
+      ctx.drops.emptied.has(el.name.value.tokenId),
     );
     const restMutable = el.mutable || ambientMutable;
     // Only a `&mut` rest binding's accessor cell needs a real lvalue
@@ -2208,12 +2213,9 @@ function parseCompoundAssignExpression(
   compoundAssignExp: Semantics.CompoundAssignExpression,
 ): JSIM.Expression {
   if (isTraitDispatchOperandType(compoundAssignExp.lhs.type)) {
-    return {
-      kind: "MethodCallExpression",
-      receiver: parseExpression(ctx, compoundAssignExp.lhs),
-      method: compoundAssignMethodName(compoundAssignExp.operator),
-      arguments: [parseExpression(ctx, compoundAssignExp.rhs)],
-    };
+    const lhs = parseExpression(ctx, compoundAssignExp.lhs);
+    const rhs = parseExpression(ctx, compoundAssignExp.rhs);
+    return compoundAssignCall(ctx, compoundAssignExp, lhs, rhs);
   }
   return parseNativeCompoundAssignExpression(ctx, compoundAssignExp);
 }
@@ -2284,7 +2286,7 @@ function parseFieldAccessExpression(
   fieldAccessExp: Semantics.FieldAccessExpression,
 ): JSIM.Expression {
   const { field } = fieldAccessExp;
-  const lowered = parseExpression(ctx, fieldAccessExp.object);
+  const lowered = reachedInto(parseExpression(ctx, fieldAccessExp.object));
   const object = held(ctx, field.tokenId, lowered);
   // Field access reaches through a borrow automatically (spec 0005).
   return {

@@ -1,0 +1,62 @@
+struct Loud { id: i32 }
+
+impl Drop for Loud {
+  fn drop(&mut self) { print(self.id); print(","); }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn loud(id: i32) -> Loud { Loud { id: id } }
+fn pair(a: i32, b: i32) -> Pair { Pair { a: loud(a), b: loud(b) } }
+fn say(n: i32) { print(n); print(","); }
+
+trait Say {
+  fn say_id(&self);
+}
+
+impl Say for Loud {
+  fn say_id(&self) { say(self.id); }
+}
+
+fn show(d: dyn Say) { d.say_id(); }
+
+fn a_let() {
+  let p = pair(1, 2);
+  {
+    let d: dyn Say = p.a;
+    d.say_id();
+    say(10);
+  }
+  say(11);
+}
+
+fn a_mut_binding() {
+  let mut p = pair(3, 4);
+  {
+    let d: dyn Say = p.a;
+    d.say_id();
+    say(30);
+  }
+  say(31);
+}
+
+fn an_argument() {
+  let p = pair(5, 6);
+  show(p.a);
+  say(50);
+}
+
+fn show_borrowed(d: &dyn Say) { d.say_id(); }
+
+fn a_borrow() {
+  let p = pair(7, 8);
+  show_borrowed(&p.a);
+  say(70);
+}
+
+fn main() {
+  a_let();
+  a_mut_binding();
+  an_argument();
+  a_borrow();
+}

@@ -87,6 +87,8 @@ export interface Builder {
   /** The positions of the locals of `mut` bindings. */
   readonly reassignable: Set<number>;
   readonly statementEnd: Set<number>;
+  /** The reads of a place that a later operand assigns over. */
+  readonly handedAtOnce: Set<number>;
   readonly extended: Set<number>;
   /** Whether what the current statement yields holds a reference, which may
    * reach into a new value and outlast the statement. */
@@ -621,4 +623,26 @@ export function isPlaceExpression(
     expression.kind === "DereferenceExpression" ||
     expression.kind === "IndexExpression"
   );
+}
+
+/** Moves `operand` into a temporary of its own, so that it is read here. */
+export function save(
+  builder: Builder,
+  operand: Operand,
+  source: { readonly type: Semantics.Type; readonly tokenId: number },
+): Operand {
+  const saved = localPlace(declareTemporary(builder, source.type));
+  store(builder, saved, source.tokenId, use(operand, false));
+  return read(saved, source.type, source.tokenId);
+}
+
+/** Reads `operand` now if evaluating `later` could change it. */
+export function readBefore(
+  builder: Builder,
+  operand: Operand,
+  later: Semantics.Expression,
+  source: { readonly type: Semantics.Type; readonly tokenId: number },
+): Operand {
+  if (operand.kind === "Const" || !runsCode(builder, later)) return operand;
+  return save(builder, operand, source);
 }

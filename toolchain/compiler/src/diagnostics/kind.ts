@@ -668,11 +668,6 @@ export type DiagnosticKind =
       readonly typeName: string;
     }
   | {
-      readonly kind: "OwnCannotMoveOutOfMutBinding";
-      readonly place: string;
-      readonly name: string;
-    }
-  | {
       readonly kind: "OwnConditionalDropFlag";
       readonly name: string;
       /** Only an error path disagrees about whether the value is owned. */
@@ -947,7 +942,6 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["OwnCannotMoveOutOfReference", "HEDGE-MOVE-002"],
   ["OwnCannotMoveInGuard", "HEDGE-MOVE-002"],
   ["OwnCannotMoveOutOfDropType", "HEDGE-MOVE-002"],
-  ["OwnCannotMoveOutOfMutBinding", "HEDGE-UNSUPPORTED-001"],
   ["OwnConditionalDropFlag", "HEDGE-MOVE-004"],
 ]);
 

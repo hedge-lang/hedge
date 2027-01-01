@@ -1712,7 +1712,7 @@ describe("- / ! on a type with a Neg/Not impl", (): void => {
 });
 
 describe("compound-assignment operators lowering through an Assign-family impl", (): void => {
-  it("lowers `a += b` on a struct to the interim `a.add_assign(b)` method call", (): void => {
+  it("lowers `a += b` on a struct to a call to its impl of `AddAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl AddAssign for V {
@@ -1725,10 +1725,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.add_assign(b)");
+    expect(js).toContain("V$AddAssign$add_assign(");
   });
 
-  it("lowers `a &= b` on a struct to the interim `a.bitand_assign(b)` method call", (): void => {
+  it("lowers `a &= b` on a struct to a call to its impl of `BitAndAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl BitAndAssign for V {
@@ -1741,10 +1741,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.bitand_assign(b)");
+    expect(js).toContain("V$BitAndAssign$bitand_assign(");
   });
 
-  it("lowers `a <<= b` on a struct to the interim `a.shl_assign(b)` method call", (): void => {
+  it("lowers `a <<= b` on a struct to a call to its impl of `ShlAssign`", (): void => {
     const js = emittedJs(`
       struct V { x: i32 }
       impl ShlAssign for V {
@@ -1757,10 +1757,10 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.shl_assign(b)");
+    expect(js).toContain("V$ShlAssign$shl_assign(");
   });
 
-  it("lowers `a += b` on an enum to the interim `a.add_assign(b)` method call", (): void => {
+  it("lowers `a += b` on an enum to a call to its impl of `AddAssign`", (): void => {
     const js = emittedJs(`
       enum Counter { Zero, One }
       impl AddAssign for Counter {
@@ -1773,16 +1773,15 @@ describe("compound-assignment operators lowering through an Assign-family impl",
         print("done");
       }
     `);
-    expect(js).toContain("a.add_assign(b)");
+    expect(js).toContain("Counter$AddAssign$add_assign(");
   });
 
-  it("lowers `a += b` on an `AddAssign`-bound generic parameter to the same interim method call, not a witness dispatch", (): void => {
+  it("lowers `a += b` on an `AddAssign`-bound generic parameter through its witness", (): void => {
     const js = emittedJs(`
       fn add_into<T: AddAssign>(mut a: T, b: T) { a += b; }
       fn main() { print("done"); }
     `);
-    expect(js).toContain("a.add_assign(b)");
-    expect(js).not.toContain("_witness_T_AddAssign.add_assign");
+    expect(js).toContain("_witness_T_AddAssign.add_assign(");
   });
 
   it("leaves native `i32` compound assignment as a plain assignment, not a method call", (): void => {
@@ -4024,15 +4023,6 @@ describe("partial moves by destructuring a struct", (): void => {
     ]);
   });
 
-  it("rejects destructuring a field out of a `mut` binding", (): void => {
-    const result = compile(
-      chainProgram("", "let mut", "let Inner { x, .. } = o.i;"),
-    );
-    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot move `o.i.x` out of `mut` binding `o`; moving a field out of a `mut` binding is not supported yet",
-    ]);
-  });
-
   it("leaves the owner whole when a field pattern binds nothing", (): void => {
     const js = emittedJs(
       chainProgram("", "let", "let Inner { .. } = o.i; let t = o.c; print(0);"),
@@ -4080,21 +4070,6 @@ describe("partial moves by destructuring a struct", (): void => {
     `);
     expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
       "use of partially moved value `p`: `p.a` was moved out",
-    ]);
-  });
-
-  it("rejects destructuring a non-Copy field out of a `mut` binding", (): void => {
-    const result = compile(`
-      struct Loud { id: i32 }
-      impl Drop for Loud { fn drop(&mut self) { print(self.id); } }
-      struct Pair { a: Loud, b: Loud }
-      fn main() {
-        let mut p = Pair { a: Loud { id: 1 }, b: Loud { id: 2 } };
-        let Pair { a, .. } = p;
-      }
-    `);
-    expect(result.diagnostics.map((d) => messageOf(d))).toEqual([
-      "cannot move `p.a` out of `mut` binding `p`; moving a field out of a `mut` binding is not supported yet",
     ]);
   });
 });

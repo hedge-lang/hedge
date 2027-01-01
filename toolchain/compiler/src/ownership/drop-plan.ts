@@ -152,10 +152,13 @@ function movesIn(body: Body): ReadonlyMap<number, readonly Taken[]> {
   return moves;
 }
 
-function takenFromEnums(body: Body): readonly number[] {
+/** The moves that leave the slot they take from empty. */
+function takenFromSlots(body: Body): readonly number[] {
   return [...movesIn(body).values()].flat().flatMap(({ place, tokenId }) => {
-    const inEnum = place.projections.some((each) => each.kind === "Variant");
-    return inEnum ? [tokenId] : [];
+    const { local, projections } = place;
+    const inEnum = projections.some((each) => each.kind === "Variant");
+    const inMut = projections.length > 0 && body.reassignable.has(local.index);
+    return inEnum || inMut ? [tokenId] : [];
   });
 }
 
@@ -381,10 +384,11 @@ function releaseOfLocal(
     ...found.waiting.map(({ path }) => path).filter((path) => path.length > 0),
   ];
   const type = body.locals[index]?.type;
-  const whole = moved.length === 0 || type?.kind === "EnumType";
-  if (whole || type === undefined) {
-    return releaseOf(uses, [], body.reassignable.has(index));
-  }
+  // What is taken from an enum or a `mut` binding is emptied, so the rest
+  // releases itself.
+  const reassignable = body.reassignable.has(index);
+  const whole = moved.length === 0 || type?.kind === "EnumType" || reassignable;
+  if (whole || type === undefined) return releaseOf(uses, [], reassignable);
   const parts = partsAt({ types, uses, moved }, [], type);
   if (parts.length === 0) return none();
   return some({ kind: "Parts", parts });
@@ -422,9 +426,12 @@ export interface DropPlan {
   readonly assignments: ReadonlyMap<number, PlannedReplacement>;
   /** Keyed by the call or literal whose operands they are. */
   readonly pending: ReadonlyMap<number, PlannedPending>;
-  /** The pattern bindings that take their value out of an enum, which leaves
-   * the slot they take it from empty. */
+  /** The moves out of an enum or a `mut` binding, which leave the slot they
+   * take from empty. */
   readonly emptied: ReadonlySet<number>;
+  /** The moves that mark or empty their place at once, ahead of an operand
+   * that assigns over it. */
+  readonly handedAtOnce: ReadonlySet<number>;
   /** Every place released through a runtime flag. */
   readonly flags: readonly FlaggedPlace[];
 }
@@ -471,6 +478,7 @@ export function emptyPlan(): DropPlan {
     assignments: new Map(),
     pending: new Map(),
     emptied: new Set(),
+    handedAtOnce: new Set(),
     flags: [],
   };
 }
@@ -508,7 +516,7 @@ export function planProgram(
   const assignments = new Map<number, PlannedReplacement>();
   const flags: FlaggedPlace[] = [];
   const pending = new Map<number, PlannedPending>();
-  const emptied = new Set(bodies.flatMap(takenFromEnums));
+  const emptied = new Set(bodies.flatMap(takenFromSlots));
   for (const body of bodies) {
     for (const [key, { held, passAt }] of body.pending) {
       const each = held.map(({ index, type }): [number, boolean] => [
@@ -525,7 +533,10 @@ export function planProgram(
     const replaced = replacementsIn(body, context.hasDropImpl, planned);
     for (const [tokenId, each] of replaced) assignments.set(tokenId, each);
   }
-  return { locals, assignments, pending, emptied, flags };
+  const handedAtOnce = new Set(
+    bodies.flatMap((each) => [...each.handedAtOnce]),
+  );
+  return { locals, assignments, pending, emptied, handedAtOnce, flags };
 }
 
 export function planDrops(

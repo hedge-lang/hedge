@@ -1,3 +1,11 @@
+import {
+  ARRAY_DISPOSE_HELPER_NAME,
+  ARRAY_DISPOSE_HELPER,
+  DISPOSABLE_OR_NULL_HELPER_NAME,
+  DISPOSABLE_OR_NULL_HELPER,
+  ARRAY_SLICE_VIEW_HELPER_NAME,
+  ARRAY_SLICE_VIEW_HELPER,
+} from "./helpers.js";
 import type { DisposableField } from "../semantics/facts.js";
 import { assert, assertNever } from "../assert.js";
 import type { Option } from "../option.js";
@@ -323,73 +331,6 @@ function structDisposer(
 }
 
 /**
- * `[T; N]` is move-only (never `Copy`, even when `T` is - see
- * `semantics/type-capabilities.ts`'s own note on why), so every array
- * reaching scope end without being moved needs disposing like any other
- * move-only value. A bare JS `Array`/`TypedArray` has no `[Symbol.dispose]`
- * of its own, so every array construction attaches one via this shared
- * helper - emitted once per compiled program, only when an array is
- * actually constructed (see `generate`'s own `usesArrayDisposeHelper`
- * check). The disposer recursively disposes each element that has its own
- * `[Symbol.dispose]` (a nested array, or a struct - every struct literal
- * always emits one, see `StructExpression` codegen below) - an element type
- * with neither (every primitive) is a no-op.
- */
-const ARRAY_DISPOSE_HELPER_NAME = "__hedgeDisposeArray";
-const ARRAY_DISPOSE_HELPER = `function ${ARRAY_DISPOSE_HELPER_NAME}(arr) {
-  arr[Symbol.dispose] = function () {
-    for (const el of arr) {
-      if (el != null && typeof el[Symbol.dispose] === "function") {
-        el[Symbol.dispose]();
-      }
-    }
-  };
-  return arr;
-}`;
-
-const DISPOSABLE_OR_NULL_HELPER_NAME = "__hedgeDisposableOrNull";
-const DISPOSABLE_OR_NULL_HELPER = `function ${DISPOSABLE_OR_NULL_HELPER_NAME}(value) {
-  return value != null && typeof value[Symbol.dispose] === "function" ? value : null;
-}`;
-
-/**
- * `Proxy`-based rest-pattern view (`..tail`) for a non-numeric array, which
- * has no `subarray` zero-copy option. Indices below `len` write through to
- * `target`; everything else (length, iteration, dispose) lives on `extras`,
- * never `target` - otherwise disposing the view would clobber the original.
- */
-const ARRAY_SLICE_VIEW_HELPER_NAME = "__hedgeArraySliceView";
-const ARRAY_SLICE_VIEW_HELPER = String.raw`function ${ARRAY_SLICE_VIEW_HELPER_NAME}(target, start, len) {
-  const extras = {};
-  return new Proxy(extras, {
-    get(_, prop) {
-      if (prop === "length") return len;
-      if (prop === Symbol.iterator) {
-        return function* () {
-          for (let i = 0; i < len; i++) yield target[start + i];
-        };
-      }
-      if (typeof prop === "string" && /^\d+$/.test(prop)) {
-        const i = Number(prop);
-        return i < len ? target[start + i] : undefined;
-      }
-      return extras[prop];
-    },
-    set(_, prop, value) {
-      if (typeof prop === "string" && /^\d+$/.test(prop)) {
-        const i = Number(prop);
-        if (i < len) {
-          target[start + i] = value;
-          return true;
-        }
-      }
-      extras[prop] = value;
-      return true;
-    },
-  });
-}`;
-
-/**
  * Wraps an array index access (read via `IndexExpression`, or write via
  * `AssignExpression`'s own special-cased lhs handling) in the same
  * zero-guard IIFE shape `emitNumericBinaryOp` already uses for division -
@@ -402,6 +343,7 @@ const ARRAY_SLICE_VIEW_HELPER = String.raw`function ${ARRAY_SLICE_VIEW_HELPER_NA
 function indexOutOfRange(array: string, at: string): string {
   return `${at} < 0 || ${at} >= ${array}.length`;
 }
+
 const ARRAY_INDEX_OUT_OF_RANGE_THROW =
   'throw new RangeError("index out of bounds")';
 
@@ -566,7 +508,11 @@ function emitArraySliceViewExpression(
   expression: ArraySliceViewExpression,
 ): string {
   const source = needsAtLeast(expression.source, "ArraySliceViewExpression");
-  const { start, length } = expression;
+  const { start, length, copied } = expression;
+  if (copied) {
+    const elements = `${source}.slice(${String(start)}, ${String(start + length)})`;
+    return `${ARRAY_DISPOSE_HELPER_NAME}(${elements})`;
+  }
   const value =
     `typeof ${source}.subarray === "function" ` +
     `? ${source}.subarray(${String(start)}, ${String(start + length)}) ` +
@@ -919,8 +865,11 @@ function emitDropGuard(guard: DropGuardExpression): string {
 }
 
 function emitClearFlags(expression: ClearFlagsExpression): string {
-  const { flags, value, after } = expression;
-  const cleared = flags.map((flag) => `${flag} = false`);
+  const { flags, slots, value, after } = expression;
+  const cleared = [
+    ...flags.map((flag) => `${flag} = false`),
+    ...slots.map((slot) => `${emitExpression(slot)} = void 0`),
+  ];
   if (after) {
     const marked = [...cleared, "value"].join(", ");
     return `((value) => (${marked}))(${emitExpression(value)})`;
