@@ -1,4 +1,4 @@
-import { findModuleItem } from "../module-paths.js";
+import { findModuleItem, modulePathFailure } from "../module-paths.js";
 import { mentionsErrorType } from "../type-equality.js";
 import {
   bareGenericArrayElementName,
@@ -204,6 +204,9 @@ export function foldArrayLength(
   switch (outcome.kind) {
     case "NotFoldable":
       emitError(ctx, { kind: "SemArrayLengthNotConstExpr" }, outcome.tokenId);
+      return none();
+    case "UnreachedPath":
+      emitError(ctx, outcome.reason, outcome.tokenId);
       return none();
     case "Undeclared":
       emitError(
@@ -838,7 +841,12 @@ function resolveModuleConstRef(
   tokenId: number,
 ): ConstFoldOutcome {
   const target = findModuleItem(ctx, segments);
-  if (!isSome(target) || target.value.item.kind !== "Const") {
+  if (!isSome(target)) {
+    const failure = modulePathFailure(ctx, segments);
+    if (!isSome(failure)) return { kind: "NotFoldable", tokenId };
+    return { kind: "UnreachedPath", tokenId, reason: failure.value };
+  }
+  if (target.value.item.kind !== "Const") {
     return { kind: "NotFoldable", tokenId };
   }
   const { module, name } = target.value;
@@ -892,6 +900,9 @@ export function acceptConstFold(
       break;
     case "InvalidShift":
       emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
+      break;
+    case "UnreachedPath":
+      emitError(ctx, outcome.reason, outcome.tokenId);
       break;
     case "Undeclared":
       emitError(

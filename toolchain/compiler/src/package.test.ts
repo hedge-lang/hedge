@@ -1126,6 +1126,43 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it.each([
+    {
+      where: "a function body",
+      source: "fn main() { let a = utils::N; }",
+      message: "`utils::N` does not start at a module; use `self::utils::N`",
+    },
+    {
+      where: "a static read",
+      source: "fn main() { let a = utils::S; }",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+    {
+      where: "a const initializer",
+      source: "const M: i32 = utils::N; fn main() {}",
+      message: "`utils::N` does not start at a module; use `self::utils::N`",
+    },
+    {
+      where: "a const initializer naming nothing",
+      source: "const M: i32 = self::utils::nope; fn main() {}",
+      message: "module not found: `self::utils::nope`",
+    },
+    {
+      where: "an array length naming no module",
+      source: "fn f(a: [i32; self::nope::N]) {} fn main() {}",
+      message: "module not found: `self::nope`",
+    },
+    {
+      where: "a const initializer above the root",
+      source: "const M: i32 = super::N; fn main() {}",
+      message: "`super::N` climbs above the package root",
+    },
+  ])("says why a path in $where reaches nothing", ({ source, message }) => {
+    const result = compilePackage([{ path: "main.hedge", source }, values]);
+
+    expect(reported(result)).toEqual([["main.hedge", message]]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

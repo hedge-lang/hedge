@@ -9,6 +9,7 @@
  * be referenced by an earlier one (forward references are allowed).
  */
 
+import type { DiagnosticKind } from "../diagnostics/index.js";
 import { assertNever } from "../assert.js";
 import { isSome, type Option } from "../option.js";
 import type * as Parser from "../parser/ast.js";
@@ -90,6 +91,11 @@ export type ConstFoldOutcome =
       readonly kind: "Undeclared";
       readonly tokenId: number;
       readonly name: string;
+    }
+  | {
+      readonly kind: "UnreachedPath";
+      readonly tokenId: number;
+      readonly reason: DiagnosticKind;
     }
   | { readonly kind: "DivideByZero"; readonly tokenId: number }
   /**
