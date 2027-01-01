@@ -63,4 +63,40 @@ describe("compiling the modules of a package", (): void => {
       expect(isSome(result.code)).toBe(false);
     },
   );
+
+  it.each([
+    { path: "my-utils.hedge", name: "my-utils" },
+    { path: "1st.hedge", name: "1st" },
+    { path: "a.b.hedge", name: "a.b" },
+    { path: "match.hedge", name: "match" },
+    { path: "self.hedge", name: "self" },
+    { path: "true.hedge", name: "true" },
+    { path: "_.hedge", name: "_" },
+    { path: ".hedge", name: "" },
+    { path: "net/a b.hedge", name: "a b" },
+    { path: "x/*c*/.hedge", name: "*c*" },
+    { path: "y //z.hedge", name: "y " },
+    { path: "my-net/http.hedge", name: "my-net" },
+  ])("rejects $path, which cannot name a module", ({ path, name }) => {
+    const result = compilePackage([root, { path, source: "fn f() {}" }]);
+
+    expect(reported(result)).toEqual([
+      [
+        path,
+        `\`${name}\` is not a valid identifier, so it cannot name a module`,
+      ],
+    ]);
+    expect(isSome(result.code)).toBe(false);
+  });
+
+  it.each([
+    "_private.hedge",
+    "$cache.hedge",
+    "x$1.hedge",
+    "net2/http_client.hedge",
+  ])("accepts %s as the name of a module", (path) => {
+    const result = compilePackage([root, { path, source: "fn f() {}" }]);
+
+    expect(reported(result)).toEqual([]);
+  });
 });
