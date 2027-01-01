@@ -1,4 +1,3 @@
-import { scopedTypeName, isVisible } from "./context.js";
 import { fnSignatureType } from "./types/validate.js";
 import { buildMethodIndex } from "./traits/methods.js";
 import { dropImplApplies } from "./traits/dispatch.js";
@@ -10,7 +9,6 @@ import {
   reportForeignOverlaps,
   registerTraits,
 } from "./register.js";
-import { assertNever } from "../assert.js";
 import type {
   AnalysisContext,
   DepthedItem,
@@ -38,8 +36,10 @@ import {
   newScopeFrame,
   extendStructuralScope,
   EMPTY_STRUCTURAL_SCOPE,
+  scopedTypeName,
+  isVisible,
 } from "./context.js";
-import { assert } from "../assert.js";
+import { assert, assertNever } from "../assert.js";
 import { analyzeItem } from "./check/core.js";
 import { none, some } from "../option.js";
 import type { Token } from "../lexer/token.js";

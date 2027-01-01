@@ -1,4 +1,3 @@
-import { none } from "../option.js";
 import { mentionsErrorType, typesAgree } from "./type-equality.js";
 import { type TypeCapability, hasCapability } from "./type-capabilities.js";
 import {
@@ -20,7 +19,7 @@ import {
   getType,
   lookupPreludeTrait,
 } from "./context.js";
-import { type Option, isSome, some } from "../option.js";
+import { type Option, isSome, none, some } from "../option.js";
 import type { DiagnosticKind } from "../diagnostics/index.js";
 import { assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";

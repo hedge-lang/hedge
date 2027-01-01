@@ -547,6 +547,32 @@ describe("a path into another module", (): void => {
     },
   );
 
+  it.each(["package::S", "package::utils::S"])(
+    "rejects the struct literal `%s { .. }` as `package` not yet supported",
+    (path): void => {
+      const result = compilePackage([
+        main(`let s = ${path} { n: 1 };`),
+        { path: "utils.hedge", source: "struct S { n: i32 }" },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "`package` is not yet supported"],
+      ]);
+    },
+  );
+
+  it("still builds a struct variant of an enum named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A { n: i32 } } fn main() { let a = package::A { n: 1 }; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("rejects `utils::helper()` with the `self::` path to use", (): void => {
     const result = compilePackage([main("utils::helper();"), utils]);
 

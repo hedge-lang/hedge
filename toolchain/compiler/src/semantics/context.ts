@@ -597,7 +597,8 @@ export function resolveEnumDecl(
   if (scrutineeType.kind !== "EnumType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupEnum(ctx, name);
-  return isDeclarationOf(decl, scrutineeType.name) ? some(decl) : none();
+  if (!isDeclarationOf(decl, scrutineeType.name)) return none();
+  return some(decl);
 }
 
 /** `none()` if `scrutineeType` isn't a plain (non-enum) `StructType`, or names
@@ -614,7 +615,8 @@ export function resolveStructDecl(
   if (scrutineeType.kind !== "StructType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupStruct(ctx, name);
-  return isDeclarationOf(decl, scrutineeType.name) ? some(decl) : none();
+  if (!isDeclarationOf(decl, scrutineeType.name)) return none();
+  return some(decl);
 }
 
 export function lastPathSegment(path: Parser.Path): string {

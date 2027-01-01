@@ -247,6 +247,25 @@ function namesType(ctx: AnalysisContext, name: string): boolean {
   );
 }
 
+/** The error for a `package::` path to a struct, which cannot be built through
+ * it yet. */
+export function rejectPackageStruct(
+  ctx: AnalysisContext,
+  { path, tokenId }: Parser.StructExpression,
+): Option<Semantics.Type> {
+  const [head, ...rest] = path.segments;
+  if (head !== "package" || rest.length === 0 || namesType(ctx, head)) {
+    return none();
+  }
+  return some(
+    emitError(
+      ctx,
+      { kind: "ParseKeywordNotSupported", keyword: head },
+      tokenId,
+    ),
+  );
+}
+
 /** A path to another module's function that leaves off where it starts. */
 function analyzeUnprefixedPath(
   ctx: AnalysisContext,

@@ -1,11 +1,13 @@
-import { lookupEnum } from "./context.js";
-import { lookupStruct } from "./context.js";
-import { bareTypeName } from "./names.js";
-import { isNominalType, typeIdentity } from "./names.js";
 import { isIntegerType, typesAgree } from "./type-equality.js";
 import { substituteGenericType } from "./substitute.js";
 import { placeMutabilityViolation } from "./places.js";
-import { ALREADY_REPORTED, describeType } from "./names.js";
+import {
+  ALREADY_REPORTED,
+  describeType,
+  bareTypeName,
+  isNominalType,
+  typeIdentity,
+} from "./names.js";
 import type {
   AnalysisContext,
   GenericBindings,
@@ -26,6 +28,8 @@ import {
   lastPathSegment,
   resolveEnumDecl,
   resolveStructDecl,
+  lookupEnum,
+  lookupStruct,
 } from "./context.js";
 import { intLiteralValue } from "./const-eval.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -105,12 +109,6 @@ function analyzeLiteralValue(
   }
 }
 
-// TuplePattern/SlicePattern (dynamic-length)/an `@`-subpattern binding stay
-// out of scope entirely, in match, `let`, and parameter position alike
-// (struct, tuple-struct and fixed-length-slice patterns are supported,
-// but not these). The message deliberately doesn't name a specific position -
-// `analyzePattern` is shared by all three, so a position-specific wording
-// would be wrong two-thirds of the time.
 /** A pattern written for a type in scope, against a value of another type of
  * that name, is told apart from a pattern kind that has no support. */
 function rejectionOf(
@@ -118,10 +116,8 @@ function rejectionOf(
   pattern: Parser.Pattern,
   scrutineeType: Semantics.Type,
 ): DiagnosticKind {
-  const type =
-    scrutineeType.kind === "ReferenceType"
-      ? scrutineeType.referent
-      : scrutineeType;
+  let type = scrutineeType;
+  if (type.kind === "ReferenceType") type = type.referent;
   if ("path" in pattern && isNominalType(type)) {
     const name = bareTypeName(type.name);
     const inScope = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
@@ -136,6 +132,12 @@ function rejectionOf(
   return { kind: "SemPatternKindNotYetSupported" };
 }
 
+// TuplePattern/SlicePattern (dynamic-length)/an `@`-subpattern binding stay
+// out of scope entirely, in match, `let`, and parameter position alike
+// (struct, tuple-struct and fixed-length-slice patterns are supported,
+// but not these). The message deliberately doesn't name a specific position -
+// `analyzePattern` is shared by all three, so a position-specific wording
+// would be wrong two-thirds of the time.
 /** Substitutes a placeholder `WildcardPattern` rather than propagating the
  * original (unsupported) kind - deliberately, so a guardrail-rejected arm
  * still counts as an exhaustiveness catch-all instead of also tripping a

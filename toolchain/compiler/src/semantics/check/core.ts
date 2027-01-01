@@ -92,7 +92,7 @@ import {
   analyzePattern,
   defaultBindingModeForScrutinee,
 } from "../patterns.js";
-import { analyzePath } from "../paths.js";
+import { analyzePath, rejectPackageStruct } from "../paths.js";
 import {
   checkMatchExhaustiveness,
   checkUnreachableArms,
@@ -1863,6 +1863,12 @@ function analyzeStructExpression(
   const analyzedBase = mapSome(structExpression.base, (base) =>
     analyzeExpression(ctx, base),
   );
+
+  const rejected = rejectPackageStruct(ctx, structExpression);
+  if (isSome(rejected)) {
+    const checked = { fields: analyzedFields, base: analyzedBase };
+    return { ...structExpression, ...checked, type: rejected.value };
+  }
 
   if (structExpression.path.segments.length === 2) {
     const construction = analyzeEnumVariantStructConstruction(
