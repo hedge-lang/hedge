@@ -96,39 +96,63 @@ function within(
   return [expression, ...childExpressions(expression).flatMap(within)];
 }
 
-/** The binding a place starts from, if it is one. */
-function rootLocal(
+interface Path {
+  readonly local: number;
+  /** The fields stepped through. Any two elements may be the same one. */
+  readonly steps: readonly string[];
+}
+
+/** Where a place starts and how it gets there, if it is one. */
+function pathOf(
   builder: Builder,
   place: Semantics.Expression,
-): number | undefined {
+): Path | undefined {
   if (place.kind === "PathExpression") {
-    return boundPlace(builder, place)?.local.index;
+    const local = boundPlace(builder, place)?.local.index;
+    return local === undefined ? undefined : { local, steps: [] };
   }
   if (place.kind === "FieldAccessExpression") {
-    return rootLocal(builder, place.object);
+    return stepped(builder, place.object, place.field.text);
   }
   if (place.kind === "IndexExpression") {
-    return rootLocal(builder, place.object);
+    return stepped(builder, place.object, "[]");
   }
   return undefined;
 }
 
-/** Notes what is moved in `operand` from a binding that `later` assigns to,
+function stepped(
+  builder: Builder,
+  object: Semantics.Expression,
+  step: string,
+): Path | undefined {
+  const path = pathOf(builder, object);
+  if (path === undefined) return undefined;
+  return { local: path.local, steps: [...path.steps, step] };
+}
+
+/** Whether assigning to `assigned` replaces what is at `moved`. */
+function replaces(assigned: Path, moved: Path): boolean {
+  if (assigned.local !== moved.local) return false;
+  return assigned.steps.every((step, at) => step === moved.steps[at]);
+}
+
+/** Notes what is moved in `operand` from a place that `later` assigns over,
  * which has to be given up before the assignment runs. */
 export function noteReassigned(
   builder: Builder,
   operand: Semantics.Expression,
   later: readonly Semantics.Expression[],
 ): void {
-  const assigned = new Set(
-    later.flatMap(within).flatMap((each) => {
-      if (each.kind !== "AssignExpression") return [];
-      return [rootLocal(builder, each.lhs)];
-    }),
-  );
+  const assigned = later.flatMap(within).flatMap((each) => {
+    if (each.kind !== "AssignExpression") return [];
+    const path = pathOf(builder, each.lhs);
+    return path === undefined ? [] : [path];
+  });
+  if (assigned.length === 0) return;
   for (const each of within(operand)) {
-    const local = rootLocal(builder, each);
-    if (local !== undefined && assigned.has(local)) {
+    const moved = pathOf(builder, each);
+    if (moved === undefined) continue;
+    if (assigned.some((place) => replaces(place, moved))) {
       builder.handedAtOnce.add(each.tokenId);
     }
   }

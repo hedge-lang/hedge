@@ -13,6 +13,7 @@ import {
   typeTagFor,
   witnessArguments,
   witnessRefName,
+  coercionOf,
 } from "./witnesses.js";
 import {
   arrayElementNumericKind,
@@ -516,7 +517,7 @@ function lowerExpression(
   ctx: JsimContext,
   expression: Semantics.Expression,
 ): JSIM.Expression {
-  const coercion = ctx.facts.unsizeCoercions.get(expression.tokenId);
+  const coercion = coercionOf(ctx, expression);
   if (coercion !== undefined) {
     return jsimUnsizeBox(ctx, expression, coercion);
   }

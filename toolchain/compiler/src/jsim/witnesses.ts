@@ -1,3 +1,4 @@
+import type { UnsizeCoercion } from "../semantics/facts.js";
 import { reserveLocalName, reserveTopLevelName } from "./rename.js";
 import {
   ENUM_PAYLOAD_DISPOSABLE_FIELDS,
@@ -657,4 +658,16 @@ export function jsimEnumPayloadVariant(
     disposableFields: ownsPayload ? ENUM_PAYLOAD_DISPOSABLE_FIELDS : [],
     dropFn: none(),
   };
+}
+
+/** The object a field is read from shares its token with the field, so only
+ * the expression whose type became the trait object is the one converted. */
+export function coercionOf(
+  ctx: JsimContext,
+  expression: Semantics.Expression,
+): UnsizeCoercion | undefined {
+  const { type } = expression;
+  const target = type.kind === "ReferenceType" ? type.referent : type;
+  if (target.kind !== "DynType") return undefined;
+  return ctx.facts.unsizeCoercions.get(expression.tokenId);
 }

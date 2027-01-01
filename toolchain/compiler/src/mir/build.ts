@@ -58,6 +58,8 @@ import {
   holdsReference,
   isStaticRead,
   runsCode,
+  readBefore,
+  save,
   isPlaceExpression,
 } from "./builder.js";
 import { noteReassigned, noteStructPending, notePending } from "./pending.js";
@@ -315,6 +317,7 @@ function evaluateStructLiteral(
       const operand = operands[index];
       assert(operand !== undefined, "Expected an operand per field");
       if (!isPlaceExpression(builder, value)) return operand;
+      noteReassigned(builder, value, [base]);
       return readBefore(builder, operand, base, value);
     });
     spread = spreadFields(builder, expression, base);
@@ -485,6 +488,7 @@ function evaluateBinary(
     return evaluateComparisonCall(builder, expression);
   }
   const first = lowerOperand(builder, left);
+  noteReassigned(builder, left, [right]);
   const sides: [Operand, Operand] = [
     readBefore(builder, first, right, left),
     lowerOperand(builder, right),
@@ -883,28 +887,6 @@ function assignTo(
   const operand = lowerOperand(builder, rhs);
   writeInto(builder, lhs, place);
   store(builder, place, tokenId, use(operand, false));
-}
-
-/** Moves `operand` into a temporary of its own, so that it is read here. */
-function save(
-  builder: Builder,
-  operand: Operand,
-  source: { readonly type: Semantics.Type; readonly tokenId: number },
-): Operand {
-  const saved = localPlace(declareTemporary(builder, source.type));
-  store(builder, saved, source.tokenId, use(operand, false));
-  return read(saved, source.type, source.tokenId);
-}
-
-/** Reads `operand` now if evaluating `later` could change it. */
-function readBefore(
-  builder: Builder,
-  operand: Operand,
-  later: Semantics.Expression,
-  source: { readonly type: Semantics.Type; readonly tokenId: number },
-): Operand {
-  if (operand.kind === "Const" || !runsCode(builder, later)) return operand;
-  return save(builder, operand, source);
 }
 
 /** `a += b` on a type with its own `add_assign`. The right side is read before
