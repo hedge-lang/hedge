@@ -48,8 +48,11 @@ describe("building a package", (): void => {
     expect(typedef).toContain("answer");
   });
 
-  it("rejects a package with no src/main.hedge", async (): Promise<void> => {
-    const root = await writePackage({ "src/net.hedge": "fn connect() {}" });
+  it.each([
+    { lacking: "src/main.hedge", name: "src/net.hedge" },
+    { lacking: "a src/ directory", name: "main.hedge" },
+  ])("rejects a package with no $lacking", async ({ name }): Promise<void> => {
+    const root = await writePackage({ [name]: "fn connect() {}" });
     const written = vi.spyOn(stderr, "write").mockReturnValue(true);
 
     const exitCode = await build(root);
@@ -57,6 +60,25 @@ describe("building a package", (): void => {
     expect(exitCode).toBe(1);
     expect(written.mock.calls).toEqual([
       ["error[HEDGE-PACKAGE-001]: a package needs a `src/main.hedge` file\n"],
+    ]);
+    written.mockRestore();
+  });
+
+  it("reports each file's errors under its path", async (): Promise<void> => {
+    const root = await writePackage({
+      "src/main.hedge": "fn main() { let x: i32 = true; }",
+      "src/net/http.hedge": "fn connect() { missing(); }",
+    });
+    const written = vi.spyOn(stderr, "write").mockReturnValue(true);
+
+    const exitCode = await build(root);
+
+    expect(exitCode).toBe(1);
+    expect(written.mock.calls).toEqual([
+      [
+        `${join(root, "src", "main.hedge")}: error[HEDGE-TYPE-001]: type mismatch: explicit annotation does not match initializer type\n` +
+          `${join(root, "src", "net", "http.hedge")}: error[HEDGE-NAME-001]: Cannot find name "missing" in this scope.\n`,
+      ],
     ]);
     written.mockRestore();
   });
