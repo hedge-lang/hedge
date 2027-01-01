@@ -1079,7 +1079,7 @@ export function analyzeStaticReference(
     kind: "PathExpression",
     tokenId: path.tokenId,
     path: { absolute: false, segments: [name] },
-    type,
+    type: accessorType(type),
   };
   return some({
     kind: "CallExpression",
@@ -1088,6 +1088,21 @@ export function analyzeStaticReference(
     arguments: [],
     type,
   });
+}
+
+/** The accessor's own type. Giving the callee the static's type would have a
+ * struct-typed one lowered as a tuple struct constructor. */
+function accessorType(returnType: Semantics.Type): Semantics.FunctionType {
+  return {
+    kind: "FunctionType",
+    params: [],
+    returnType,
+    paramsArePlaceholder: false,
+    genericParams: [],
+    genericParamBounds: new Map(),
+    genericParamDefaults: new Map(),
+    monomorphizeDeclTokenId: none(),
+  };
 }
 
 interface StaticTarget {

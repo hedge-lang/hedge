@@ -6121,3 +6121,19 @@ describe("a `self::` call to a `#[monomorphize]` function", (): void => {
     expect(javascript.value).toMatch(/print\(first\$\w+\(1\)\)/);
   });
 });
+
+describe("reading a static that holds a struct", (): void => {
+  it.each([
+    { read: "P.n", how: "by name" },
+    { read: "self::P.n", how: "by a `self::` path" },
+    { read: "package::P.n", how: "by a `package::` path" },
+  ])("reads the stored fields $how", ({ read }): void => {
+    const js = emittedJs(`
+      struct Q { n: i32 }
+      static P: Q = Q { n: 3 };
+      fn main() { print(${read}); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["3"]);
+  });
+});
