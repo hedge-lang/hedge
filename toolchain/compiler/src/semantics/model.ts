@@ -95,7 +95,7 @@ export interface AnalysisContext {
   /** Each concrete type's associated constants (`impl T { const N: U = ...; }`),
    * keyed by `typeIdentity` then constant name, holding the declared type. */
   assocConstIndex: Map<string, Map<string, Semantics.Type>>;
-  readonly facts: FactTables;
+  facts: FactTables;
   /**
    * What `Self` means at the innermost currently-open trait or impl body -
    * only the top is ever consulted, same lifecycle as `genericParamStack`. A

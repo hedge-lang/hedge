@@ -1,3 +1,4 @@
+import { compile, compileModules } from "./driver.js";
 import { describe, expect, it } from "vitest";
 
 import { messageOf } from "./diagnostics/index.js";
@@ -368,5 +369,22 @@ describe("compiling the modules of a package", (): void => {
     ]);
 
     expect(reported(result)).toEqual([]);
+  });
+});
+
+describe("the code generated for a module of a package", (): void => {
+  it("matches what the module compiles to alone, whatever witnesses another module uses", (): void => {
+    const other = `
+      trait Draw { fn draw(&self) -> i32; }
+      struct P { n: i32 }
+      impl Draw for P { fn draw(&self) -> i32 { self.n } }
+      fn run<T: Draw>(t: T) -> i32 { t.draw() }
+      fn go() -> i32 { run(P { n: 1 }) }
+    `;
+    const source = "fn main() {}";
+
+    const [, main] = compileModules([{ source: other }, { source }]);
+
+    expect(main?.code).toEqual(compile(source).code);
   });
 });

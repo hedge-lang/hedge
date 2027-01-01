@@ -147,9 +147,8 @@ export function compileModules<Module extends { readonly source: string }>(
     source: unwrapSomeOr(each.program, empty),
   }));
   const analysis = analyzeModules(prelude, parsed, tokens);
-  const { facts } = analysis;
   return analysis.modules.map((result) => {
-    const { diagnostics, program, dropImplApplies } = result;
+    const { diagnostics, program, facts, dropImplApplies } = result;
     const { each } = result.module;
     const { module } = each;
     if (!isSome(each.program)) {

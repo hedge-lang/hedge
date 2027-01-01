@@ -14,7 +14,7 @@ import type {
   ScopeFrame,
   StructuralScope,
 } from "./model.js";
-import { type SemanticFacts, emptyFacts } from "./facts.js";
+import { type SemanticFacts, copyFacts, emptyFacts } from "./facts.js";
 import {
   analyzeAttribute,
   registerTypeBodies,
@@ -54,13 +54,13 @@ export interface ModulesAnalysis<Module> {
     readonly program: Semantics.Program;
     /** Asked in the module's own scope, which holds its impls. */
     readonly dropImplApplies: AnalysisResult["dropImplApplies"];
+    readonly facts: SemanticFacts;
   }[];
-  readonly facts: SemanticFacts;
 }
 
 /** What one module declares and what is found wrong with it. Each has its own
- * top scope and impls, seeded from the shared ones, so that no module sees
- * another's names, methods or impls. */
+ * top scope, impls and facts, seeded from the shared ones, so that nothing of
+ * one module reaches another. */
 interface ModuleScope {
   readonly source: Parser.Program;
   readonly allItems: readonly DepthedItem[];
@@ -68,6 +68,7 @@ interface ModuleScope {
   readonly methodIndex: AnalysisContext["methodIndex"];
   readonly assocConstIndex: AnalysisContext["assocConstIndex"];
   readonly implRegistry: AnalysisContext["implRegistry"];
+  readonly facts: AnalysisContext["facts"];
   readonly diagnostics: Diagnostic[];
 }
 
@@ -78,6 +79,7 @@ function enterModule(ctx: AnalysisContext, scope: ModuleScope): void {
   ctx.assocConstIndex = scope.assocConstIndex;
   ctx.diagnostics = scope.diagnostics;
   ctx.implRegistry = scope.implRegistry;
+  ctx.facts = scope.facts;
 }
 
 /** A scope for `source` that starts with everything `outer` has declared. */
@@ -108,6 +110,7 @@ function moduleScope(
       ]),
     ),
     implRegistry: [...outer.implRegistry],
+    facts: copyFacts(outer.facts),
     diagnostics: [],
   };
 }
@@ -255,6 +258,7 @@ export function analyzeModules<
     methodIndex: ctx.methodIndex,
     assocConstIndex: ctx.assocConstIndex,
     implRegistry: ctx.implRegistry,
+    facts: ctx.facts,
     diagnostics: ctx.diagnostics,
   };
   const [library] = analyzeScopes(ctx, [{ scope: shared }], []);
@@ -273,12 +277,12 @@ export function analyzeModules<
         ...program,
         items: [...library.program.items, ...program.items],
       },
+      facts: scope.facts,
       dropImplApplies: (type: Semantics.StructType): boolean => {
         enterModule(ctx, scope);
         return dropImplApplies(ctx, type);
       },
     })),
-    facts: ctx.facts,
   };
 }
 
@@ -292,17 +296,13 @@ export function analyze(
   tokens: readonly Token[],
   prelude: readonly Parser.Item[] = [],
 ): AnalysisResult {
-  const { modules, facts } = analyzeModules(
-    prelude,
-    [{ source: program }],
-    tokens,
-  );
+  const { modules } = analyzeModules(prelude, [{ source: program }], tokens);
   const [only] = modules;
   assert(only !== undefined, "one program makes one module");
   return {
     diagnostics: only.diagnostics,
     program: only.program,
-    facts,
+    facts: only.facts,
     dropImplApplies: only.dropImplApplies,
   };
 }

@@ -405,3 +405,27 @@ export function emptyFacts(): FactTables {
     updateReleases: new Map(),
   };
 }
+
+/** Tables that start with what `facts` holds and are filled in apart from it. */
+export function copyFacts(facts: FactTables): FactTables {
+  return {
+    bindings: new Map(facts.bindings),
+    staticReads: new Set(facts.staticReads),
+    failedFunctions: new Set(facts.failedFunctions),
+    specializations: new Map(facts.specializations),
+    witnesses: new Map(facts.witnesses),
+    methodTargets: new Map(facts.methodTargets),
+    implMethodTargets: new Map(facts.implMethodTargets),
+    witnessParams: new Map(facts.witnessParams),
+    extraWitnesses: [...facts.extraWitnesses],
+    unsizeCoercions: new Map(facts.unsizeCoercions),
+    dropImpls: new Map(
+      [...facts.dropImpls].map(([name, entries]) => [name, [...entries]]),
+    ),
+    downcastTagFields: new Map(facts.downcastTagFields),
+    methodCallWitnesses: new Map(facts.methodCallWitnesses),
+    dropWitnesses: new Map(facts.dropWitnesses),
+    dropBoundsUnsatisfied: new Set(facts.dropBoundsUnsatisfied),
+    updateReleases: new Map(facts.updateReleases),
+  };
+}
