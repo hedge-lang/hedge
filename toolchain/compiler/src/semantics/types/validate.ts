@@ -1317,28 +1317,26 @@ export function recordLengths(
   ctx: AnalysisContext,
   written: Parser.Type,
 ): void {
-  switch (written.kind) {
+  for (const length of writtenLengths(written)) recordLength(ctx, length);
+}
+
+/** Every array length written in `type`, at any depth. */
+export function writtenLengths(
+  type: Parser.Type,
+): readonly Parser.Expression[] {
+  switch (type.kind) {
     case "ArrayType":
-      recordLengths(ctx, written.elementType);
-      recordLength(ctx, written.length);
-      break;
+      return [...writtenLengths(type.elementType), type.length];
     case "NamedType":
-      for (const argument of written.typeArguments) {
-        recordLengths(ctx, argument);
-      }
-      break;
+      return type.typeArguments.flatMap(writtenLengths);
     case "ReferenceType":
-      recordLengths(ctx, written.referent);
-      break;
+      return writtenLengths(type.referent);
     case "DynType":
-      for (const argument of written.bound.typeArguments) {
-        recordLengths(ctx, argument);
-      }
-      break;
+      return type.bound.typeArguments.flatMap(writtenLengths);
     case "UnitType":
-      break;
+      return [];
     default:
-      assertNever(written, `Unexpected type: ${JSON.stringify(written)}`);
+      return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
   }
 }
 

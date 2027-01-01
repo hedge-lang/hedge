@@ -1466,6 +1466,26 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it.each([
+    { kind: "a struct", declaration: "struct W<T = [i32; LEN]> { v: T }" },
+    { kind: "an enum", declaration: "enum E<T = [i32; LEN]> { A(T) }" },
+    { kind: "a trait", declaration: "trait R<T = [i32; LEN]> {}" },
+  ])(
+    "reports a bad array length once in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${declaration.replace("LEN", "self::missing::N")} fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "module not found: `self::missing`"],
+      ]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

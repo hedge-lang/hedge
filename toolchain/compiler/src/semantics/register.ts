@@ -9,6 +9,8 @@ import {
   validateTraitBoundNames,
   resolveSignatureType,
   recordLengths,
+  writtenLengths,
+  foldArrayLength,
   resolveGenericParamDefaults,
 } from "./types/validate.js";
 import {
@@ -304,8 +306,29 @@ export function recordHeaderLengths(
     const depth = ctx.frames.length;
     ctx.frames.push(...constFrames(ctx, scope));
     for (const written of headerTypes(item)) recordLengths(ctx, written);
+    // No later step validates a type declaration's defaults, so a length
+    // that does not fold is reported here. A function's are validated with
+    // its signature.
+    for (const written of declarationDefaults(item)) {
+      for (const length of writtenLengths(written)) {
+        foldArrayLength(ctx, length);
+      }
+    }
     ctx.frames.splice(depth);
   }
+}
+
+function declarationDefaults(
+  item: Parser.Item | Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind !== "Struct" && item.kind !== "Enum" && item.kind !== "Trait") {
+    return [];
+  }
+  return item.generics.flatMap((param) =>
+    param.kind === "TypeParam" && isSome(param.default)
+      ? [param.default.value]
+      : [],
+  );
 }
 
 /** Every type written in `item`'s header, outside a signature's own
