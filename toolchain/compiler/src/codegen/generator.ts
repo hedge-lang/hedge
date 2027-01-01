@@ -5,6 +5,8 @@ import {
   DISPOSABLE_OR_NULL_HELPER,
   ARRAY_SLICE_VIEW_HELPER_NAME,
   ARRAY_SLICE_VIEW_HELPER,
+  WITNESS_CACHE_HELPER_NAME,
+  WITNESS_CACHE_HELPER,
 } from "./helpers.js";
 import type { DisposableField } from "../semantics/facts.js";
 import { assert, assertNever } from "../assert.js";
@@ -1127,7 +1129,7 @@ function emitStaticPart(decl: StaticDecl): EmittedPart {
 function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
   const object = emitWitnessObject(decl);
   if (decl.params.length === 0) return `const ${decl.name} = ${object};`;
-  return `const ${decl.name} = (${decl.params.join(", ")}) => (${object});`;
+  return `const ${decl.name} = ${WITNESS_CACHE_HELPER_NAME}((${decl.params.join(", ")}) => (${object}));`;
 }
 
 function emitWitnessObject(decl: WitnessObjectDecl): string {
@@ -1421,6 +1423,12 @@ export function generate(program: Program): Code {
     )
   ) {
     parts.unshift({ text: DISPOSABLE_OR_NULL_HELPER, mappings: [] });
+  }
+
+  if (
+    parts.some((part) => part.text.includes(`${WITNESS_CACHE_HELPER_NAME}(`))
+  ) {
+    parts.unshift({ text: WITNESS_CACHE_HELPER, mappings: [] });
   }
 
   if (hasMain(program)) {

@@ -392,6 +392,82 @@ describe("the code generated for a module of a package", (): void => {
 });
 
 describe("a path into another module", (): void => {
+  it.each([
+    "struct open {}",
+    "enum open { A }",
+    "trait open {}",
+    "type open = i32;",
+  ])(
+    "calls a function though `%s` of the same name is declared after it",
+    (later): void => {
+      const result = compilePackage([
+        main("self::utils::open();"),
+        { path: "utils.hedge", source: `fn open() {} ${later}` },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each(["fn", "pub fn", "pub(package) fn"])(
+    "allows a call to another module's `%s` while `pub` is not enforced",
+    (declared): void => {
+      const result = compilePackage([
+        main("self::utils::open();"),
+        { path: "utils.hedge", source: `${declared} open() {}` },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("lets two modules each name a function of the other", (): void => {
+    const result = compilePackage([
+      main("self::a::f(3);"),
+      { path: "a.hedge", source: "fn f(n: i32) -> i32 { package::b::g(n) }" },
+      {
+        path: "b.hedge",
+        source:
+          "fn g(n: i32) -> i32 { if n == 0 { 0 } else { super::a::f(n - 1) } }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("rejects `package` after a leading `::`", (): void => {
+    const result = compilePackage([main("::package::utils::helper();"), utils]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "`package` is not yet supported"],
+    ]);
+  });
+
+  it.each([
+    { call: "package::E::A", names: "package::E" },
+    { call: "package::S::new", names: "package::S" },
+    { call: "self::utils::K", names: "self::utils::K" },
+    { call: "self::utils::Q::new", names: "self::utils::Q" },
+  ])(
+    "reports `$call`, which names an item that is not a function, as unsupported",
+    ({ call, names }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `enum E { A } struct S {} fn main() { ${call}; }`,
+        },
+        { path: "utils.hedge", source: "const K: i32 = 1; struct Q {}" },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          `\`${names}\` is not a function; module paths to other items are not yet supported`,
+        ],
+      ]);
+    },
+  );
+
   const utils = { path: "utils.hedge", source: "fn helper() -> i32 { 1 }" };
   const main = (body: string): { path: string; source: string } => ({
     path: "main.hedge",

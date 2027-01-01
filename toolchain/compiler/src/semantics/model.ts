@@ -30,10 +30,17 @@ export interface ScopeFrame {
 }
 
 /** What one module of the package offers a path from another. */
+/** What a module records of each named item it declares, for other modules. */
+export interface ModuleItem {
+  readonly kind: "Function" | "Other";
+  readonly visibility: Option<Parser.Visibility>;
+  readonly module: readonly string[];
+}
+
 export interface ModuleExports {
   /** The module's top scope, which holds each function's type once bound. */
   readonly frame: ScopeFrame;
-  readonly functionNames: ReadonlySet<string>;
+  readonly items: ReadonlyMap<string, ModuleItem>;
 }
 
 /**

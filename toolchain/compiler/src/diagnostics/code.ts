@@ -33,6 +33,8 @@ export type DiagnosticCode =
   | "HEDGE-NAME-006" // `Self` used outside a trait/impl block
   | "HEDGE-NAME-007" // `self` used in a method with no receiver
   | "HEDGE-NAME-008" // method uses an enclosing function's local
+  | "HEDGE-NAME-009" // module not found
+  | "HEDGE-NAME-010" // path with a wrong or missing module prefix
   // Typing.
   | "HEDGE-TYPE-001" // type mismatch
   | "HEDGE-TYPE-002" // operand type invalid for this operator

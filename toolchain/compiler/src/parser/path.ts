@@ -23,6 +23,17 @@ function isModulePrefix(tokens: readonly Token[], pos: number): boolean {
   );
 }
 
+/** `package` is an ordinary identifier, so only its place after a leading
+ * `::` has to be rejected here. */
+function isAbsolutePackage(tokens: readonly Token[], pos: number): boolean {
+  const head = tokens[pos];
+  return (
+    head?.kind === "ident" &&
+    head.text === "package" &&
+    tokens[pos + 1]?.kind === "path_sep"
+  );
+}
+
 /** Whether the `super` at `pos` climbs one module higher than those before. */
 function isFurtherSuper(
   tokens: readonly Token[],
@@ -71,6 +82,21 @@ function parsePathSegmentsWithSelfHead(
   if (token.kind === "path_sep") {
     absolute = true;
     cursor += 1;
+  }
+
+  const afterRoot = tokens[cursor];
+  if (
+    allowModulePrefix &&
+    absolute &&
+    afterRoot !== undefined &&
+    isAbsolutePackage(tokens, cursor)
+  ) {
+    return err(
+      errorDiagnostic(
+        { kind: "ParseKeywordNotSupported", keyword: "package" },
+        some(afterRoot.span),
+      ),
+    );
   }
 
   const firstKeyword = pathKeywordAt(tokens, cursor);

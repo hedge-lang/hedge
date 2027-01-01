@@ -10,10 +10,12 @@ import {
   reportForeignOverlaps,
   registerTraits,
 } from "./register.js";
+import { assertNever } from "../assert.js";
 import type {
   AnalysisContext,
   DepthedItem,
   ModuleExports,
+  ModuleItem,
   ScopeFrame,
   StructuralScope,
 } from "./model.js";
@@ -333,15 +335,75 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
   });
 }
 
-function exportsOf(scope: ModuleScope): ModuleExports {
-  const functionNames = scope.source.items.flatMap((item) => {
-    if (item.kind !== "Function" && item.kind !== "FunctionSignature") {
+// eslint-disable-next-line complexity -- Routing function over the full Item union
+function exportedItem(
+  item: Parser.Item,
+  module: readonly string[],
+): readonly (readonly [string, ModuleItem])[] {
+  const entry = (
+    name: Parser.Identifier,
+    kind: ModuleItem["kind"],
+    visibility: ModuleItem["visibility"],
+  ): readonly (readonly [string, ModuleItem])[] => [
+    [name.text, { kind, visibility, module }],
+  ];
+  switch (item.kind) {
+    case "Function":
+      return entry(item.signature.name, "Function", item.signature.visibility);
+    case "FunctionSignature":
+      return entry(item.name, "Function", item.visibility);
+    case "Struct":
+    case "Enum":
+    case "Const":
+    case "Static":
+    case "Trait":
+    case "TypeAlias":
+      return entry(item.name, "Other", item.visibility);
+    case "Impl":
+    case "LetStatement":
+    case "ExpressionStatement":
+    case "StringLiteral":
+    case "IntLiteral":
+    case "FloatLiteral":
+    case "BoolLiteral":
+    case "CharLiteral":
+    case "PathExpression":
+    case "CallExpression":
+    case "ReferenceExpression":
+    case "DereferenceExpression":
+    case "BinaryExpression":
+    case "UnaryExpression":
+    case "AssignExpression":
+    case "CompoundAssignExpression":
+    case "FieldAccessExpression":
+    case "MethodCallExpression":
+    case "IndexExpression":
+    case "TupleExpression":
+    case "ArrayExpression":
+    case "ArrayRepeatExpression":
+    case "StructExpression":
+    case "RangeExpression":
+    case "IfExpression":
+    case "LetExpression":
+    case "MatchExpression":
+    case "WhileExpression":
+    case "Block":
+    case "Identifier":
       return [];
-    }
-    const signature = item.kind === "Function" ? item.signature : item;
-    return [signature.name.text];
-  });
-  return { frame: scope.frame, functionNames: new Set(functionNames) };
+    default:
+      return assertNever(item, "item");
+  }
+}
+
+function exportsOf(scope: ModuleScope): ModuleExports {
+  const items = scope.source.items.flatMap((item) =>
+    exportedItem(item, scope.path),
+  );
+  // A function may share its name with a type, and a path call means the
+  // function, so functions go in last.
+  const others = items.filter(([, item]) => item.kind === "Other");
+  const functions = items.filter(([, item]) => item.kind === "Function");
+  return { frame: scope.frame, items: new Map([...others, ...functions]) };
 }
 
 /**

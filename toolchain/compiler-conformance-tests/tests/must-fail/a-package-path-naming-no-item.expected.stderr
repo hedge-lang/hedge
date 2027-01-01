@@ -1,0 +1,1 @@
+error[HEDGE-NAME-009]: module not found: `package::nope`

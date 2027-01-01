@@ -459,6 +459,14 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `variant \`${kind.variant}\` is not a struct variant`;
     case "SemPatternExpectedStruct":
       return `expected struct \`${kind.expected}\`, found \`${kind.found}\``;
+    case "SemModuleNotFound":
+      return `module not found: \`${kind.path}\``;
+    case "SemModulePathNotFunction":
+      return `\`${kind.path}\` is not a function; module paths to other items are not yet supported`;
+    case "SemPathAboveRoot":
+      return `\`${kind.path}\` climbs above the package root`;
+    case "SemPathWithoutModulePrefix":
+      return `\`${kind.path}\` does not start at a module; use \`${kind.suggestion}\``;
     case "SemPatternOtherDeclaration":
       return `pattern names a different \`${kind.name}\` from the one this value has`;
     case "SemStructNotTupleStruct":
