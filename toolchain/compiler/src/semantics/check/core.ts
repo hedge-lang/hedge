@@ -523,7 +523,7 @@ function checkAssociatedConst(
   const outcome = foldConstExpression(
     decl.value,
     foldWidthOf(declaredType),
-    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
+    (path, refTokenId) => resolveConstRef(ctx, path, refTokenId),
   );
   const value = acceptConstFold(
     ctx,

@@ -199,7 +199,7 @@ export function foldArrayLength(
   const outcome = foldConstExpression(
     length,
     some({ kind: "unbounded" }),
-    (name, tokenId) => resolveConstRef(ctx, name, tokenId),
+    (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
   switch (outcome.kind) {
     case "NotFoldable":
@@ -775,20 +775,23 @@ export function resolveStaticType(
 }
 
 /**
- * Resolves a bare-identifier reference inside a const-folded expression to
- * another const's value, a "references a static" rejection, or "undeclared"
- * - cycle-safe via `ctx.constResolving`. Shared by `resolveConstDecl`'s own
- * initializer fold and, later, array-length const-folding for `[T; N]`.
+ * Resolves a reference inside a const-folded expression, by name or by module
+ * path, to another const's value, a "references a static" rejection, or
+ * "undeclared" - cycle-safe via `ctx.constResolving`. Shared by
+ * `resolveConstDecl`'s own initializer fold and array-length const-folding for
+ * `[T; N]`.
  */
 export function resolveConstRef(
   ctx: AnalysisContext,
-  name: string,
+  { absolute, segments }: Parser.Path,
   tokenId: number,
 ): ConstFoldOutcome {
+  const [name] = segments;
+  if (absolute || name === undefined) return { kind: "NotFoldable", tokenId };
+  if (segments.length > 1) return resolveModuleConstRef(ctx, segments, tokenId);
   const decl = ctx.frames[findConstFrameIndex(ctx, name)]?.constDecls.get(name);
   if (decl !== undefined && ctx.constResolving.has(decl)) {
-    emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
-    return { kind: "AlreadyDiagnosed", tokenId };
+    return rejectConstCycle(ctx, name, tokenId);
   }
   const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
   if (resolvesToConst(ctx, name)) {
@@ -807,6 +810,40 @@ export function resolveConstRef(
     return { kind: "NotFoldable", tokenId };
   }
   return { kind: "Undeclared", tokenId, name };
+}
+
+function rejectConstCycle(
+  ctx: AnalysisContext,
+  name: string,
+  tokenId: number,
+): ConstFoldOutcome {
+  emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
+  return { kind: "AlreadyDiagnosed", tokenId };
+}
+
+/** A const of the module a path reaches. A cycle is reported here, at the
+ * reference that closes it, and anything else about the const in its own
+ * module. */
+function resolveModuleConstRef(
+  ctx: AnalysisContext,
+  segments: readonly string[],
+  tokenId: number,
+): ConstFoldOutcome {
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target) || target.value.item.kind !== "Const") {
+    return { kind: "NotFoldable", tokenId };
+  }
+  const { module, name } = target.value;
+  const decl = module.scope.frame.constDecls.get(name);
+  if (decl !== undefined && ctx.constResolving.has(decl)) {
+    return rejectConstCycle(ctx, name, tokenId);
+  }
+  const entry = withinModule(ctx, module.scope, () =>
+    resolveConstDecl(ctx, name),
+  );
+  return isSome(entry.value)
+    ? { kind: "Ok", value: entry.value.value }
+    : { kind: "AlreadyDiagnosed", tokenId };
 }
 
 /** The value a const's initializer folded to, reporting why when there is
@@ -907,10 +944,8 @@ export function resolveConstDecl(
   popGenericParams(ctx);
   const width = foldWidthOf(declaredType);
   ctx.constResolving.add(decl);
-  const outcome = foldConstExpression(
-    decl.value,
-    width,
-    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
+  const outcome = foldConstExpression(decl.value, width, (path, refTokenId) =>
+    resolveConstRef(ctx, path, refTokenId),
   );
   ctx.constResolving.delete(decl);
 

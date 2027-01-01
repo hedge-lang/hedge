@@ -1020,6 +1020,35 @@ describe("a const or static in another module", (): void => {
     ]);
   });
 
+  it("builds a const from a chain that goes back and forth between modules", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "const A: i32 = self::utils::B + 1; const C: i32 = 1; const Z: i32 = 1 / (A - 3); fn main() {}",
+      },
+      { path: "utils.hedge", source: "const B: i32 = package::C + 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "attempt to divide by zero in a constant expression"],
+    ]);
+  });
+
+  it("reports a bad const once, in the file that declares it", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const A: i32 = self::utils::B; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const B: i32 = missing;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["utils.hedge", 'Cannot find name "missing" in this scope.'],
+    ]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
