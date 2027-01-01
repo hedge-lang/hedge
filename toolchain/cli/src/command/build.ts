@@ -8,7 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { stderr, stdout } from "node:process";
 
 import {
@@ -107,7 +107,8 @@ async function targetOf(path: string): Promise<Stats | undefined> {
 /** Whether `path` is `folder` or is somewhere under it. */
 function contains(folder: string, path: string): boolean {
   const inside = relative(folder, path);
-  return !inside.startsWith("..") && !isAbsolute(inside);
+  const leaves = inside === ".." || inside.startsWith(`..${sep}`);
+  return !leaves && !isAbsolute(inside);
 }
 
 function joined(folder: string, name: string): string {

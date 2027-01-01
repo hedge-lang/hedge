@@ -63,22 +63,26 @@ function compileModule(
 }
 
 export function compilePackage(
-  files: readonly SourceFile[],
+  sources: readonly SourceFile[],
   options: CompileOptions = {},
 ): PackageResult {
   // Each file is a module of its own, and nothing yet names one from another.
-  const compiled = files.map((file) => compileModule(file, options));
+  const compiled = sources.map((file) => compileModule(file, options));
   const root = compiled.find((file) => file.path === ROOT_MODULE);
+  const files = compiled.map(({ path, diagnostics }) => ({
+    path,
+    diagnostics,
+  }));
   if (root === undefined) {
     const missing = errorDiagnostic({ kind: "PackageMissingRoot" }, none());
-    return { diagnostics: [missing], files: compiled, code: none() };
+    return { diagnostics: [missing], files, code: none() };
   }
   if (!compiled.every((file) => isSome(file.code))) {
-    return { diagnostics: [], files: compiled, code: none() };
+    return { diagnostics: [], files, code: none() };
   }
   if (compiled.length === 1) {
-    return { diagnostics: [], files: compiled, code: root.code };
+    return { diagnostics: [], files, code: root.code };
   }
   const several = errorDiagnostic({ kind: "PackageCannotEmitModules" }, none());
-  return { diagnostics: [several], files: compiled, code: none() };
+  return { diagnostics: [several], files, code: none() };
 }

@@ -145,4 +145,12 @@ describe("compiling the modules of a package", (): void => {
       ["net.hedge", 'Cannot find name "missing" in this scope.'],
     ]);
   });
+
+  it("returns only the path and diagnostics of each module", (): void => {
+    const result = compilePackage([root]);
+
+    expect(result.files).toStrictEqual([
+      { path: "main.hedge", diagnostics: [] },
+    ]);
+  });
 });

@@ -122,6 +122,17 @@ describe("building a package", (): void => {
     await expect(build(root)).resolves.toBe(0);
   });
 
+  it("builds past a link above a package folder whose name starts with two dots", async (): Promise<void> => {
+    const outer = await writePackage({
+      "..pkg/src/main.hedge": "fn main() {}",
+      "stray.hedge": "fn helper() {}",
+    });
+    const root = join(outer, "..pkg");
+    await symlink(outer, join(root, "src/up"), "junction");
+
+    await expect(build(root)).resolves.toBe(0);
+  });
+
   it("reads the modules of a linked folder", async (): Promise<void> => {
     const root = await writePackage({
       "src/main.hedge": "fn main() {}",
