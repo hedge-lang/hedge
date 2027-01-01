@@ -1082,6 +1082,17 @@ describe("generated names beside a declaration spelled the same", (): void => {
   );
 });
 
+describe("reading a const or static by module path", (): void => {
+  it("inlines the module's const past a local of the same name", (): void => {
+    const js = emittedJs(`
+      const N: i32 = 4;
+      fn main() { let N = 1; print(self::N + package::N + N); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["9"]);
+  });
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`

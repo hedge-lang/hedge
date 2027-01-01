@@ -15,12 +15,11 @@ import {
   emitError,
   isVisible,
   lookupEnum,
-  lookupStruct,
-  lookupTrait,
   resolve,
   boundariesCrossed,
 } from "./context.js";
 import { type Option, isSome, none, some } from "../option.js";
+import { namesType, readModulePrefix } from "./module-paths.js";
 import type { DiagnosticKind } from "../diagnostics/index.js";
 import type * as Parser from "../parser/ast.js";
 import type * as Semantics from "./ast.js";
@@ -154,35 +153,6 @@ function recordLocalUse(
   }
 }
 
-/** What a path's leading segments say about where it starts. */
-type ModulePrefix =
-  | { readonly kind: "None" }
-  | { readonly kind: "AboveRoot" }
-  | {
-      readonly kind: "Module";
-      readonly base: readonly string[];
-      readonly rest: readonly string[];
-    };
-
-function readModulePrefix(
-  ctx: AnalysisContext,
-  segments: readonly string[],
-): ModulePrefix {
-  const [head, ...rest] = segments;
-  if (head === "self") return { kind: "Module", base: ctx.modulePath, rest };
-  if (head === "package") return { kind: "Module", base: [], rest };
-  if (head !== "super") return { kind: "None" };
-  let climbed = 1;
-  while (rest[climbed - 1] === "super") climbed += 1;
-  const depth = ctx.modulePath.length - climbed;
-  if (depth < 0) return { kind: "AboveRoot" };
-  return {
-    kind: "Module",
-    base: ctx.modulePath.slice(0, depth),
-    rest: rest.slice(climbed - 1),
-  };
-}
-
 function findFunction(
   ctx: AnalysisContext,
   modulePath: readonly string[],
@@ -192,7 +162,7 @@ function findFunction(
   const item = module?.items.get(name);
   if (module === undefined || item?.kind !== "Function") return none();
   if (!isVisible(item.declared, ctx.modulePath)) return none();
-  const found = module.frame.vars.get(name);
+  const found = module.scope.frame.vars.get(name);
   if (found === undefined) return none();
   return some(found.type);
 }
@@ -241,15 +211,6 @@ function failedPath(
     path: path.path,
     type: emitError(ctx, kind, path.tokenId),
   });
-}
-
-/** A type named `package` is still reachable by its name. */
-function namesType(ctx: AnalysisContext, name: string): boolean {
-  return (
-    lookupStruct(ctx, name) !== undefined ||
-    lookupEnum(ctx, name) !== undefined ||
-    lookupTrait(ctx, name) !== undefined
-  );
 }
 
 /** The error for a `package::` path to a struct, which cannot be built through

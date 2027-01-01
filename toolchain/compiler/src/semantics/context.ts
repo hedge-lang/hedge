@@ -13,6 +13,7 @@ import type {
   SelfContext,
   StructuralScope,
   Declaration,
+  ModuleContext,
 } from "./model.js";
 import type { Span } from "../span.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -623,6 +624,46 @@ export function lastPathSegment(path: Parser.Path): string {
   const segment = path.segments.at(-1);
   assert(segment !== undefined, "ICE: path pattern has no segments");
   return segment;
+}
+
+/** Makes `module` the one that names are looked up and declared in. */
+export function enterModule(ctx: AnalysisContext, module: ModuleContext): void {
+  ctx.frames[0] = module.frame;
+  ctx.modulePath = module.path;
+  ctx.methodIndex = module.methodIndex;
+  ctx.assocConstIndex = module.assocConstIndex;
+  ctx.diagnostics = module.diagnostics;
+  ctx.implRegistry = module.implRegistry;
+  ctx.pendingBlanketOverlaps = module.pendingBlanketOverlaps;
+  ctx.facts = module.facts;
+}
+
+/** Runs `read` with only `module`'s own top scope in view, then returns to
+ * where the caller was. */
+export function withinModule<T>(
+  ctx: AnalysisContext,
+  module: ModuleContext,
+  read: () => T,
+): T {
+  const [frame] = ctx.frames;
+  assert(frame !== undefined, "no module scope frame");
+  const caller: ModuleContext = {
+    frame,
+    path: ctx.modulePath,
+    methodIndex: ctx.methodIndex,
+    assocConstIndex: ctx.assocConstIndex,
+    implRegistry: ctx.implRegistry,
+    pendingBlanketOverlaps: ctx.pendingBlanketOverlaps,
+    facts: ctx.facts,
+    diagnostics: ctx.diagnostics,
+  };
+  const frames = ctx.frames.splice(0, ctx.frames.length);
+  ctx.frames.push(module.frame);
+  enterModule(ctx, module);
+  const result = read();
+  enterModule(ctx, caller);
+  ctx.frames.splice(0, ctx.frames.length, ...frames);
+  return result;
 }
 
 /** The one check every lookup across modules goes through. `pub` is not

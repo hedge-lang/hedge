@@ -464,7 +464,7 @@ describe("a path into another module", (): void => {
   it.each([
     { call: "package::E::A", names: "package::E" },
     { call: "package::S::new", names: "package::S" },
-    { call: "self::utils::K", names: "self::utils::K" },
+    { call: "self::utils::Q", names: "self::utils::Q" },
     { call: "self::utils::Q::new", names: "self::utils::Q" },
   ])(
     "reports `$call`, which names an item that is not a function, as unsupported",
@@ -474,7 +474,7 @@ describe("a path into another module", (): void => {
           path: "main.hedge",
           source: `enum E { A } struct S {} fn main() { ${call}; }`,
         },
-        { path: "utils.hedge", source: "const K: i32 = 1; struct Q {}" },
+        { path: "utils.hedge", source: "struct Q {}" },
       ]);
 
       expect(reported(result)).toEqual([
@@ -975,4 +975,44 @@ describe("a path into another module", (): void => {
       ]);
     },
   );
+});
+
+describe("a const or static in another module", (): void => {
+  const values = {
+    path: "utils.hedge",
+    source: "const N: i32 = 4; static S: i32 = 5;",
+  };
+
+  it.each(["self::utils::N", "package::utils::N"])(
+    "is read as `%s` with its declared type",
+    (path): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { let n: str = ${path}; }`,
+        },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
+  it("reads a sibling's const through `super::`", (): void => {
+    const result = compilePackage([
+      root,
+      {
+        path: "net/http.hedge",
+        source: "fn f() { let n: i32 = super::sibling::N; }",
+      },
+      { path: "net/sibling.hedge", source: "const N: i32 = 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
 });

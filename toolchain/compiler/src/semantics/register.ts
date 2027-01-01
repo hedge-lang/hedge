@@ -961,8 +961,6 @@ export function registerConstsAndStatics(
   ctx: AnalysisContext,
   items: readonly Parser.Item[],
 ): void {
-  const frame = currentFrame(ctx);
-  const constFrame = frame.constDecls;
   // Pre-scanned up front, independent of registration order: a static gets
   // `bind()`-registered into `currentScope` as this loop runs (below), so a
   // same-frame const/static name collision would otherwise be order-
@@ -987,12 +985,13 @@ export function registerConstsAndStatics(
       registerStatic(ctx, constNamesInFrame, item);
     }
   }
-  // Eagerly resolve every const in this frame, not just referenced ones - an
-  // unused const can still be malformed (cycle, non-foldable initializer,
-  // undeclared reference), and this also guarantees every forward/chained
-  // reference within the frame is resolvable before the sequential
-  // statement walk needs it.
-  for (const name of constFrame.keys()) {
+}
+
+/** Resolves every const of the innermost frame, not just referenced ones: an
+ * unused const can still be malformed (cycle, non-foldable initializer,
+ * undeclared reference). */
+export function resolveFrameConsts(ctx: AnalysisContext): void {
+  for (const name of currentFrame(ctx).constDecls.keys()) {
     resolveConstDecl(ctx, name);
   }
 }

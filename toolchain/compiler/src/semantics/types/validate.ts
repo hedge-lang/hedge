@@ -1,3 +1,4 @@
+import { findModuleItem } from "../module-paths.js";
 import { mentionsErrorType } from "../type-equality.js";
 import {
   bareGenericArrayElementName,
@@ -43,6 +44,7 @@ import {
   pushGenericParams,
   resolve,
   withinFunction,
+  withinModule,
 } from "../context.js";
 import {
   type ConstFoldOutcome,
@@ -783,7 +785,8 @@ export function resolveConstRef(
   name: string,
   tokenId: number,
 ): ConstFoldOutcome {
-  if (ctx.constResolving.has(name)) {
+  const decl = ctx.frames[findConstFrameIndex(ctx, name)]?.constDecls.get(name);
+  if (decl !== undefined && ctx.constResolving.has(decl)) {
     emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
     return { kind: "AlreadyDiagnosed", tokenId };
   }
@@ -903,13 +906,13 @@ export function resolveConstDecl(
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
   popGenericParams(ctx);
   const width = foldWidthOf(declaredType);
-  ctx.constResolving.add(name);
+  ctx.constResolving.add(decl);
   const outcome = foldConstExpression(
     decl.value,
     width,
     (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
   );
-  ctx.constResolving.delete(name);
+  ctx.constResolving.delete(decl);
 
   const value = acceptConstFold(
     ctx,
@@ -935,29 +938,18 @@ export function resolvesToConst(ctx: AnalysisContext, name: string): boolean {
 }
 
 /**
- * If `path` is a single-segment reference to a declared const, resolves and
- * inlines it - `none()` for anything else (a static, a function, an
- * undeclared name, a multi-segment path), so the caller falls back to
- * ordinary `analyzePath` scope resolution.
+ * If `path` names a declared const, by its own name or by a module path,
+ * resolves and inlines it - `none()` for anything else (a static, a function,
+ * an undeclared name), so the caller falls back to ordinary `analyzePath`
+ * scope resolution.
  */
 export function analyzeConstReference(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
 ): Option<Semantics.Expression> {
-  if (path.path.absolute || path.path.segments.length !== 1) {
-    return none();
-  }
-  const name = path.path.segments[0];
-  if (name === undefined) {
-    return none();
-  }
-  if (!resolvesToConst(ctx, name)) {
-    // Not a const, or a let/param/function in the same or a closer frame
-    // shadows it - fall back to ordinary scope resolution instead of
-    // inlining the const's value.
-    return none();
-  }
-  const entry = resolveConstDecl(ctx, name);
+  const found = findConst(ctx, path.path);
+  if (!isSome(found)) return none();
+  const entry = found.value;
   return isSome(entry.value)
     ? some(
         constValueToLiteralExpression(
@@ -967,6 +959,26 @@ export function analyzeConstReference(
         ),
       )
     : some({ ...path, type: ALREADY_REPORTED });
+}
+
+/** The resolved const `path` names, if it names one. */
+function findConst(
+  ctx: AnalysisContext,
+  { absolute, segments }: Parser.Path,
+): Option<ConstEntry> {
+  const [name] = segments;
+  if (absolute || name === undefined) return none();
+  if (segments.length === 1) {
+    // A let, param or function in the same or a closer frame shadows a const.
+    if (!resolvesToConst(ctx, name)) return none();
+    return some(resolveConstDecl(ctx, name));
+  }
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target) || target.value.item.kind !== "Const") return none();
+  const { module, name: constName } = target.value;
+  return some(
+    withinModule(ctx, module.scope, () => resolveConstDecl(ctx, constName)),
+  );
 }
 
 /**

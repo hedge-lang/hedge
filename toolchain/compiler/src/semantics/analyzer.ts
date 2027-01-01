@@ -5,6 +5,7 @@ import {
   collectAllItems,
   refreshTraitTypes,
   registerConstsAndStatics,
+  resolveFrameConsts,
   registerImpls,
   reportForeignOverlaps,
   reportPendingBlanketOverlaps,
@@ -13,13 +14,13 @@ import {
 import type {
   AnalysisContext,
   DepthedItem,
+  ModuleContext,
   ModuleExports,
   ModuleItem,
   AssociatedConst,
   Declaration,
   IndexedMethod,
   MemberOrigin,
-  ScopeFrame,
   StructuralScope,
 } from "./model.js";
 import { type SemanticFacts, copyFacts, emptyFacts } from "./facts.js";
@@ -39,6 +40,7 @@ import {
   EMPTY_STRUCTURAL_SCOPE,
   scopedTypeName,
   isVisible,
+  enterModule,
 } from "./context.js";
 import { assert, assertNever } from "../assert.js";
 import { analyzeItem } from "./check/core.js";
@@ -77,29 +79,9 @@ export interface ModulesAnalysis<Module> {
 /** What one module declares and what is found wrong with it. Each has its own
  * top scope, impls and facts, seeded from the shared ones, so that of what one
  * module writes only the impls of its own types and traits reach another. */
-interface ModuleScope {
+interface ModuleScope extends ModuleContext {
   readonly source: Parser.Program;
-  readonly path: readonly string[];
   readonly allItems: readonly DepthedItem[];
-  readonly frame: ScopeFrame;
-  readonly methodIndex: AnalysisContext["methodIndex"];
-  readonly assocConstIndex: AnalysisContext["assocConstIndex"];
-  readonly implRegistry: AnalysisContext["implRegistry"];
-  readonly pendingBlanketOverlaps: AnalysisContext["pendingBlanketOverlaps"];
-  readonly facts: AnalysisContext["facts"];
-  readonly diagnostics: Diagnostic[];
-}
-
-/** Makes `scope` the module that names are looked up and declared in. */
-function enterModule(ctx: AnalysisContext, scope: ModuleScope): void {
-  ctx.frames[0] = scope.frame;
-  ctx.modulePath = scope.path;
-  ctx.methodIndex = scope.methodIndex;
-  ctx.assocConstIndex = scope.assocConstIndex;
-  ctx.diagnostics = scope.diagnostics;
-  ctx.implRegistry = scope.implRegistry;
-  ctx.pendingBlanketOverlaps = scope.pendingBlanketOverlaps;
-  ctx.facts = scope.facts;
 }
 
 /** A scope for `source` that starts with everything `outer` has declared. */
@@ -368,6 +350,10 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
   each(({ source }) => {
     registerConstsAndStatics(ctx, source.items);
   });
+  // A const may be built from one of any module, so all are declared first.
+  each(() => {
+    resolveFrameConsts(ctx);
+  });
   return entries.map((entry) => {
     enterModule(ctx, entry.scope);
     const { source } = entry.scope;
@@ -396,10 +382,12 @@ function exportedItem(
       return entry(item.signature.name, "Function", item.signature.visibility);
     case "FunctionSignature":
       return entry(item.name, "Function", item.visibility);
+    case "Const":
+      return entry(item.name, "Const", item.visibility);
+    case "Static":
+      return entry(item.name, "Static", item.visibility);
     case "Struct":
     case "Enum":
-    case "Const":
-    case "Static":
     case "Trait":
     case "TypeAlias":
       return entry(item.name, "Other", item.visibility);
@@ -447,7 +435,10 @@ function exportsOf(scope: ModuleScope): ModuleExports {
   // function, so functions go in last.
   const others = items.filter(([, item]) => item.kind === "Other");
   const functions = items.filter(([, item]) => item.kind === "Function");
-  return { frame: scope.frame, items: new Map([...others, ...functions]) };
+  const values = items.filter(
+    ([, item]) => item.kind === "Const" || item.kind === "Static",
+  );
+  return { scope, items: new Map([...others, ...values, ...functions]) };
 }
 
 /**

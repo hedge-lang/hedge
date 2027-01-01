@@ -37,7 +37,7 @@ export interface Declaration {
 
 /** What a module records of each named item it declares, for other modules. */
 export interface ModuleItem {
-  readonly kind: "Function" | "Other";
+  readonly kind: "Function" | "Const" | "Static" | "Other";
   readonly declared: Declaration;
 }
 
@@ -52,10 +52,22 @@ export interface AssociatedConst {
   readonly origin: MemberOrigin;
 }
 
+/** What is entered to look up or declare a name in one module. */
+export interface ModuleContext {
+  /** The module's top scope. */
+  readonly frame: ScopeFrame;
+  readonly path: readonly string[];
+  readonly methodIndex: AnalysisContext["methodIndex"];
+  readonly assocConstIndex: AnalysisContext["assocConstIndex"];
+  readonly implRegistry: AnalysisContext["implRegistry"];
+  readonly pendingBlanketOverlaps: AnalysisContext["pendingBlanketOverlaps"];
+  readonly facts: AnalysisContext["facts"];
+  readonly diagnostics: Diagnostic[];
+}
+
 /** What one module of the package offers a path from another. */
 export interface ModuleExports {
-  /** The module's top scope, which holds each function's type once bound. */
-  readonly frame: ScopeFrame;
+  readonly scope: ModuleContext;
   readonly items: ReadonlyMap<string, ModuleItem>;
 }
 
@@ -81,13 +93,8 @@ export interface AnalysisContext {
    * be attributed to it. */
   currentFunction: Option<number>;
   readonly tokens: readonly Token[];
-  /**
-   * Flat, not scoped - only tracks names currently mid-resolution on the
-   * call stack for cycle detection, which never spans scopes (an outer
-   * const's fold can't recurse into an inner block that hasn't been entered
-   * yet).
-   */
-  readonly constResolving: Set<string>;
+  /** The consts whose initializers are being folded, to detect a cycle. */
+  readonly constResolving: Set<Parser.ConstDecl>;
   /**
    * The currently-open item's own type-parameter names, pushed/popped per
    * `fn`/`struct`/`enum`. Only the top is ever consulted - a nested local

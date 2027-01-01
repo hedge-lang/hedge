@@ -70,6 +70,7 @@ import {
 import {
   analyzeConstStatement,
   registerConstsAndStatics,
+  resolveFrameConsts,
 } from "../register.js";
 import { reconcileExpressionType } from "../reconcile.js";
 import {
@@ -815,6 +816,7 @@ function analyzeBlock(
   pushFrame(ctx);
   registerTypeDecls(ctx, block.statements);
   registerConstsAndStatics(ctx, block.statements);
+  resolveFrameConsts(ctx);
   const analyzedStatements = block.statements.map((statement) =>
     analyzeStatement(ctx, statement),
   );
