@@ -8,7 +8,6 @@ import {
   resolveAbstractProjection,
   resolveBoundNames,
   resolveDeclaredGenericParam,
-  resolveGenericParamDefaults,
   resolveSlice1Type,
   toMethodReceiver,
 } from "./resolve.js";
@@ -1260,8 +1259,33 @@ export function resolveTraitMethodSignature(
   };
 }
 
-/** The type a signature is registered with. `resolveSlice1Type` reads only a
- * literal array length, so any other is folded here. */
+/** Resolves each declared generic parameter's own default type, called with
+ * `generics`' own scope already pushed (mirrors `genericParamBoundNames` +
+ * `resolveBoundNames`'s split) so a default naming an earlier sibling
+ * parameter (`<T, U = T>`) resolves through the ordinary
+ * `isDeclaredGenericParam` path to that parameter's own `NamedType`
+ * reference, left for the call site to substitute against its own bindings. */
+export function resolveGenericParamDefaults(
+  ctx: AnalysisContext,
+  generics: readonly Parser.GenericParam[],
+): ReadonlyMap<string, Semantics.Type> {
+  const defaults = new Map<string, Semantics.Type>();
+  for (const param of generics) {
+    if (param.kind !== "TypeParam" || !isSome(param.default)) continue;
+    defaults.set(
+      param.name.text,
+      resolveSignatureType(
+        ctx,
+        param.default.value,
+        param.default.value.tokenId,
+      ),
+    );
+  }
+  return defaults;
+}
+
+/** The type a signature or generic default is registered with.
+ * `resolveSlice1Type` reads only a literal array length, so any other is folded here. */
 export function resolveSignatureType(
   ctx: AnalysisContext,
   written: Parser.Type,

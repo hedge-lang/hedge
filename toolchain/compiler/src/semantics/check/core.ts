@@ -1334,7 +1334,9 @@ function analyzeReferenceExpression(
 ): Semantics.ReferenceExpression {
   const operand = analyzeExpression(ctx, expression.operand);
 
-  if (!checkIsBorrowable(ctx, expression.operand, expression.tokenId)) {
+  if (
+    !checkIsBorrowable(ctx, expression.operand, operand, expression.tokenId)
+  ) {
     return { ...expression, operand, type: ALREADY_REPORTED };
   }
 
@@ -1676,7 +1678,12 @@ function analyzeAssignmentExpression(
 ): Semantics.AssignExpression {
   const lhs = analyzeExpression(ctx, assignExpression.lhs);
   if (
-    !checkIsAssignablePlace(ctx, assignExpression.lhs, assignExpression.tokenId)
+    !checkIsAssignablePlace(
+      ctx,
+      assignExpression.lhs,
+      lhs,
+      assignExpression.tokenId,
+    )
   ) {
     return {
       ...assignExpression,
@@ -1715,6 +1722,7 @@ function analyzeCompoundAssignmentExpression(
     !checkIsAssignablePlace(
       ctx,
       compoundAssignExpression.lhs,
+      lhs,
       compoundAssignExpression.tokenId,
     )
   ) {

@@ -8,12 +8,12 @@ import {
   validateSlice1Type,
   validateTraitBoundNames,
   resolveSignatureType,
+  resolveGenericParamDefaults,
 } from "./types/validate.js";
 import {
   declaredAssociatedTypeNames,
   requiredAssociatedTypeNames,
   resolveBoundNames,
-  resolveGenericParamDefaults,
   resolveSlice1Type,
 } from "./types/resolve.js";
 import {

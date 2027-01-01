@@ -1273,6 +1273,48 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it.each([
+    {
+      where: "a signature",
+      use: "fn f(a: W) {} fn main() { f(W { v: [0; 4] }); }",
+    },
+    {
+      where: "a `let` annotation",
+      use: "fn main() { let w: W = W { v: [0; 4] }; }",
+    },
+  ])(
+    "gives a const array length in a generic default its value in $where",
+    ({ use }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `struct W<T = [i32; self::utils::N]> { v: T } ${use}`,
+        },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      use: "let r = &utils::nope;",
+      message: "cannot find enum `utils` in this scope",
+    },
+    {
+      use: "utils::nope = 1;",
+      message: "cannot find enum `utils` in this scope",
+    },
+  ])("reports only the path when `$use` names no item", ({ use, message }) => {
+    const result = compilePackage([
+      { path: "main.hedge", source: `fn main() { ${use} }` },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([["main.hedge", message]]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

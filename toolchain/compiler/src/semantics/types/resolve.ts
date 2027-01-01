@@ -116,27 +116,6 @@ export function resolveBoundNames(
   );
 }
 
-/** Resolves each declared generic parameter's own default type, called with
- * `generics`' own scope already pushed (mirrors `genericParamBoundNames` +
- * `resolveBoundNames`'s split) so a default naming an earlier sibling
- * parameter (`<T, U = T>`) resolves through the ordinary
- * `isDeclaredGenericParam` path to that parameter's own `NamedType`
- * reference, left for the call site to substitute against its own bindings. */
-export function resolveGenericParamDefaults(
-  ctx: AnalysisContext,
-  generics: readonly Parser.GenericParam[],
-): ReadonlyMap<string, Semantics.Type> {
-  const defaults = new Map<string, Semantics.Type>();
-  for (const param of generics) {
-    if (param.kind !== "TypeParam" || !isSome(param.default)) continue;
-    defaults.set(
-      param.name.text,
-      resolveSlice1Type(ctx, param.default.value, param.default.value.tokenId),
-    );
-  }
-  return defaults;
-}
-
 /** Same as `declaredGenericParamBounds`, but keeps each bound's own resolved
  * type arguments - `abstractWitnessParamName` needs them to reproduce
  * `recordWitnessParams`'s parameterized witness name exactly, not just the

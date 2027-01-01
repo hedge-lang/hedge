@@ -1,5 +1,5 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
-import { findModuleItem, modulePathFailure } from "./module-paths.js";
+import { findModuleItem } from "./module-paths.js";
 import type { AnalysisContext } from "./model.js";
 import { emitError, getType, resolve, currentFrame } from "./context.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -142,25 +142,21 @@ function constOrStaticRoot(
   return kind === "Const" || kind === "Static" ? some(written) : none();
 }
 
-/** Whether analyzing `expr` already reported that its path reaches nothing. */
-function startsAtUnreachedPath(
-  ctx: AnalysisContext,
-  expr: Parser.Expression,
-): boolean {
-  const path = parserProjectionRoot(expr);
-  if (path === undefined || bareName(path) !== undefined) return false;
-  return isSome(modulePathFailure(ctx, path.segments));
+function wasReported(expression: Semantics.Expression): boolean {
+  const type = getType(expression);
+  return type.kind === "ErrorType" && type.reported;
 }
 
 /** Whether `&` may take `operand`, reporting why not. */
 export function checkIsBorrowable(
   ctx: AnalysisContext,
   operand: Parser.Expression,
+  analyzed: Semantics.Expression,
   tokenId: number,
 ): boolean {
   if (isBorrowablePlace(operand)) return true;
   if (isSome(constOrStaticRoot(ctx, operand))) return true;
-  if (!startsAtUnreachedPath(ctx, operand)) {
+  if (!wasReported(analyzed)) {
     emitError(ctx, { kind: "SemNotABorrowablePlace" }, tokenId);
   }
   return false;
@@ -370,6 +366,7 @@ export function checkMutBorrowInGuard(
 export function checkIsAssignablePlace(
   ctx: AnalysisContext,
   rawLhs: Parser.Expression,
+  lhs: Semantics.Expression,
   tokenId: number,
 ): boolean {
   if (isSome(constOrStaticRoot(ctx, rawLhs))) {
@@ -377,7 +374,7 @@ export function checkIsAssignablePlace(
     return false;
   }
   if (isBorrowablePlace(rawLhs)) return true;
-  if (!startsAtUnreachedPath(ctx, rawLhs)) {
+  if (!wasReported(lhs)) {
     emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
   }
   return false;

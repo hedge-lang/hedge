@@ -1,8 +1,10 @@
-import { validateSlice1Type } from "./types/validate.js";
+import {
+  validateSlice1Type,
+  resolveGenericParamDefaults,
+  resolveSignatureType,
+} from "./types/validate.js";
 import {
   requiredAssociatedTypeNames,
-  resolveGenericParamDefaults,
-  resolveSlice1Type,
   toMethodReceiver,
 } from "./types/resolve.js";
 import { analyzeIdentifier, namedTypeToPrimitive } from "./names.js";
@@ -440,7 +442,7 @@ function installGenericParamDefault(
   const frame = currentFrame(ctx);
   const { declaration } = slot;
   pushGenericParams(ctx, declaration.generics);
-  const resolved = resolveSlice1Type(
+  const resolved = resolveSignatureType(
     ctx,
     slot.defaultType,
     slot.defaultType.tokenId,
