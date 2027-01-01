@@ -111,6 +111,7 @@ import {
   analyzeIdentifier,
   calleeName,
   describeType,
+  bareTypeName,
 } from "../names.js";
 import type {
   AnalysisContext,
@@ -858,6 +859,7 @@ function analyzeStatement(
     case "Function": {
       // Bind the function name into the current scope before analyzing the body
       // so the function is callable from subsequent statements in the same block.
+      ctx.facts.nestedFunctionNames.add(statement.signature.name.text);
       bind(ctx, statement.signature.name.text, {
         type: fnSignatureType(ctx, statement.signature),
         mutable: false,
@@ -1622,8 +1624,8 @@ function analyzeFieldAccessExpression(
     );
   }
 
-  const structName = structType.name.split("::").pop() ?? structType.name;
-  const structDecl = lookupStruct(ctx, structName);
+  const structName = bareTypeName(structType.name);
+  const structDecl = ctx.structDecls.get(structType.name);
   const fieldName = expression.field.text;
 
   if (structDecl === undefined) {

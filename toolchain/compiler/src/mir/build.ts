@@ -15,7 +15,7 @@ import { expandPattern, namedBindings, type Alternative } from "./patterns.js";
 import { assert } from "../assert.js";
 import { isSome, none, some, unwrapSomeOr, type Option } from "../option.js";
 import { hasCapability } from "../semantics/type-capabilities.js";
-import { collectOwnedFunctions, collectTypeDecls } from "../semantics/walk.js";
+import { collectOwnedFunctions } from "../semantics/walk.js";
 import {
   RETURN_LOCAL,
   type Body,
@@ -1467,8 +1467,8 @@ export function buildMir(
   program: Semantics.Program,
   facts: SemanticFacts,
   dropImplApplies: (type: Semantics.StructType) => boolean,
+  decls: readonly (Semantics.StructDecl | Semantics.EnumDecl)[],
 ): MirProgram {
-  const decls = collectTypeDecls(program);
   const context = {
     ordering: orderingType(program),
     needsDrop: needsDropIn(decls, dropImplApplies),

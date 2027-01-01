@@ -13,6 +13,16 @@ import {
 } from "./parse-utils.js";
 import { isSelfKeywordAllowed } from "./parse-state.js";
 
+function isModulePrefix(tokens: readonly Token[], pos: number): boolean {
+  const head = pathKeywordAt(tokens, pos);
+  return (
+    isSome(head) &&
+    head.value.text === "self" &&
+    tokens[pos + 1]?.kind === "path_sep" &&
+    tokens[pos + 2]?.kind !== "lt"
+  );
+}
+
 /**
  * Parses a path (absolute or relative, one or more `::` separated segments).
  *
@@ -24,7 +34,8 @@ import { isSelfKeywordAllowed } from "./parse-state.js";
  * spec 0025's `Type` production allows `Self`, and `Self::Item` is just a
  * `Path` headed by the `Self` segment. `allowSelfExprHead` additionally permits
  * a leading lowercase `self` - expression position inside a method body, where
- * `self` names the receiver. `super` stays rejected either way.
+ * `self` names the receiver. `allowModulePrefix` permits `self::`, which names
+ * the current module. `super` stays rejected either way.
  */
 // eslint-disable-next-line complexity -- Result-threading adds an isErr branch per step; extracting helpers would obscure the grammar structure.
 function parsePathSegmentsWithSelfHead(
@@ -32,6 +43,7 @@ function parsePathSegmentsWithSelfHead(
   pos: number,
   allowSelfHead: boolean,
   allowSelfExprHead: boolean = false,
+  allowModulePrefix: boolean = false,
 ): PR<Parsed<Path>> {
   let cursor = pos;
   let absolute = false;
@@ -51,7 +63,8 @@ function parsePathSegmentsWithSelfHead(
     const head = firstKeyword.value.text;
     const selfHeadAllowed =
       (allowSelfHead && head === "Self") ||
-      (allowSelfExprHead && (head === "self" || head === "Self"));
+      (allowSelfExprHead && (head === "self" || head === "Self")) ||
+      (allowModulePrefix && !absolute && isModulePrefix(tokens, cursor));
     if (!selfHeadAllowed) {
       return err(
         errorDiagnostic(
@@ -171,6 +184,7 @@ export function parsePath(
     pos,
     false,
     isSelfKeywordAllowed(),
+    true,
   );
   if (isErr(pathResult)) {
     return pathResult;

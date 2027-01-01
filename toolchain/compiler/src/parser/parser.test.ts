@@ -404,6 +404,10 @@ describe("self/super/Self path segment diagnostics", (): void => {
     assertUnsupportedKeyword("::super;", "super");
   });
 
+  it("rejects as not yet supported: `self` after a leading `::`", (): void => {
+    assertUnsupportedKeyword("::self::helper;", "self");
+  });
+
   it("rejects as not yet supported: `self` as a non-first segment", (): void => {
     assertUnsupportedKeyword("foo::self;", "self");
   });

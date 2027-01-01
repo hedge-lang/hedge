@@ -804,7 +804,7 @@ export function analyzeStruct(
   const body = analyzeStructBody(ctx, item.body);
   const genericParamDefaults = resolveGenericParamDefaults(ctx, item.generics);
   popGenericParams(ctx);
-  return {
+  const decl: Semantics.StructDecl = {
     ...item,
     name: {
       ...item.name,
@@ -826,6 +826,8 @@ export function analyzeStruct(
       typeArguments: [],
     },
   };
+  ctx.structDecls.set(scopedName, decl);
+  return decl;
 }
 
 function analyzeStructBody(

@@ -51,11 +51,22 @@ function nameProblems(path: string): readonly Diagnostic[] {
     );
 }
 
+/** Where `path` sits in the module tree: `net/http.hedge` is `net::http`, and
+ * the root module is nowhere below itself. */
+function modulePathOf(path: string): readonly string[] {
+  if (path === ROOT_MODULE) return [];
+  return path.replace(/\.hedge$/, "").split("/");
+}
+
 export function compilePackage(
   sources: readonly SourceFile[],
   options: CompileOptions = {},
 ): PackageResult {
-  const compiled = compileModules(sources, options).map((result) => {
+  const modules = sources.map((file) => ({
+    ...file,
+    modulePath: modulePathOf(file.path),
+  }));
+  const compiled = compileModules(modules, options).map((result) => {
     const { path } = result.module;
     const problems = nameProblems(path);
     let { code } = result;

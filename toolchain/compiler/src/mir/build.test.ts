@@ -18,13 +18,15 @@ function verified(body: Body): string {
 }
 
 function mirOf(source: string): string[] {
-  const { program, facts, dropImplApplies } = analyzeSource(source);
-  return buildMir(program, facts, dropImplApplies).bodies.map(verified);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(source);
+  return buildMir(program, facts, dropImplApplies, typeDecls).bodies.map(
+    verified,
+  );
 }
 
 function bodyOfF(source: string): string {
-  const { program, facts, dropImplApplies } = analyzeSource(source);
-  const body = buildMir(program, facts, dropImplApplies).bodies.find(
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(source);
+  const body = buildMir(program, facts, dropImplApplies, typeDecls).bodies.find(
     (b) => b.name === "f",
   );
   assert(body !== undefined, "Expected a function named f");
@@ -2643,6 +2645,7 @@ function loweredFrom(source: string): {
     analysis.program,
     analysis.facts,
     analysis.dropImplApplies,
+    analysis.typeDecls,
   );
   return {
     errors: errors.length,
@@ -2948,6 +2951,7 @@ describe("lowering programs raised in review comments", (): void => {
       analysis.program,
       analysis.facts,
       analysis.dropImplApplies,
+      analysis.typeDecls,
     );
     const g = mir.bodies.find((body) => body.name === "g");
     assert(g !== undefined, "Expected a function named g");

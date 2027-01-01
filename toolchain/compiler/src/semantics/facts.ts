@@ -363,6 +363,12 @@ export interface SemanticFacts {
   /** The fields the result of each struct update releases, in declaration
    * order, keyed by the literal's own `tokenId`. */
   readonly updateReleases: ReadonlyMap<number, readonly DisposableField[]>;
+  /** Each function named through a module path, keyed by the path's own
+   * `tokenId`. Lowering must reach the module's function even where a nested
+   * one takes its name. */
+  readonly moduleUses: ReadonlyMap<number, string>;
+  /** The names of the functions declared inside a block. */
+  readonly nestedFunctionNames: ReadonlySet<string>;
 }
 
 /** {@link SemanticFacts} while analysis is still filling it in. */
@@ -383,6 +389,8 @@ export interface FactTables {
   readonly dropWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropBoundsUnsatisfied: Set<number>;
   readonly updateReleases: Map<number, readonly DisposableField[]>;
+  readonly moduleUses: Map<number, string>;
+  readonly nestedFunctionNames: Set<string>;
 }
 
 export function emptyFacts(): FactTables {
@@ -403,6 +411,8 @@ export function emptyFacts(): FactTables {
     dropWitnesses: new Map(),
     dropBoundsUnsatisfied: new Set(),
     updateReleases: new Map(),
+    moduleUses: new Map(),
+    nestedFunctionNames: new Set(),
   };
 }
 
@@ -427,5 +437,7 @@ export function copyFacts(facts: FactTables): FactTables {
     dropWitnesses: new Map(facts.dropWitnesses),
     dropBoundsUnsatisfied: new Set(facts.dropBoundsUnsatisfied),
     updateReleases: new Map(facts.updateReleases),
+    moduleUses: new Map(facts.moduleUses),
+    nestedFunctionNames: new Set(facts.nestedFunctionNames),
   };
 }

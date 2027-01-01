@@ -1,0 +1,16 @@
+fn helper() -> i32 {
+    1
+}
+
+struct T {}
+
+impl T {
+    fn go(&self) -> i32 {
+        self::helper()
+    }
+}
+
+fn main() {
+    let t = T {};
+    print(t.go());
+}

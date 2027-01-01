@@ -254,6 +254,18 @@ export function lookupPreludeTrait(
   return tokenId === undefined ? undefined : scopedTypeName(tokenId, name);
 }
 
+/** Whether `decl` declares the type `identity`, not just one of its name. */
+function isDeclarationOf<Decl extends { readonly type: Semantics.Type }>(
+  decl: Decl | undefined,
+  identity: string,
+): decl is Decl {
+  return (
+    decl !== undefined &&
+    isNominalType(decl.type) &&
+    decl.type.name === identity
+  );
+}
+
 /** A bare name's own resolved type if it names a struct or enum in scope -
  * `undefined` for anything else, leaving the caller to decide what "not a
  * struct or enum" means for it (an error, a further fallback, ...). */
@@ -584,7 +596,7 @@ export function resolveEnumDecl(
   if (scrutineeType.kind !== "EnumType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupEnum(ctx, name);
-  return decl === undefined ? none() : some(decl);
+  return isDeclarationOf(decl, scrutineeType.name) ? some(decl) : none();
 }
 
 /** `none()` if `scrutineeType` isn't a plain (non-enum) `StructType`, or names
@@ -601,7 +613,7 @@ export function resolveStructDecl(
   if (scrutineeType.kind !== "StructType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupStruct(ctx, name);
-  return decl === undefined ? none() : some(decl);
+  return isDeclarationOf(decl, scrutineeType.name) ? some(decl) : none();
 }
 
 export function lastPathSegment(path: Parser.Path): string {

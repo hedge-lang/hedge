@@ -1,3 +1,7 @@
+import { lookupEnum } from "./context.js";
+import { lookupStruct } from "./context.js";
+import { bareTypeName } from "./names.js";
+import { isNominalType, typeIdentity } from "./names.js";
 import { isIntegerType, typesAgree } from "./type-equality.js";
 import { substituteGenericType } from "./substitute.js";
 import { placeMutabilityViolation } from "./places.js";
@@ -107,6 +111,31 @@ function analyzeLiteralValue(
 // but not these). The message deliberately doesn't name a specific position -
 // `analyzePattern` is shared by all three, so a position-specific wording
 // would be wrong two-thirds of the time.
+/** A pattern written for a type in scope, against a value of another type of
+ * that name, is told apart from a pattern kind that has no support. */
+function rejectionOf(
+  ctx: AnalysisContext,
+  pattern: Parser.Pattern,
+  scrutineeType: Semantics.Type,
+): DiagnosticKind {
+  const type =
+    scrutineeType.kind === "ReferenceType"
+      ? scrutineeType.referent
+      : scrutineeType;
+  if ("path" in pattern && isNominalType(type)) {
+    const name = bareTypeName(type.name);
+    const inScope = lookupStruct(ctx, name) ?? lookupEnum(ctx, name);
+    if (
+      inScope !== undefined &&
+      typeIdentity(inScope.type) !== type.name &&
+      pattern.path.segments.includes(name)
+    ) {
+      return { kind: "SemPatternOtherDeclaration", name };
+    }
+  }
+  return { kind: "SemPatternKindNotYetSupported" };
+}
+
 /** Substitutes a placeholder `WildcardPattern` rather than propagating the
  * original (unsupported) kind - deliberately, so a guardrail-rejected arm
  * still counts as an exhaustiveness catch-all instead of also tripping a
@@ -118,7 +147,7 @@ function analyzePatternGuardrail(
   pattern: Parser.Pattern,
   scrutineeType: Semantics.Type,
 ): Semantics.WildcardPattern {
-  emitError(ctx, { kind: "SemPatternKindNotYetSupported" }, pattern.tokenId);
+  emitError(ctx, rejectionOf(ctx, pattern, scrutineeType), pattern.tokenId);
   return {
     kind: "WildcardPattern",
     tokenId: pattern.tokenId,

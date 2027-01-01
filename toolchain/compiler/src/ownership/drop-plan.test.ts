@@ -12,8 +12,10 @@ const PRELUDE =
 
 /** Each planned local of `fn f`, by name, with how it is released. */
 function plan(source: string): readonly (readonly [string, string])[] {
-  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(
+    PRELUDE + source,
+  );
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planDrops(body, {
@@ -28,8 +30,10 @@ function plan(source: string): readonly (readonly [string, string])[] {
 
 /** What each assignment of `fn f` does with the value already there. */
 function assignments(source: string): readonly string[] {
-  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(
+    PRELUDE + source,
+  );
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planAssignments(body, dropImplApplies).map(({ old }) => old);
@@ -38,8 +42,10 @@ function assignments(source: string): readonly string[] {
 /** What is left to release of `p` in `fn f`, in order. A `?` marks a place
  * that needs a flag. */
 function remaining(source: string): readonly string[] {
-  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(
+    PRELUDE + source,
+  );
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planDrops(body, {
@@ -463,8 +469,10 @@ describe("planning drops of `mut` bindings given a value late", () => {
 /** Each planned local of `fn f`, with the places left to release where it is
  * released in parts. */
 function leftovers(source: string): readonly (readonly [string, string])[] {
-  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(
+    PRELUDE + source,
+  );
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planDrops(body, {
@@ -534,8 +542,10 @@ describe("planning drops of names and leftovers from patterns", () => {
 
 /** Why each flag in `fn f` is needed, against the place it is for. */
 function flagCauses(source: string): [string, string][] {
-  const { program, facts, dropImplApplies } = analyzeSource(PRELUDE + source);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analyzeSource(
+    PRELUDE + source,
+  );
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planDrops(body, {
@@ -658,8 +668,9 @@ describe("planning drops of values on their way into something", () => {
  * the next `;` or `)`. */
 function declarations(source: string): readonly (readonly string[])[] {
   const text = PRELUDE + source;
-  const { program, facts, dropImplApplies, tokens } = analyzeSource(text);
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, tokens, typeDecls } =
+    analyzeSource(text);
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const body = mir.bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected a body for `f`");
   return planDrops(body, {

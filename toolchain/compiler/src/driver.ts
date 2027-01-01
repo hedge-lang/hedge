@@ -19,7 +19,6 @@ import {
   type DropPlan,
 } from "./ownership/drop-plan.js";
 import type { Program } from "./parser/ast.js";
-import { collectTypeDecls } from "./semantics/walk.js";
 import { assert } from "./assert.js";
 import { assembleModules, type AssembledModule } from "./prelude.js";
 import { analyzeModules, type AnalysisResult } from "./semantics/analyzer.js";
@@ -56,8 +55,8 @@ function checkOwnership(
   analysis: AnalysisResult,
   tokens: readonly Token[],
 ): OwnershipCheckResult {
-  const { program, facts, dropImplApplies } = analysis;
-  const mir = buildMir(program, facts, dropImplApplies);
+  const { program, facts, dropImplApplies, typeDecls } = analysis;
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   const diagnostics = checkMoves(mir, tokens, dropImplApplies);
   // Nothing is lowered from a program with errors, and one whose moves were
   // refused is not one a release can be planned for.
@@ -65,7 +64,7 @@ function checkOwnership(
     return { diagnostics, drops: emptyPlan() };
   }
   const context = {
-    decls: collectTypeDecls(program),
+    decls: typeDecls,
     hasDropImpl: dropImplApplies,
   };
   return { diagnostics, drops: planProgram(mir.bodies, context) };
@@ -135,7 +134,12 @@ function compileAnalyzed(
  * checks and generates each. A module that cannot be parsed takes no part in
  * analysis, and gets only its own lex and parse errors.
  */
-export function compileModules<Module extends { readonly source: string }>(
+export function compileModules<
+  Module extends {
+    readonly source: string;
+    readonly modulePath?: readonly string[];
+  },
+>(
   modules: readonly Module[],
   options: CompileOptions = {},
 ): readonly (CompileResult & { readonly module: Module })[] {
@@ -144,18 +148,25 @@ export function compileModules<Module extends { readonly source: string }>(
   const empty: Program = { kind: "Program", items: [], attributes: [] };
   const parsed = assembled.modules.map((each) => ({
     each,
+    modulePath: each.module.modulePath ?? [],
     source: unwrapSomeOr(each.program, empty),
   }));
   const analysis = analyzeModules(prelude, parsed, tokens);
   return analysis.modules.map((result) => {
-    const { diagnostics, program, facts, dropImplApplies } = result;
+    const { diagnostics, program, facts, dropImplApplies, typeDecls } = result;
     const { each } = result.module;
     const { module } = each;
     if (!isSome(each.program)) {
       const unparsed = [...each.lexDiagnostics, ...each.parseDiagnostics];
       return { diagnostics: unparsed, code: none(), module };
     }
-    const analyzed = { diagnostics, program, facts, dropImplApplies };
+    const analyzed = {
+      diagnostics,
+      program,
+      facts,
+      dropImplApplies,
+      typeDecls,
+    };
     return { ...compileAnalyzed(each, analyzed, tokens, options), module };
   });
 }

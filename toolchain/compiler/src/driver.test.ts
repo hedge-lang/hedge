@@ -6004,3 +6004,16 @@ fn boom() -> i32 { let x = [1]; let i: usize = 5; x[i] }
     },
   );
 });
+
+describe("a `self::` call to a `#[monomorphize]` function", (): void => {
+  it("calls the specialized copy, as a bare call does", (): void => {
+    const result = compile(
+      "#[monomorphize] fn first<T>(x: T) -> T { x } fn main() { print(self::first(1)); }",
+    );
+
+    assert(isSome(result.code), "expected the program to compile");
+    const { javascript } = result.code.value;
+    assert(isSome(javascript), "expected JavaScript");
+    expect(javascript.value).toMatch(/print\(first\$\w+\(1\)\)/);
+  });
+});

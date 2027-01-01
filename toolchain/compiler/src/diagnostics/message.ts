@@ -459,6 +459,8 @@ export function renderDiagnosticMessage(kind: DiagnosticKind): string {
       return `variant \`${kind.variant}\` is not a struct variant`;
     case "SemPatternExpectedStruct":
       return `expected struct \`${kind.expected}\`, found \`${kind.found}\``;
+    case "SemPatternOtherDeclaration":
+      return `pattern names a different \`${kind.name}\` from the one this value has`;
     case "SemStructNotTupleStruct":
       return `struct \`${kind.name}\` is not a tuple struct`;
     case "SemStructNoNamedFields":

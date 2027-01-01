@@ -84,6 +84,9 @@ export interface JsimContext {
    * static's hidden backing variable from colliding with any of these.
    */
   readonly topLevelNames: Set<string>;
+  /** For each module function whose name a nested function also takes, the
+   * name a module path reads it by. */
+  readonly moduleAliases: Map<string, string>;
   readonly facts: SemanticFacts;
   /** Every specialized copy, keyed by `<callee signature tokenId>:<type
    * key>` so a repeated instantiation reuses one copy. Filled up front by
@@ -199,6 +202,7 @@ export function createJsimContext(
     useNameByBindingId: [],
     witnessParamNames: [],
     topLevelNames,
+    moduleAliases: new Map(),
     facts,
     specializedNames: new Map(),
     topLevelFunctionNames,

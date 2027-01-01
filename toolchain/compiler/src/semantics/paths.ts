@@ -151,12 +151,34 @@ function recordLocalUse(
   }
 }
 
+/** A `self::` path to a function, which is then known by its own name. */
+function analyzeModulePath(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+): Option<Semantics.PathExpression> {
+  const [head, ...rest] = path.path.segments;
+  const name = rest.pop();
+  if (head !== "self" || name === undefined) return none();
+  const module = ctx.modules.get([...ctx.modulePath, ...rest].join("::"));
+  if (module?.functionNames.has(name) !== true) return none();
+  const found = module.frame.vars.get(name);
+  if (found === undefined) return none();
+  ctx.facts.moduleUses.set(path.tokenId, name);
+  return some({
+    ...path,
+    path: { absolute: false, segments: [name] },
+    type: found.type,
+  });
+}
+
 export function analyzePath(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
   expectedType?: Semantics.Type,
 ): Semantics.PathExpression {
   const { segments } = path.path;
+  const inModule = analyzeModulePath(ctx, path);
+  if (isSome(inModule)) return inModule.value;
   if (segments.length === 2) {
     const associated = analyzeAssociatedItemPath(ctx, path, segments);
     if (isSome(associated)) return associated.value;

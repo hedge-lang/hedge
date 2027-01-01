@@ -32,10 +32,10 @@ function reportOf(diagnostic: Diagnostic): Report {
 }
 
 function reports(source: string): readonly Report[] {
-  const { program, facts, dropImplApplies, tokens } = analyzeSource(
+  const { program, facts, dropImplApplies, tokens, typeDecls } = analyzeSource(
     PRELUDE + source,
   );
-  const mir = buildMir(program, facts, dropImplApplies);
+  const mir = buildMir(program, facts, dropImplApplies, typeDecls);
   return checkMoves(mir, tokens, dropImplApplies).map(reportOf);
 }
 
@@ -1017,10 +1017,9 @@ describe("checking moves on the MIR", (): void => {
   });
 
   it("tags a use after a move as a borrow check error", (): void => {
-    const { program, facts, dropImplApplies, tokens } = analyzeSource(
-      `${PRELUDE}fn f(s: S) { take(s); take(s); }`,
-    );
-    const mir = buildMir(program, facts, dropImplApplies);
+    const { program, facts, dropImplApplies, tokens, typeDecls } =
+      analyzeSource(`${PRELUDE}fn f(s: S) { take(s); take(s); }`);
+    const mir = buildMir(program, facts, dropImplApplies, typeDecls);
 
     expect(
       checkMoves(mir, tokens, dropImplApplies).map((each) => each.code),

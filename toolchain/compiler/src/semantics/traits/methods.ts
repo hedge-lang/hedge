@@ -571,6 +571,14 @@ function substituteIndexedMethodBindings(
   };
 }
 
+function offersMethodsTo(
+  impl: RegisteredImpl,
+  receiverType: Semantics.Type,
+): boolean {
+  if (!isSome(impl.methodReceivers)) return true;
+  return impl.methodReceivers.value.has(typeIdentity(receiverType));
+}
+
 /** Every method a blanket impl (`impl<T: Bound> Trait for T`) provides for
  * `receiverType`, once per trait (coherence guarantees at most one blanket
  * impl per trait) - `buildMethodIndex` never adds these to `methodIndex`
@@ -600,6 +608,7 @@ function blanketMethodCandidates(
   const result: IndexedMethod[] = [];
   for (const impl of ctx.implRegistry) {
     if (!impl.isBlanket || seenTraits.has(impl.traitName)) continue;
+    if (!offersMethodsTo(impl, receiverType)) continue;
     seenTraits.add(impl.traitName);
     const outBindings = new Map<string, Semantics.Type>();
     if (

@@ -1,3 +1,4 @@
+import { reserveTopLevelName } from "./rename.js";
 import {
   hoistedWitnessDecls,
   reserveHoistedWitnessConsts,
@@ -11,15 +12,37 @@ import {
   parseMethodBodies,
   specializedFunctionCopies,
 } from "./items.js";
-import { createJsimContext } from "./context.js";
+import { createJsimContext, type JsimContext } from "./context.js";
 import { collectMethodOwners } from "../semantics/walk.js";
 import type { SemanticFacts } from "../semantics/facts.js";
 import type { DropPlan } from "../ownership/drop-plan.js";
-import { isSome } from "../option.js";
+import { isSome, none, some } from "../option.js";
 import type { Token } from "../lexer/token.js";
 import { isPreludeToken } from "../lexer/synthetic-span.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
+
+/** A second name for each module function that a module path names and a
+ * nested function hides. A function is hoisted, so it can be read here. */
+function declareModuleAliases(ctx: JsimContext): JSIM.LetStatement[] {
+  const { moduleUses, nestedFunctionNames } = ctx.facts;
+  const hidden = [...new Set(moduleUses.values())].filter((name) =>
+    nestedFunctionNames.has(name),
+  );
+  return hidden.map((name) => {
+    const alias = reserveTopLevelName(ctx, `__hedgeModule_${name}`);
+    ctx.moduleAliases.set(name, alias);
+    return {
+      kind: "LetStatement",
+      name: alias,
+      mutable: false,
+      value: some({ kind: "Identifier", value: name, type: none() }),
+      docComment: none(),
+      span: { start: 0, end: 0 },
+      dispose: false,
+    };
+  });
+}
 
 export function toJsim(
   program: Semantics.Program,
@@ -54,6 +77,7 @@ export function toJsim(
   reserveMethodFreeFnNames(ctx, methodOwners);
   reserveHoistedWitnessConsts(ctx);
   reserveSpecializedNames(ctx);
+  const moduleAliases = declareModuleAliases(ctx);
   const preludeFns = new Set<string>();
   const bodyItems = [
     ...methodOwners.flatMap((owner) => {
@@ -72,6 +96,7 @@ export function toJsim(
     docComment: toDocComment(program.attributes),
     items: pruneUnreferencedFunctions(
       [
+        ...moduleAliases,
         ...hoistedWitnessDecls(ctx),
         ...bodyItems,
         ...specializedFunctionCopies(ctx, bodyItems),

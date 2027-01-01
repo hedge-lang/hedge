@@ -635,8 +635,9 @@ function resolveImplRegistrationFacts(
 function reportImplOverlap(
   ctx: AnalysisContext,
   incoming: RegisteredImpl,
+  others: readonly RegisteredImpl[],
 ): void {
-  const overlapping = ctx.implRegistry.filter(
+  const overlapping = others.filter(
     (registered) =>
       registered.traitName === incoming.traitName &&
       implsOverlap(registered, incoming),
@@ -732,6 +733,7 @@ function registerOneImpl(
         item.type,
       );
   const incoming: RegisteredImpl = {
+    methodReceivers: none(),
     traitName,
     traitTypeArguments,
     targetTypeName: targetTypeName.value,
@@ -745,7 +747,7 @@ function registerOneImpl(
     associatedTypeDefs,
     tokenId: item.tokenId,
   };
-  reportImplOverlap(ctx, incoming);
+  reportImplOverlap(ctx, incoming, ctx.implRegistry);
   ctx.implRegistry.push(incoming);
   if (depth > 0) {
     warnIfSurprisinglyVisible(ctx, item, incoming, topLevelStructEnumNames);
@@ -891,6 +893,23 @@ function reportPendingBlanketOverlaps(ctx: AnalysisContext): void {
       }),
     );
   }
+}
+
+/** Reports `impl` against the impls of other modules. A diagnostic's spans
+ * name no file, so none points at the other impl. */
+export function reportForeignOverlaps(
+  ctx: AnalysisContext,
+  impl: RegisteredImpl,
+  others: readonly RegisteredImpl[],
+): void {
+  const before = ctx.diagnostics.length;
+  reportImplOverlap(ctx, impl, others);
+  reportPendingBlanketOverlaps(ctx);
+  ctx.diagnostics.push(
+    ...ctx.diagnostics
+      .splice(before)
+      .map((diagnostic) => ({ ...diagnostic, relatedSpans: [] })),
+  );
 }
 
 /**

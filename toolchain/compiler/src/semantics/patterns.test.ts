@@ -1441,3 +1441,15 @@ describe("assignment in a match guard", (): void => {
     expect(errors(source)).toEqual([]);
   });
 });
+
+describe("an unsupported pattern naming the value's own type", (): void => {
+  it("reports the pattern kind as unsupported", (): void => {
+    const result = diagnose(
+      "struct P { n: i32 } fn main() { let p = P { n: 1 }; match p { P::Q => {} _ => {} } }",
+    );
+
+    expect(result.diagnostics.map((each) => messageOf(each))).toContain(
+      "this pattern kind is not yet supported",
+    );
+  });
+});

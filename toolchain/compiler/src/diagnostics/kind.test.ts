@@ -308,6 +308,7 @@ const SAMPLE_KINDS: readonly DiagnosticKind[] = [
   { kind: "SemVariantNotTupleVariant", variant: "V" },
   { kind: "SemVariantNotStructVariant", variant: "V" },
   { kind: "SemPatternExpectedStruct", expected: "S", found: "T" },
+  { kind: "SemPatternOtherDeclaration", name: "S" },
   { kind: "SemStructNotTupleStruct", name: "S" },
   { kind: "SemStructNoNamedFields", name: "S" },
   { kind: "SemVariantHasFieldsPattern", variant: "V" },
