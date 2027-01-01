@@ -26,19 +26,18 @@ export const ARRAY_DISPOSE_HELPER = `function ${ARRAY_DISPOSE_HELPER_NAME}(arr) 
 }`;
 
 /** Keeps one witness object per set of witness parameters, which are few and
- * live as long as the program. A plain `Map`, since a parameter can be
- * `undefined` where a bound went unresolved. */
+ * live as long as the program. It names no global, since the program may
+ * declare any of those itself. */
 export function witnessCacheHelper(name: string): string {
   return `function ${name}(build) {
-  const root = new Map();
+  const built = [];
   return (...params) => {
-    let node = root;
-    for (const param of params) {
-      if (!node.has(param)) node.set(param, new Map());
-      node = node.get(param);
+    for (const entry of built) {
+      if (entry.params.every((param, i) => param === params[i])) return entry.value;
     }
-    if (!node.has(root)) node.set(root, build(...params));
-    return node.get(root);
+    const value = build(...params);
+    built.push({ params, value });
+    return value;
   };
 }`;
 }

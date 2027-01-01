@@ -61,4 +61,36 @@ describe("a witness built from witness parameters", (): void => {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call
     expect(run()).toBe(7);
   });
+
+  it.each([
+    { kind: "fn", declaration: "fn Map() -> i32 { 1 }" },
+    { kind: "static", declaration: "static Map: i32 = 1;" },
+    { kind: "pub const", declaration: "pub const Map: i32 = 1;" },
+  ])(
+    "runs beside a $kind named like a JavaScript global",
+    ({ declaration }): void => {
+      const result = compile(`
+        trait Tr { fn a(&self) -> i32; fn d(&self) -> i32 { self.a() } }
+        struct P {}
+        impl Tr for P { fn a(&self) -> i32 { 5 } }
+        struct G<T> { t: T }
+        impl<T: Tr> Tr for G<T> { fn a(&self) -> i32 { self.t.a() } }
+        fn run<T: Tr>(x: T) -> i32 { G { t: x }.d() }
+        ${declaration}
+        fn go() -> i32 { run(P {}) }
+        fn main() { let r = go(); }
+      `);
+      assert(isSome(result.code), "expected the program to compile");
+      assert(isSome(result.code.value.javascript), "expected JavaScript");
+      const script = result.code.value.javascript.value
+        .replace(/^#!.*\n/, "")
+        .replace(/^export /gm, "");
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      const run: unknown = new Function(`${script}\nreturn go();`);
+      assert(typeof run === "function", "expected a function");
+
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+      expect(run()).toBe(5);
+    },
+  );
 });
