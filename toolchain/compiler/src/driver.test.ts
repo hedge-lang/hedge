@@ -1091,6 +1091,21 @@ describe("reading a const or static by module path", (): void => {
 
     expect(runEmittedJs(js)).toEqual(["9"]);
   });
+
+  it.each([
+    { hidden: "a local", setup: "let S = 1;" },
+    { hidden: "a nested fn", setup: "fn S() -> i32 { 1 }" },
+  ])(
+    "reads the module's static past $hidden of the same name",
+    ({ setup }): void => {
+      const js = emittedJs(`
+        static S: i32 = 4;
+        fn main() { ${setup} print(self::S + package::S); }
+      `);
+
+      expect(runEmittedJs(js)).toEqual(["8"]);
+    },
+  );
 });
 
 describe("method-call codegen", (): void => {

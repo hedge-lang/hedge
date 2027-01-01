@@ -1003,6 +1003,23 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it("reads a static by path with its declared type", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "fn main() { let n: str = self::utils::S; }",
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "type mismatch: explicit annotation does not match initializer type",
+      ],
+    ]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

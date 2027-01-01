@@ -1015,23 +1015,14 @@ export function analyzeStaticReference(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
 ): Option<Semantics.Expression> {
-  if (path.path.absolute || path.path.segments.length !== 1) {
-    return none();
-  }
-  const name = path.path.segments[0];
-  if (name === undefined || !resolvedNameIsStatic(ctx, name)) {
-    return none();
-  }
-  const resolved = resolve(ctx, name);
-  if (!isSome(resolved)) {
-    return none();
-  }
-  const type = resolved.value.type;
+  const found = findStatic(ctx, path);
+  if (!isSome(found)) return none();
+  const { name, type } = found.value;
   ctx.facts.staticReads.add(path.tokenId);
   const callee: Semantics.PathExpression = {
     kind: "PathExpression",
     tokenId: path.tokenId,
-    path: path.path,
+    path: { absolute: false, segments: [name] },
     type,
   };
   return some({
@@ -1041,6 +1032,33 @@ export function analyzeStaticReference(
     arguments: [],
     type,
   });
+}
+
+interface StaticTarget {
+  readonly name: string;
+  readonly type: Semantics.Type;
+}
+
+/** The static `path` names, by its own name or by a module path, if any. */
+function findStatic(
+  ctx: AnalysisContext,
+  { tokenId, path: { absolute, segments } }: Parser.PathExpression,
+): Option<StaticTarget> {
+  const [name] = segments;
+  if (absolute || name === undefined) return none();
+  if (segments.length === 1) {
+    if (!resolvedNameIsStatic(ctx, name)) return none();
+    const resolved = resolve(ctx, name);
+    if (!isSome(resolved)) return none();
+    return some({ name, type: resolved.value.type });
+  }
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target) || target.value.item.kind !== "Static") return none();
+  const { module, name: staticName } = target.value;
+  const type = module.scope.frame.staticTypes.get(staticName);
+  if (type === undefined) return none();
+  ctx.facts.moduleUses.set(tokenId, staticName);
+  return some({ name: staticName, type });
 }
 
 /** Extracts an `impl`'s trait/target identity from the parse tree, without

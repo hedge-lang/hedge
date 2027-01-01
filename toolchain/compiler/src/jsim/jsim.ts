@@ -71,6 +71,12 @@ export function toJsim(
   const staticNames = program.items
     .filter((item) => item.kind === "Static")
     .map((item) => item.name.text);
+  // A module path reads a static past a local of its name, so such a local
+  // is renamed.
+  const namedByPath = new Set(facts.moduleUses.values());
+  for (const name of staticNames) {
+    if (namedByPath.has(name)) topLevelNames.add(name);
+  }
   const ctx = createJsimContext(
     tokens,
     drops,
