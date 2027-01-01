@@ -1392,6 +1392,26 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    { where: "shadows the module's const", outer: "const N: usize = 1;" },
+    { where: "alone declares the const", outer: "" },
+  ])(
+    "reads a block-local trait's default length where the block $where",
+    ({ outer }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${outer} fn main() { const N: usize = 2; struct P {}
+            trait T<X = [i32; N]> { fn g(&self, a: X); }
+            impl T for P { fn g(&self, a: [i32; 2]) {} }
+            fn h<Y: T>(y: &Y) { y.g([0; 2]); } let p = P {}; h(&p); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

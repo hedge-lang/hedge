@@ -271,6 +271,8 @@ function resolveTraitHeaderTypes(
   readonly supertraitArgs: ReadonlyMap<string, readonly Semantics.Type[]>;
 } {
   const decl = buildTraitDecl(item);
+  const depth = ctx.frames.length;
+  ctx.frames.push(...constFrames(ctx, scope));
   pushGenericParams(ctx, item.generics, item.whereClause);
   // A default naming `Self` (`trait Add<Rhs = Self>`) needs this trait's
   // own abstract Self pushed to resolve to the symbolic `NamedType{Self}`
@@ -286,6 +288,7 @@ function resolveTraitHeaderTypes(
   popSelfContext(ctx);
   const supertraitArgs = resolveSupertraitArgs(ctx, item, scope);
   popGenericParams(ctx);
+  ctx.frames.splice(depth);
   return { genericParamDefaults, supertraitArgs };
 }
 
