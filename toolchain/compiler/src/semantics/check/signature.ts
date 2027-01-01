@@ -101,7 +101,7 @@ export function recordDefaultMethodTarget(
   const trait = bareTypeName(traitId);
   ctx.facts.implMethodTargets.set(decl.tokenId, {
     kind: "free",
-    typeId: traitId,
+    witness: none(),
     scopeId: traitId,
     typeName: trait,
     traitName: some(trait),

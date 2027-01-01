@@ -5,6 +5,7 @@ import {
   DISPOSABLE_OR_NULL_HELPER,
   ARRAY_SLICE_VIEW_HELPER_NAME,
   ARRAY_SLICE_VIEW_HELPER,
+  witnessCacheHelper,
 } from "./helpers.js";
 import type { DisposableField } from "../semantics/facts.js";
 import { assert, assertNever } from "../assert.js";
@@ -1125,6 +1126,23 @@ function emitStaticPart(decl: StaticDecl): EmittedPart {
  * unlike an in-Hedge reference site, which is already inlined).
  */
 function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
+  const object = emitWitnessObject(decl);
+  if (!isSome(decl.factory)) return `const ${decl.name} = ${object};`;
+  const { cache, params } = decl.factory.value;
+  return `const ${decl.name} = ${cache}((${params.join(", ")}) => (${object}));`;
+}
+
+/** The name of the witness cache helper, if any item needs one. */
+function witnessCacheName(items: Program["items"]): Option<string> {
+  for (const item of items) {
+    if (item.kind === "WitnessObjectDecl" && isSome(item.factory)) {
+      return some(item.factory.value.cache);
+    }
+  }
+  return none();
+}
+
+function emitWitnessObject(decl: WitnessObjectDecl): string {
   const direct = [
     ...(isSome(decl.typeTag)
       ? [
@@ -1134,7 +1152,7 @@ function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
     ...decl.directSlots.map((s) => `${s.method}: ${s.value}`),
   ];
   if (decl.closureSlots.length === 0) {
-    return `const ${decl.name} = {${direct.join(", ")}};`;
+    return `{${direct.join(", ")}}`;
   }
   const closures = decl.closureSlots.map((s) => {
     const extra = s.extraArgs.map((arg) => `, ${arg}`).join("");
@@ -1150,7 +1168,7 @@ function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
     const n = s.ownWitnessParamCount;
     return `w.${s.method} = (self, ...args) => { const _n = Math.max(0, args.length - ${n}); return ${s.value}(self, ...args.slice(0, _n)${extra}, ...args.slice(_n)); };`;
   });
-  return `const ${decl.name} = (() => { const w = {${direct.join(", ")}}; ${closures.join(" ")} return w; })();`;
+  return `(() => { const w = {${direct.join(", ")}}; ${closures.join(" ")} return w; })()`;
 }
 
 function emitConstPart(decl: ConstDecl): EmittedPart {
@@ -1415,6 +1433,11 @@ export function generate(program: Program): Code {
     )
   ) {
     parts.unshift({ text: DISPOSABLE_OR_NULL_HELPER, mappings: [] });
+  }
+
+  const cache = witnessCacheName(program.items);
+  if (isSome(cache)) {
+    parts.unshift({ text: witnessCacheHelper(cache.value), mappings: [] });
   }
 
   if (hasMain(program)) {

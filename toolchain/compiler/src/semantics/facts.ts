@@ -43,8 +43,8 @@ type MethodEmitKind = "concrete" | "default" | "blanket";
  *
  * `scopeId` is the identity `methodKey` actually keys the name-reservation
  * map on: a `StructType`/`EnumType`'s own scoped identity for `concrete`
- * (distinct per declaration even when two types share `typeName`, matching
- * `typeId` there), or the *declaring trait's own* scoped `traitRegistry` key
+ * (distinct per declaration even when two types share `typeName`), or the
+ * *declaring trait's own* scoped `traitRegistry` key
  * for `default`/`blanket` - two block-local traits sharing a bare name (each
  * with their own blanket impl, say) must not collide on `methodKey`, even
  * though their readable names and `traitName` display text both do.
@@ -55,7 +55,8 @@ type MethodEmitKind = "concrete" | "default" | "blanket";
  */
 export interface FreeMethodTarget {
   readonly kind: "free";
-  readonly typeId: string;
+  /** The witness a `default` call passes. */
+  readonly witness: Option<WitnessRef>;
   readonly scopeId: string;
   readonly typeName: string;
   readonly traitName: Option<string>;
@@ -363,6 +364,12 @@ export interface SemanticFacts {
   /** The fields the result of each struct update releases, in declaration
    * order, keyed by the literal's own `tokenId`. */
   readonly updateReleases: ReadonlyMap<number, readonly DisposableField[]>;
+  /** Each function named through a module path, keyed by the path's own
+   * `tokenId`. Lowering must reach the module's function even where a nested
+   * one takes its name. */
+  readonly moduleUses: ReadonlyMap<number, string>;
+  /** The names of the functions declared inside a block. */
+  readonly nestedFunctionNames: ReadonlySet<string>;
 }
 
 /** {@link SemanticFacts} while analysis is still filling it in. */
@@ -383,6 +390,8 @@ export interface FactTables {
   readonly dropWitnesses: Map<number, readonly WitnessRef[]>;
   readonly dropBoundsUnsatisfied: Set<number>;
   readonly updateReleases: Map<number, readonly DisposableField[]>;
+  readonly moduleUses: Map<number, string>;
+  readonly nestedFunctionNames: Set<string>;
 }
 
 export function emptyFacts(): FactTables {
@@ -403,6 +412,8 @@ export function emptyFacts(): FactTables {
     dropWitnesses: new Map(),
     dropBoundsUnsatisfied: new Set(),
     updateReleases: new Map(),
+    moduleUses: new Map(),
+    nestedFunctionNames: new Set(),
   };
 }
 
@@ -427,5 +438,7 @@ export function copyFacts(facts: FactTables): FactTables {
     dropWitnesses: new Map(facts.dropWitnesses),
     dropBoundsUnsatisfied: new Set(facts.dropBoundsUnsatisfied),
     updateReleases: new Map(facts.updateReleases),
+    moduleUses: new Map(facts.moduleUses),
+    nestedFunctionNames: new Set(facts.nestedFunctionNames),
   };
 }

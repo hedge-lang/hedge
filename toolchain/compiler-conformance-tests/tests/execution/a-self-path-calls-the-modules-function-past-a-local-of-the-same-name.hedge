@@ -1,0 +1,8 @@
+fn helper() -> i32 {
+    1
+}
+
+fn main() {
+    let helper = 2;
+    print(self::helper() + helper);
+}

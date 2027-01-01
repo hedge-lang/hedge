@@ -568,6 +568,15 @@ export type DiagnosticKind =
       readonly expected: string;
       readonly found: string;
     }
+  | { readonly kind: "SemPatternOtherDeclaration"; readonly name: string }
+  | { readonly kind: "SemModuleNotFound"; readonly path: string }
+  | { readonly kind: "SemModulePathNotFunction"; readonly path: string }
+  | { readonly kind: "SemPathAboveRoot"; readonly path: string }
+  | {
+      readonly kind: "SemPathWithoutModulePrefix";
+      readonly path: string;
+      readonly suggestion: string;
+    }
   | { readonly kind: "SemStructNotTupleStruct"; readonly name: string }
   | { readonly kind: "SemStructNoNamedFields"; readonly name: string }
   | { readonly kind: "SemVariantHasFieldsPattern"; readonly variant: string }
@@ -803,6 +812,10 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemSelfWithoutReceiver", "HEDGE-NAME-007"],
   ["SemMethodUsesEnclosingLocal", "HEDGE-NAME-008"],
   ["SemFnUsesEnclosingLocal", "HEDGE-NAME-008"],
+  ["SemModuleNotFound", "HEDGE-NAME-009"],
+  ["SemModulePathNotFunction", "HEDGE-NAME-009"],
+  ["SemPathAboveRoot", "HEDGE-NAME-010"],
+  ["SemPathWithoutModulePrefix", "HEDGE-NAME-010"],
   ["SemMutMethodThroughSharedRef", "HEDGE-BORROW-CHECK-007"],
   ["SemGenericParamShadowsType", "HEDGE-LINT-002"],
   ["SemBlanketImplGlobalScope", "HEDGE-LINT-003"],
@@ -909,6 +922,7 @@ export const CODE_BY_KIND: ReadonlyMap<string, DiagnosticCode> = new Map<
   ["SemVariantNotTupleVariant", "HEDGE-PATTERN-005"],
   ["SemVariantNotStructVariant", "HEDGE-PATTERN-005"],
   ["SemPatternExpectedStruct", "HEDGE-PATTERN-005"],
+  ["SemPatternOtherDeclaration", "HEDGE-PATTERN-005"],
   ["SemStructNotTupleStruct", "HEDGE-PATTERN-005"],
   ["SemStructNoNamedFields", "HEDGE-PATTERN-005"],
   ["SemVariantHasFieldsPattern", "HEDGE-PATTERN-005"],

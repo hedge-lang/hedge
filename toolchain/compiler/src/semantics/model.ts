@@ -29,11 +29,45 @@ export interface ScopeFrame {
   readonly kind: "block" | "fn" | "method";
 }
 
+/** Who may name a declaration: its written visibility and where it sits. */
+export interface Declaration {
+  readonly visibility: Option<Parser.Visibility>;
+  readonly module: readonly string[];
+}
+
+/** What a module records of each named item it declares, for other modules. */
+export interface ModuleItem {
+  readonly kind: "Function" | "Other";
+  readonly declared: Declaration;
+}
+
+/** Where a method or associated const comes from. A trait's is visible
+ * wherever the trait is; an inherent one has a visibility of its own. */
+export type MemberOrigin =
+  | { readonly kind: "trait"; readonly traitId: string }
+  | { readonly kind: "inherent"; readonly declared: Declaration };
+
+export interface AssociatedConst {
+  readonly type: Semantics.Type;
+  readonly origin: MemberOrigin;
+}
+
+/** What one module of the package offers a path from another. */
+export interface ModuleExports {
+  /** The module's top scope, which holds each function's type once bound. */
+  readonly frame: ScopeFrame;
+  readonly items: ReadonlyMap<string, ModuleItem>;
+}
+
 /**
  * Mutable analysis context threaded explicitly through every pass function.
  * Maps onto `struct AnalysisContext { scopes: ..., diagnostics: ... }` in Hedge.
  */
 export interface AnalysisContext {
+  /** Every module of the package, by its path joined with `::`. */
+  readonly modules: Map<string, ModuleExports>;
+  /** The path of the module being analyzed; the root's is empty. */
+  modulePath: readonly string[];
   /** Innermost scope last. Frame 0 is the top-level program. */
   readonly frames: ScopeFrame[];
   /** The `let`s written with neither a value nor a type, by the `tokenId` of
@@ -79,13 +113,16 @@ export interface AnalysisContext {
    */
   implRegistry: RegisteredImpl[];
   /** Structural overlaps between a bounded blanket impl and a concrete one,
-   * decided only after every impl is registered. */
-  readonly pendingBlanketOverlaps: PendingBlanketOverlap[];
+   * decided only once every module's impls are registered. */
+  pendingBlanketOverlaps: PendingBlanketOverlap[];
   /** Every trait's own supertraits and required methods, keyed by trait
    * name - flat and program-wide for the same reason `implRegistry` is:
    * these are facts about the trait itself, not about where it happens to
    * be declared. */
   readonly traitRegistry: Map<string, RegisteredTrait>;
+  /** Every analyzed struct by its type's identity. A value can outlive the
+   * scope that declares its type. */
+  readonly structDecls: Map<string, Semantics.StructDecl>;
   /** Every method callable on a concrete struct/enum type, keyed by that
    * type's `typeIdentity` - inherent-impl methods and trait-impl methods
    * together, resolved eagerly (a call site can precede the impl in source).
@@ -94,7 +131,7 @@ export interface AnalysisContext {
   methodIndex: Map<string, readonly IndexedMethod[]>;
   /** Each concrete type's associated constants (`impl T { const N: U = ...; }`),
    * keyed by `typeIdentity` then constant name, holding the declared type. */
-  assocConstIndex: Map<string, Map<string, Semantics.Type>>;
+  assocConstIndex: Map<string, Map<string, AssociatedConst>>;
   facts: FactTables;
   /**
    * What `Self` means at the innermost currently-open trait or impl body -
@@ -188,6 +225,9 @@ export interface RegisteredImpl {
    * struct doesn't get credited toward a different instantiation. */
   readonly resolvedTargetType: Semantics.Type;
   readonly isBlanket: boolean;
+  /** For a blanket impl of another module, the types a method call may use it
+   * on: that module's own. A bound holds for any type. */
+  readonly methodReceivers: Option<ReadonlySet<string>>;
   readonly blanketBounds: readonly Semantics.BoundTraitRef[];
   /** A non-blanket impl's own declared bound(s) (`impl<T: A> Tag<i32> for
    * Wrapper<T>`'s `T: A`) and the position each bound parameter occupies
@@ -327,9 +367,7 @@ export interface IndexedMethod {
    * own (safe to substitute) versus the method's own shadowing one (must
    * stay abstract). */
   readonly ownGenericParams: ReadonlySet<string>;
-  readonly origin:
-    | { readonly kind: "inherent" }
-    | { readonly kind: "trait"; readonly traitId: string };
+  readonly origin: MemberOrigin;
 }
 
 /** One step deeper into the impl's own target shape, on the way to an

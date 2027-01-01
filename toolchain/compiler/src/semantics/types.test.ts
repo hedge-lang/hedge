@@ -935,3 +935,24 @@ describe("&mut borrow of a binding not declared mut", (): void => {
     ).toEqual([]);
   });
 });
+
+describe("a field read on a struct whose block has closed", (): void => {
+  const value = "let p = { struct Q { n: i32 } Q { n: 1 } };";
+
+  it.each([
+    { outer: "no outer struct", items: "" },
+    {
+      outer: "an outer struct of the same name",
+      items: "struct Q { s: str } ",
+    },
+  ])("rejects the wrong annotation with $outer in scope", ({ items }): void => {
+    const result = diagnose(`${items}fn main() { ${value} let s: str = p.n; }`);
+    expect(
+      result.diagnostics
+        .filter((each) => each.severity === "error")
+        .map((each) => messageOf(each)),
+    ).toEqual([
+      "type mismatch: explicit annotation does not match initializer type",
+    ]);
+  });
+});

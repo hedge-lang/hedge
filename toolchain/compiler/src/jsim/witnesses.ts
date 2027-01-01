@@ -21,7 +21,7 @@ import type {
   WitnessMethod,
   WitnessRef,
 } from "../semantics/facts.js";
-import { type Option, isSome, none, some } from "../option.js";
+import { type Option, isSome, none, some, unwrapSomeOr } from "../option.js";
 import { assert, assertNever } from "../assert.js";
 import type * as JSIM from "./ast.js";
 import type * as Semantics from "../semantics/ast.js";
@@ -181,7 +181,7 @@ function witnessSlotTarget(
   if (method.source === "default") {
     return {
       kind: "free",
-      typeId: method.definingTraitId,
+      witness: none(),
       scopeId: method.definingTraitId,
       typeName: method.definingTrait,
       traitName: some(method.definingTrait),
@@ -192,7 +192,7 @@ function witnessSlotTarget(
   if (isSome(method.blanketBoundWitnesses)) {
     return {
       kind: "free",
-      typeId: method.definingTraitId,
+      witness: none(),
       scopeId: isSome(method.blanketImplScopeId)
         ? method.blanketImplScopeId.value
         : method.definingTraitId,
@@ -204,7 +204,7 @@ function witnessSlotTarget(
   }
   return {
     kind: "free",
-    typeId: witness.typeId,
+    witness: none(),
     scopeId: isSome(method.concreteImplScopeId)
       ? method.concreteImplScopeId.value
       : `${witness.typeId}#${witness.traitId}`,
@@ -213,6 +213,81 @@ function witnessSlotTarget(
     methodName: method.name,
     emitKind: "concrete",
   };
+}
+
+/** The witnesses built into a witness object, by its methods and bounds. */
+function builtInWitnesses(
+  methods: readonly WitnessMethod[],
+  boundWitnesses: readonly WitnessRef[],
+): readonly WitnessRef[] {
+  const inMethods = methods.flatMap((method) => [
+    ...unwrapSomeOr(method.blanketBoundWitnesses, []),
+    ...unwrapSomeOr(method.concreteBoundWitnesses, []),
+  ]);
+  return [...inMethods, ...boundWitnesses];
+}
+
+/** The witness parameters a witness object is built from, at any depth. */
+function witnessParams(
+  methods: readonly WitnessMethod[],
+  boundWitnesses: readonly WitnessRef[],
+): readonly string[] {
+  const names = builtInWitnesses(methods, boundWitnesses).flatMap(
+    (ref): readonly string[] => {
+      switch (ref.kind) {
+        case "Impl":
+          return witnessParams(ref.methods, []);
+        case "Composed":
+          return witnessParams(ref.methods, ref.boundWitnesses);
+        case "Forwarded":
+          return [witnessRefKey(ref)];
+        case "Primitive":
+          return [];
+        default:
+          return assertNever(ref, `witness ref: ${JSON.stringify(ref)}`);
+      }
+    },
+  );
+  return [...new Set(names)];
+}
+
+function witnessFactory(
+  cache: string,
+  {
+    methods,
+    boundWitnesses,
+  }: {
+    readonly methods: readonly WitnessMethod[];
+    readonly boundWitnesses: readonly WitnessRef[];
+  },
+): Option<JSIM.WitnessFactory> {
+  const params = witnessParams(methods, boundWitnesses);
+  if (params.length === 0) return none();
+  return some({ cache, params });
+}
+
+/** What tells apart two witness objects for one impl target: the witnesses
+ * built into them. A generic impl has one such set per instantiation. */
+function boundsKey(
+  methods: readonly WitnessMethod[],
+  boundWitnesses: readonly WitnessRef[],
+): string {
+  return builtInWitnesses(methods, boundWitnesses).map(witnessRefKey).join(",");
+}
+
+function witnessRefKey(ref: WitnessRef): string {
+  switch (ref.kind) {
+    case "Impl":
+      return `${ref.typeId}#${ref.traitId}[${boundsKey(ref.methods, [])}]`;
+    case "Composed":
+      return `${ref.typeId}#${ref.traitId}[${boundsKey(ref.methods, ref.boundWitnesses)}]`;
+    case "Forwarded":
+      return witnessParamName(ref.paramName, ref.traitName, ref.typeArguments);
+    case "Primitive":
+      return ref.traitName;
+    default:
+      return assertNever(ref, `witness ref: ${JSON.stringify(ref)}`);
+  }
 }
 
 /** The hoisted `const` name for the `(typeId, traitId)` witness object,
@@ -235,9 +310,10 @@ function witnessConstName(
   methods: readonly WitnessMethod[],
   boundWitnesses: readonly WitnessRef[] = [],
 ): string {
-  const key = `${typeId}#${traitId}`;
+  const key = `${typeId}#${traitId}[${boundsKey(methods, boundWitnesses)}]`;
+  const params = witnessParams(methods, boundWitnesses);
   const existing = ctx.hoistedWitnesses.get(key);
-  if (existing !== undefined) return existing.name;
+  if (existing !== undefined) return witnessUse(ctx, existing.name, params);
   const readable = `${traitName}_${unscopedTypeName(typeName)}`.replace(
     /[^\w$]/g,
     "_",
@@ -264,7 +340,19 @@ function witnessConstName(
       }
     }
   }
-  return name;
+  return witnessUse(ctx, name, params);
+}
+
+/** The code reading a hoisted witness where it is used: a call, when it is
+ * built from the witness parameters in scope there. */
+function witnessUse(
+  ctx: JsimContext,
+  name: string,
+  params: readonly string[],
+): string {
+  if (params.length === 0) return name;
+  const args = params.map((param) => resolvedWitnessParamName(ctx, param));
+  return `${name}(${args.join(", ")})`;
 }
 
 /** The witness argument for one resolved bound at a generic call site. */
@@ -329,14 +417,8 @@ export function defaultBodyWitnessArg(
   ctx: JsimContext,
   target: FreeMethodTarget,
 ): readonly JSIM.Expression[] {
-  if (target.emitKind !== "default" || !isSome(target.traitName)) return [];
-  const key = `${target.typeId}#${target.scopeId}`;
-  const witness = ctx.hoistedWitnesses.get(key);
-  assert(
-    witness !== undefined,
-    `ICE: no witness const for default-method call \`${key}\``,
-  );
-  return [{ kind: "Identifier", value: witness.name, type: none() }];
+  if (target.emitKind !== "default" || !isSome(target.witness)) return [];
+  return [witnessArgExpression(ctx, target.witness.value)];
 }
 
 /** The trailing witness arguments a concrete-receiver call to a method with
@@ -423,12 +505,16 @@ export function reserveHoistedWitnessConsts(ctx: JsimContext): void {
 
 /** The hoisted witness-object and primitive-witness declarations, built
  * from what was referenced during lowering - prepended to the program. */
-export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
+export function hoistedWitnessDecls(
+  ctx: JsimContext,
+  cache: string,
+): JSIM.Item[] {
   const decls: JSIM.Item[] = [];
   if (ctx.primitiveEqWitness.name !== undefined) {
     decls.push({
       kind: "WitnessObjectDecl",
       name: ctx.primitiveEqWitness.name,
+      factory: none(),
       directSlots: [
         {
           method: "eq",
@@ -445,6 +531,7 @@ export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
     decls.push({
       kind: "WitnessObjectDecl",
       name: ctx.primitiveOrdWitness.name,
+      factory: none(),
       directSlots: [
         {
           method: "partial_cmp",
@@ -505,6 +592,7 @@ export function hoistedWitnessDecls(ctx: JsimContext): JSIM.Item[] {
     decls.push({
       kind: "WitnessObjectDecl",
       name: witness.name,
+      factory: witnessFactory(cache, witness),
       directSlots: direct,
       closureSlots: closure,
       typeTag: witnessTypeTag(ctx, witness),

@@ -1,0 +1,10 @@
+[
+  {
+    "code": "HEDGE-NAME-009",
+    "kind": {
+      "kind": "SemModuleNotFound",
+      "path": "package::nope"
+    },
+    "relatedSpans": []
+  }
+]

@@ -1,0 +1,37 @@
+trait Tr {
+    fn a(&self) -> i32;
+
+    fn go(&self) -> i32 {
+        self.a()
+    }
+}
+
+struct P {}
+
+impl Tr for P {
+    fn a(&self) -> i32 {
+        1
+    }
+}
+
+struct Q {}
+
+impl Tr for Q {
+    fn a(&self) -> i32 {
+        10
+    }
+}
+
+struct G<T> {
+    t: T,
+}
+
+impl<T: Tr> Tr for G<T> {
+    fn a(&self) -> i32 {
+        self.t.a() + 1
+    }
+}
+
+fn main() {
+    print(G { t: P {} }.go() * 100 + G { t: Q {} }.go());
+}

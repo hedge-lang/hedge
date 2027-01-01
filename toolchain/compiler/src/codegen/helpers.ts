@@ -25,6 +25,23 @@ export const ARRAY_DISPOSE_HELPER = `function ${ARRAY_DISPOSE_HELPER_NAME}(arr) 
   return arr;
 }`;
 
+/** Keeps one witness object per set of witness parameters, which are few and
+ * live as long as the program. It names no global, since the program may
+ * declare any of those itself. */
+export function witnessCacheHelper(name: string): string {
+  return `function ${name}(build) {
+  const built = [];
+  return (...params) => {
+    for (const entry of built) {
+      if (entry.params.every((param, i) => param === params[i])) return entry.value;
+    }
+    const value = build(...params);
+    built.push({ params, value });
+    return value;
+  };
+}`;
+}
+
 export const DISPOSABLE_OR_NULL_HELPER_NAME = "__hedgeDisposableOrNull";
 export const DISPOSABLE_OR_NULL_HELPER = `function ${DISPOSABLE_OR_NULL_HELPER_NAME}(value) {
   return value != null && typeof value[Symbol.dispose] === "function" ? value : null;

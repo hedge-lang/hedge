@@ -13,7 +13,10 @@ import {
 } from "./infer.js";
 import {
   emitError,
+  isVisible,
   lookupEnum,
+  lookupStruct,
+  lookupTrait,
   resolve,
   boundariesCrossed,
 } from "./context.js";
@@ -151,12 +154,205 @@ function recordLocalUse(
   }
 }
 
+/** What a path's leading segments say about where it starts. */
+type ModulePrefix =
+  | { readonly kind: "None" }
+  | { readonly kind: "AboveRoot" }
+  | {
+      readonly kind: "Module";
+      readonly base: readonly string[];
+      readonly rest: readonly string[];
+    };
+
+function readModulePrefix(
+  ctx: AnalysisContext,
+  segments: readonly string[],
+): ModulePrefix {
+  const [head, ...rest] = segments;
+  if (head === "self") return { kind: "Module", base: ctx.modulePath, rest };
+  if (head === "package") return { kind: "Module", base: [], rest };
+  if (head !== "super") return { kind: "None" };
+  let climbed = 1;
+  while (rest[climbed - 1] === "super") climbed += 1;
+  const depth = ctx.modulePath.length - climbed;
+  if (depth < 0) return { kind: "AboveRoot" };
+  return {
+    kind: "Module",
+    base: ctx.modulePath.slice(0, depth),
+    rest: rest.slice(climbed - 1),
+  };
+}
+
+function findFunction(
+  ctx: AnalysisContext,
+  modulePath: readonly string[],
+  name: string,
+): Option<Semantics.Type> {
+  const module = ctx.modules.get(modulePath.join("::"));
+  const item = module?.items.get(name);
+  if (module === undefined || item?.kind !== "Function") return none();
+  if (!isVisible(item.declared, ctx.modulePath)) return none();
+  const found = module.frame.vars.get(name);
+  if (found === undefined) return none();
+  return some(found.type);
+}
+
+/** Whether a file, or a directory of files, sits at `modulePath`. */
+function isModule(
+  ctx: AnalysisContext,
+  modulePath: readonly string[],
+): boolean {
+  const key = modulePath.join("::");
+  if (ctx.modules.has(key)) return true;
+  return [...ctx.modules.keys()].some((other) => other.startsWith(`${key}::`));
+}
+
+/** Why a prefixed path reaches no function: it is cut after its first segment
+ * that is not a module, which either is some other item or names nothing. */
+function unreachedKind(
+  ctx: AnalysisContext,
+  segments: readonly string[],
+  base: readonly string[],
+  rest: readonly string[],
+): DiagnosticKind {
+  const missing = rest
+    .slice(0, -1)
+    .findIndex((_, at) => !isModule(ctx, [...base, ...rest.slice(0, at + 1)]));
+  let at = missing;
+  if (missing < 0) at = rest.length - 1;
+  const owner = ctx.modules.get([...base, ...rest.slice(0, at)].join("::"));
+  const path = segments
+    .slice(0, segments.length - rest.length + at + 1)
+    .join("::");
+  if (owner?.items.has(rest[at] ?? "") === true) {
+    return { kind: "SemModulePathNotFunction", path };
+  }
+  return { kind: "SemModuleNotFound", path };
+}
+
+function failedPath(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+  kind: DiagnosticKind,
+): Option<Semantics.PathExpression> {
+  return some({
+    kind: "PathExpression",
+    tokenId: path.tokenId,
+    path: path.path,
+    type: emitError(ctx, kind, path.tokenId),
+  });
+}
+
+/** A type named `package` is still reachable by its name. */
+function namesType(ctx: AnalysisContext, name: string): boolean {
+  return (
+    lookupStruct(ctx, name) !== undefined ||
+    lookupEnum(ctx, name) !== undefined ||
+    lookupTrait(ctx, name) !== undefined
+  );
+}
+
+/** The error for a `package::` path to a struct, which cannot be built through
+ * it yet. */
+export function rejectPackageStruct(
+  ctx: AnalysisContext,
+  { path, tokenId }: Parser.StructExpression,
+  checked: {
+    readonly fields: Semantics.FieldInit[];
+    readonly base: Option<Semantics.Expression>;
+  },
+): Option<Semantics.StructExpression> {
+  const [head, ...rest] = path.segments;
+  if (head !== "package" || rest.length === 0 || namesType(ctx, head)) {
+    return none();
+  }
+  const type = emitError(
+    ctx,
+    { kind: "ParseKeywordNotSupported", keyword: head },
+    tokenId,
+  );
+  return some({
+    kind: "StructExpression",
+    tokenId,
+    path,
+    fields: checked.fields,
+    base: checked.base,
+    type,
+  });
+}
+
+/** A path to another module's function that leaves off where it starts. */
+function analyzeUnprefixedPath(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+): Option<Semantics.PathExpression> {
+  const { segments } = path.path;
+  const [head] = segments;
+  const name = segments.at(-1);
+  if (segments.length < 2 || head === undefined || name === undefined) {
+    return none();
+  }
+  if (namesType(ctx, head)) return none();
+  const modules = segments.slice(0, -1);
+  const written = segments.join("::");
+  const starts = [
+    { prefix: "self", base: ctx.modulePath },
+    { prefix: "package", base: [] },
+  ];
+  const start = starts.find(({ base }) =>
+    isSome(findFunction(ctx, [...base, ...modules], name)),
+  );
+  if (start === undefined) return none();
+  return failedPath(ctx, path, {
+    kind: "SemPathWithoutModulePrefix",
+    path: written,
+    suggestion: `${start.prefix}::${written}`,
+  });
+}
+
+/** A `self::`, `super::` or `package::` path to a function, which is then
+ * known by its own name. */
+function analyzeModulePath(
+  ctx: AnalysisContext,
+  path: Parser.PathExpression,
+): Option<Semantics.PathExpression> {
+  const { segments } = path.path;
+  // `package::A` is the item of a type named `package`, if one is in scope. A
+  // longer path can only be a module path.
+  if (segments.length === 2 && namesType(ctx, segments[0] ?? "")) return none();
+  const prefix = readModulePrefix(ctx, segments);
+  if (prefix.kind === "None") return analyzeUnprefixedPath(ctx, path);
+  if (prefix.kind === "AboveRoot") {
+    return failedPath(ctx, path, {
+      kind: "SemPathAboveRoot",
+      path: segments.join("::"),
+    });
+  }
+  const { base, rest } = prefix;
+  const name = rest.at(-1);
+  if (name === undefined) return none();
+  const found = findFunction(ctx, [...base, ...rest.slice(0, -1)], name);
+  if (!isSome(found)) {
+    if (namesType(ctx, segments[0] ?? "")) return none();
+    return failedPath(ctx, path, unreachedKind(ctx, segments, base, rest));
+  }
+  ctx.facts.moduleUses.set(path.tokenId, name);
+  return some({
+    kind: "PathExpression",
+    tokenId: path.tokenId,
+    path: { absolute: false, segments: [name] },
+    type: found.value,
+  });
+}
+
 export function analyzePath(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
   expectedType?: Semantics.Type,
 ): Semantics.PathExpression {
   const { segments } = path.path;
+  const inModule = analyzeModulePath(ctx, path);
+  if (isSome(inModule)) return inModule.value;
   if (segments.length === 2) {
     const associated = analyzeAssociatedItemPath(ctx, path, segments);
     if (isSome(associated)) return associated.value;

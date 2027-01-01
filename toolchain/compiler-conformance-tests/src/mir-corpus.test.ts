@@ -25,6 +25,7 @@ function mirProblems(source: string): readonly string[] {
       analysis.program,
       analysis.facts,
       analysis.dropImplApplies,
+      analysis.typeDecls,
     );
     return mir.bodies.flatMap((body) =>
       verifyBody(body).map((problem) => `${body.name}: ${problem}`),

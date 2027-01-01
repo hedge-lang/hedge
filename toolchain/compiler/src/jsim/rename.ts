@@ -9,13 +9,17 @@ import { assert } from "../assert.js";
 /**
  * Collision-safe name derived from `base` - `base` itself, or that with a
  * numeric suffix if already claimed (by a user identifier, another
- * static's backing/init-flag name, or a function). Reserves the chosen
- * name in `ctx.topLevelNames` so nothing lowered afterward can reuse it.
+ * static's backing/init-flag name, or a function) or declared by a static or
+ * nested function. Reserves the chosen name in `ctx.topLevelNames` so nothing
+ * lowered afterward can reuse it.
  */
 export function reserveTopLevelName(ctx: JsimContext, base: string): string {
   let candidate = base;
   let suffix = 2;
-  while (ctx.topLevelNames.has(candidate)) {
+  while (
+    ctx.topLevelNames.has(candidate) ||
+    ctx.shadowableNames.has(candidate)
+  ) {
     candidate = `${base}_${suffix}`;
     suffix += 1;
   }
@@ -237,12 +241,16 @@ export function reserveLocalName(ctx: JsimContext, base: string): string {
 }
 
 /** The emitted name a use reads. `sourceName` is for a use that names no local
- * of the function, such as an item or a builtin, which is never renamed. */
+ * of the function, such as an item or a builtin, which is never renamed. A
+ * module path reads the module's function past whatever hides it. */
 export function emittedNameForUse(
   ctx: JsimContext,
   useTokenId: number,
   sourceName: string,
 ): string {
+  if (ctx.facts.moduleUses.has(useTokenId)) {
+    return ctx.moduleAliases.get(sourceName) ?? sourceName;
+  }
   const bindingId = ctx.facts.bindings.get(useTokenId);
   if (bindingId === undefined) return sourceName;
   return ctx.useNameByBindingId.at(-1)?.get(bindingId) ?? sourceName;

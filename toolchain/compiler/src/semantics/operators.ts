@@ -11,12 +11,7 @@ import {
   recordBlanketDispatchTarget,
   recordMethodCallWitnesses,
 } from "./traits/dispatch.js";
-import {
-  bareTypeName,
-  describeType,
-  isNominalType,
-  monomorphizedTypeIdentity,
-} from "./names.js";
+import { bareTypeName, describeType, isNominalType } from "./names.js";
 import type { AnalysisContext } from "./model.js";
 import {
   currentSelfContext,
@@ -24,7 +19,7 @@ import {
   getType,
   lookupPreludeTrait,
 } from "./context.js";
-import { type Option, isSome, some } from "../option.js";
+import { type Option, isSome, none, some } from "../option.js";
 import type { DiagnosticKind } from "../diagnostics/index.js";
 import { assertNever } from "../assert.js";
 import type * as Parser from "../parser/ast.js";
@@ -167,10 +162,9 @@ function recordOperatorDispatchTarget(
     // `Composed` already returned - but the type is the general `WitnessRef`
     // union, so narrow explicitly before reading `Impl`-only fields.
     if (witness.value.kind !== "Impl") return;
-    const monomorphizedTypeId = monomorphizedTypeIdentity(operandType);
     ctx.facts.methodTargets.set(tokenId, {
       kind: "free",
-      typeId: monomorphizedTypeId,
+      witness: none(),
       scopeId: `${witness.value.typeId}#${witness.value.traitId}`,
       typeName: bareTypeName(operandType.name),
       traitName: some(bareTypeName(trait)),

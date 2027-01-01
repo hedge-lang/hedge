@@ -24,8 +24,9 @@ function mirOfF(source: string): string {
     program: analyzed,
     facts,
     dropImplApplies,
+    typeDecls,
   } = analyze(program.value, tokens, prelude);
-  const { bodies } = buildMir(analyzed, facts, dropImplApplies);
+  const { bodies } = buildMir(analyzed, facts, dropImplApplies, typeDecls);
   const body = bodies.find((each) => each.name === "f");
   assert(body !== undefined, "Expected fn f");
   return dumpMir(body);

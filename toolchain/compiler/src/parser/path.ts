@@ -13,6 +13,42 @@ import {
 } from "./parse-utils.js";
 import { isSelfKeywordAllowed } from "./parse-state.js";
 
+function isModulePrefix(tokens: readonly Token[], pos: number): boolean {
+  const head = pathKeywordAt(tokens, pos);
+  return (
+    isSome(head) &&
+    (head.value.text === "self" || head.value.text === "super") &&
+    tokens[pos + 1]?.kind === "path_sep" &&
+    tokens[pos + 2]?.kind !== "lt"
+  );
+}
+
+/** `package` is an ordinary identifier, so only its place after a leading
+ * `::` has to be rejected here. */
+function isAbsolutePackage(tokens: readonly Token[], pos: number): boolean {
+  const head = tokens[pos];
+  return (
+    head?.kind === "ident" &&
+    head.text === "package" &&
+    tokens[pos + 1]?.kind === "path_sep"
+  );
+}
+
+/** Whether the `super` at `pos` climbs one module higher than those before. */
+function isFurtherSuper(
+  tokens: readonly Token[],
+  pos: number,
+  before: readonly string[],
+): boolean {
+  const head = pathKeywordAt(tokens, pos);
+  return (
+    isSome(head) &&
+    head.value.text === "super" &&
+    before.every((segment) => segment === "super") &&
+    isModulePrefix(tokens, pos)
+  );
+}
+
 /**
  * Parses a path (absolute or relative, one or more `::` separated segments).
  *
@@ -24,7 +60,8 @@ import { isSelfKeywordAllowed } from "./parse-state.js";
  * spec 0025's `Type` production allows `Self`, and `Self::Item` is just a
  * `Path` headed by the `Self` segment. `allowSelfExprHead` additionally permits
  * a leading lowercase `self` - expression position inside a method body, where
- * `self` names the receiver. `super` stays rejected either way.
+ * `self` names the receiver. `allowModulePrefix` permits `self::` and a run of
+ * `super::`, which name the current module and its ancestors.
  */
 // eslint-disable-next-line complexity -- Result-threading adds an isErr branch per step; extracting helpers would obscure the grammar structure.
 function parsePathSegmentsWithSelfHead(
@@ -32,6 +69,7 @@ function parsePathSegmentsWithSelfHead(
   pos: number,
   allowSelfHead: boolean,
   allowSelfExprHead: boolean = false,
+  allowModulePrefix: boolean = false,
 ): PR<Parsed<Path>> {
   let cursor = pos;
   let absolute = false;
@@ -46,12 +84,28 @@ function parsePathSegmentsWithSelfHead(
     cursor += 1;
   }
 
+  const afterRoot = tokens[cursor];
+  if (
+    allowModulePrefix &&
+    absolute &&
+    afterRoot !== undefined &&
+    isAbsolutePackage(tokens, cursor)
+  ) {
+    return err(
+      errorDiagnostic(
+        { kind: "ParseKeywordNotSupported", keyword: "package" },
+        some(afterRoot.span),
+      ),
+    );
+  }
+
   const firstKeyword = pathKeywordAt(tokens, cursor);
   if (isSome(firstKeyword)) {
     const head = firstKeyword.value.text;
     const selfHeadAllowed =
       (allowSelfHead && head === "Self") ||
-      (allowSelfExprHead && (head === "self" || head === "Self"));
+      (allowSelfExprHead && (head === "self" || head === "Self")) ||
+      (allowModulePrefix && !absolute && isModulePrefix(tokens, cursor));
     if (!selfHeadAllowed) {
       return err(
         errorDiagnostic(
@@ -97,6 +151,11 @@ function parsePathSegmentsWithSelfHead(
             some(nextToken.span),
           ),
         );
+      }
+      if (allowModulePrefix && isFurtherSuper(tokens, cursor, segments)) {
+        segments.push("super");
+        cursor += 1;
+        continue;
       }
       const keyword = pathKeywordAt(tokens, cursor);
       if (isSome(keyword)) {
@@ -171,6 +230,7 @@ export function parsePath(
     pos,
     false,
     isSelfKeywordAllowed(),
+    true,
   );
   if (isErr(pathResult)) {
     return pathResult;

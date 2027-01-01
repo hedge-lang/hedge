@@ -1004,6 +1004,84 @@ function emittedJs(source: string): string {
   return javascript.value;
 }
 
+describe("module path codegen", (): void => {
+  it("calls the module's function past nested functions named like it and like its alias", (): void => {
+    const js = emittedJs(`
+      fn helper() -> i32 { 1 }
+      fn main() {
+        fn helper() -> i32 { 2 }
+        fn __hedgeModule_helper() -> i32 { 3 }
+        print(self::helper());
+        print(helper() + __hedgeModule_helper());
+      }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["1", "5"]);
+  });
+});
+
+describe("generated names beside a static", (): void => {
+  it("calls the module's function past a static named like its alias", (): void => {
+    const js = emittedJs(`
+      fn helper() -> i32 { 1 }
+      static __hedgeModule_helper: i32 = 2;
+      fn main() {
+        fn helper() -> i32 { 9 }
+        print(self::helper() + __hedgeModule_helper);
+      }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["3"]);
+  });
+
+  it("builds a witness beside a static named like the cache helper", (): void => {
+    const js = emittedJs(`
+      trait Tr { fn a(&self) -> i32; fn d(&self) -> i32 { self.a() } }
+      struct P {}
+      impl Tr for P { fn a(&self) -> i32 { 5 } }
+      struct G<T> { t: T }
+      impl<T: Tr> Tr for G<T> { fn a(&self) -> i32 { self.t.a() } }
+      fn run<T: Tr>(x: T) -> i32 { G { t: x }.d() }
+      static __hedgeCachedWitness: i32 = 2;
+      fn main() { print(run(P {}) + __hedgeCachedWitness); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["7"]);
+  });
+});
+
+describe("generated names beside a declaration spelled the same", (): void => {
+  it.each([
+    { spelled: "static P$a", declaration: "static P$a: i32 = 1;", local: "" },
+    { spelled: "fn P$a", declaration: "", local: "fn P$a(p: P) -> i32 { 1 }" },
+    {
+      spelled: "static __witness_Tr_P",
+      declaration: "static __witness_Tr_P: i32 = 1;",
+      local: "",
+    },
+    {
+      spelled: "fn __witness_Tr_P",
+      declaration: "",
+      local: "fn __witness_Tr_P() -> i32 { 1 }",
+    },
+  ])(
+    "runs its own methods beside a `$spelled`",
+    ({ declaration, local }): void => {
+      const js = emittedJs(`
+        struct P {}
+        impl P { fn a(&self) -> i32 { 5 } }
+        trait Tr { fn v(&self) -> i32; }
+        impl Tr for P { fn v(&self) -> i32 { 5 } }
+        fn call<T: Tr>(t: T) -> i32 { t.v() }
+        ${declaration}
+        fn main() { ${local} print(P {}.a() + call(P {})); }
+      `);
+
+      expect(runEmittedJs(js)).toEqual(["10"]);
+    },
+  );
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`
@@ -6003,4 +6081,17 @@ fn boom() -> i32 { let x = [1]; let i: usize = 5; x[i] }
       }
     },
   );
+});
+
+describe("a `self::` call to a `#[monomorphize]` function", (): void => {
+  it("calls the specialized copy, as a bare call does", (): void => {
+    const result = compile(
+      "#[monomorphize] fn first<T>(x: T) -> T { x } fn main() { print(self::first(1)); }",
+    );
+
+    assert(isSome(result.code), "expected the program to compile");
+    const { javascript } = result.code.value;
+    assert(isSome(javascript), "expected JavaScript");
+    expect(javascript.value).toMatch(/print\(first\$\w+\(1\)\)/);
+  });
 });

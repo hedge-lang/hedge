@@ -1,0 +1,10 @@
+[
+  {
+    "code": "HEDGE-NAME-010",
+    "kind": {
+      "kind": "SemPathAboveRoot",
+      "path": "super::helper"
+    },
+    "relatedSpans": []
+  }
+]

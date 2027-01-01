@@ -1,4 +1,5 @@
 import { assert, assertNever } from "../assert.js";
+import { isSelfKeywordAllowed } from "./parse-state.js";
 import { type Diagnostic, errorDiagnostic } from "../diagnostics/index.js";
 import { resolveEscape } from "../lexer/escape.js";
 import type { Token, TokenKind } from "../lexer/token.js";
@@ -1152,6 +1153,33 @@ function parseTurbofishTypeArguments(
   });
 }
 
+/** A struct literal cannot yet be named through a module prefix, apart from
+ * `self::` inside a method. */
+function rejectModuleStruct(
+  tokens: readonly Token[],
+  pos: number,
+  { path }: PathExpression,
+): PR<undefined> {
+  const keyword = tokens[pos];
+  const head = path.segments[0];
+  const inMethod = head === "self" && isSelfKeywordAllowed();
+  const throughModule = head === "self" || head === "super";
+  if (
+    !throughModule ||
+    path.segments.length === 1 ||
+    inMethod ||
+    keyword === undefined
+  ) {
+    return ok(undefined);
+  }
+  return err(
+    errorDiagnostic(
+      { kind: "ParseKeywordNotSupported", keyword: head },
+      some(keyword.span),
+    ),
+  );
+}
+
 /** Parses a path, then a struct expression if a `{` follows and `allowStruct` permits it. */
 function parsePathOrStructExpression(
   tokens: readonly Token[],
@@ -1172,6 +1200,8 @@ function parsePathOrStructExpression(
   };
   const afterTurbofish = turbofishResult.value.next;
   if (allowStruct && tokens[afterTurbofish]?.kind === "lbrace") {
+    const rejected = rejectModuleStruct(tokens, pos, pathNode);
+    if (isErr(rejected)) return rejected;
     return parseStructExpression(tokens, diagnostics, afterTurbofish, pathNode);
   }
   return ok({ node: pathNode, next: afterTurbofish });

@@ -1,3 +1,4 @@
+import type { AnalysisResult } from "../semantics/analyzer.js";
 import { assert } from "../assert.js";
 import { messageOf } from "../diagnostics/index.js";
 import { tokenize } from "../lexer/lexer.js";
@@ -15,6 +16,7 @@ export interface AnalyzedSource {
   readonly program: Semantics.Program;
   readonly bindings: ReadonlyMap<number, number>;
   readonly facts: SemanticFacts;
+  readonly typeDecls: AnalysisResult["typeDecls"];
   readonly dropImplApplies: (type: Semantics.StructType) => boolean;
 }
 
@@ -36,6 +38,7 @@ export function analyzeSource(source: string): AnalyzedSource {
     analysis.program,
     analysis.facts,
     analysis.dropImplApplies,
+    analysis.typeDecls,
   );
   for (const body of mir.bodies) {
     const problems = verifyBody(body);
@@ -47,5 +50,6 @@ export function analyzeSource(source: string): AnalyzedSource {
     bindings: analysis.facts.bindings,
     facts: analysis.facts,
     dropImplApplies: analysis.dropImplApplies,
+    typeDecls: analysis.typeDecls,
   };
 }

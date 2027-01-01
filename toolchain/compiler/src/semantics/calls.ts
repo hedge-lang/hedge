@@ -148,6 +148,7 @@ function isTopLevelDeclarationCallee(
   ctx: AnalysisContext,
   callee: Parser.Expression,
 ): boolean {
+  if (ctx.facts.moduleUses.has(callee.tokenId)) return true;
   if (callee.kind !== "PathExpression" || callee.path.segments.length !== 1) {
     return false;
   }

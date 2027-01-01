@@ -1,0 +1,10 @@
+fn helper() -> i32 {
+    1
+}
+
+fn main() {
+    fn helper() -> i32 {
+        2
+    }
+    print(self::helper() * 10 + helper());
+}

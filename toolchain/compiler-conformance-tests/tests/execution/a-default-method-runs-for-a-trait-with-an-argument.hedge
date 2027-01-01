@@ -1,0 +1,13 @@
+trait Tr<A> {
+    fn go(&self) -> i32 {
+        3
+    }
+}
+
+struct P {}
+
+impl Tr<i32> for P {}
+
+fn main() {
+    print(P {}.go());
+}

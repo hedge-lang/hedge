@@ -12,6 +12,7 @@ import type {
   ScopedVariable,
   SelfContext,
   StructuralScope,
+  Declaration,
 } from "./model.js";
 import type { Span } from "../span.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -252,6 +253,18 @@ export function lookupPreludeTrait(
 ): string | undefined {
   const tokenId = ctx.frames[0]?.traits.get(name);
   return tokenId === undefined ? undefined : scopedTypeName(tokenId, name);
+}
+
+/** Whether `decl` declares the type `identity`, not just one of its name. */
+function isDeclarationOf<Decl extends { readonly type: Semantics.Type }>(
+  decl: Decl | undefined,
+  identity: string,
+): decl is Decl {
+  return (
+    decl !== undefined &&
+    isNominalType(decl.type) &&
+    decl.type.name === identity
+  );
 }
 
 /** A bare name's own resolved type if it names a struct or enum in scope -
@@ -584,7 +597,8 @@ export function resolveEnumDecl(
   if (scrutineeType.kind !== "EnumType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupEnum(ctx, name);
-  return decl === undefined ? none() : some(decl);
+  if (!isDeclarationOf(decl, scrutineeType.name)) return none();
+  return some(decl);
 }
 
 /** `none()` if `scrutineeType` isn't a plain (non-enum) `StructType`, or names
@@ -601,11 +615,21 @@ export function resolveStructDecl(
   if (scrutineeType.kind !== "StructType") return none();
   const name = scrutineeType.name.split("::").pop() ?? scrutineeType.name;
   const decl = lookupStruct(ctx, name);
-  return decl === undefined ? none() : some(decl);
+  if (!isDeclarationOf(decl, scrutineeType.name)) return none();
+  return some(decl);
 }
 
 export function lastPathSegment(path: Parser.Path): string {
   const segment = path.segments.at(-1);
   assert(segment !== undefined, "ICE: path pattern has no segments");
   return segment;
+}
+
+/** The one check every lookup across modules goes through. `pub` is not
+ * enforced yet, so a module sees every declaration. */
+export function isVisible(
+  _declared: Declaration,
+  _from: readonly string[],
+): boolean {
+  return true;
 }

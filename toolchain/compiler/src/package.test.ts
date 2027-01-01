@@ -356,7 +356,7 @@ describe("compiling the modules of a package", (): void => {
     ]);
   });
 
-  it("finds no conflict between an impl and another module's blanket impl", (): void => {
+  it("reports a conflict between an impl and another module's blanket impl", (): void => {
     const blanket =
       "impl<T> Add for T { type Output = Self; fn add(self, o: T) -> T { self } }";
     const own =
@@ -368,7 +368,9 @@ describe("compiling the modules of a package", (): void => {
       root,
     ]);
 
-    expect(reported(result)).toEqual([]);
+    expect(reported(result)).toEqual([
+      ["a.hedge", "conflicting implementations of trait `Add` for type `B`"],
+    ]);
   });
 });
 
@@ -383,8 +385,594 @@ describe("the code generated for a module of a package", (): void => {
     `;
     const source = "fn main() {}";
 
-    const [, main] = compileModules([{ source: other }, { source }]);
+    const [, main] = compileModules([
+      { source: other, modulePath: ["other"] },
+      { source, modulePath: [] },
+    ]);
 
     expect(main?.code).toEqual(compile(source).code);
   });
+});
+
+describe("a path into another module", (): void => {
+  it.each(["fn", "pub fn"])(
+    "allows a call to another module's `%s` method while `pub` is not enforced",
+    (declared): void => {
+      const result = compilePackage([
+        main("let s = self::utils::make(); let n: i32 = s.get();"),
+        {
+          path: "utils.hedge",
+          source: `struct S {} impl S { ${declared} get(&self) -> i32 { 1 } } fn make() -> S { S {} }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "struct open {}",
+    "enum open { A }",
+    "trait open {}",
+    "type open = i32;",
+  ])(
+    "calls a function though `%s` of the same name is declared after it",
+    (later): void => {
+      const result = compilePackage([
+        main("self::utils::open();"),
+        { path: "utils.hedge", source: `fn open() {} ${later}` },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each(["fn", "pub fn", "pub(package) fn"])(
+    "allows a call to another module's `%s` while `pub` is not enforced",
+    (declared): void => {
+      const result = compilePackage([
+        main("self::utils::open();"),
+        { path: "utils.hedge", source: `${declared} open() {}` },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("lets two modules each name a function of the other", (): void => {
+    const result = compilePackage([
+      main("self::a::f(3);"),
+      { path: "a.hedge", source: "fn f(n: i32) -> i32 { package::b::g(n) }" },
+      {
+        path: "b.hedge",
+        source:
+          "fn g(n: i32) -> i32 { if n == 0 { 0 } else { super::a::f(n - 1) } }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("rejects `package` after a leading `::`", (): void => {
+    const result = compilePackage([main("::package::utils::helper();"), utils]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "`package` is not yet supported"],
+    ]);
+  });
+
+  it.each([
+    { call: "package::E::A", names: "package::E" },
+    { call: "package::S::new", names: "package::S" },
+    { call: "self::utils::K", names: "self::utils::K" },
+    { call: "self::utils::Q::new", names: "self::utils::Q" },
+  ])(
+    "reports `$call`, which names an item that is not a function, as unsupported",
+    ({ call, names }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `enum E { A } struct S {} fn main() { ${call}; }`,
+        },
+        { path: "utils.hedge", source: "const K: i32 = 1; struct Q {}" },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          `\`${names}\` is not a function; module paths to other items are not yet supported`,
+        ],
+      ]);
+    },
+  );
+
+  const utils = { path: "utils.hedge", source: "fn helper() -> i32 { 1 }" };
+  const main = (body: string): { path: string; source: string } => ({
+    path: "main.hedge",
+    source: `fn main() { ${body} }`,
+  });
+
+  it.each([
+    { segment: "module", call: "self::nope::helper", names: "self::nope" },
+    { segment: "item", call: "self::utils::nope", names: "self::utils::nope" },
+    { segment: "root item", call: "package::nope", names: "package::nope" },
+    {
+      segment: "module before the item",
+      call: "package::nope::deeper::helper",
+      names: "package::nope",
+    },
+  ])(
+    "reports a missing $segment in `$call` as a module not found",
+    ({ call, names }): void => {
+      const result = compilePackage([main(`${call}();`), utils]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", `module not found: \`${names}\``],
+      ]);
+    },
+  );
+
+  it("finds a module below a directory that has no file of its own", (): void => {
+    const result = compilePackage([
+      main("let n: i32 = self::net::sibling::open();"),
+      { path: "net/sibling.hedge", source: "fn open() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reports an item of a directory that has no file of its own as a module not found", (): void => {
+    const result = compilePackage([
+      main("self::net::open();"),
+      { path: "net/sibling.hedge", source: "fn open() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "module not found: `self::net::open`"],
+    ]);
+  });
+
+  it.each([
+    { path: "main.hedge", call: "super::helper" },
+    { path: "utils.hedge", call: "super::super::helper" },
+  ])(
+    "rejects `$call` in $path as climbing above the root",
+    ({ path, call }): void => {
+      const source = `fn main() { ${call}(); }`;
+      const sources = [{ path, source }];
+      if (path !== "main.hedge") sources.push(root);
+
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [path, `\`${call}\` climbs above the package root`],
+      ]);
+    },
+  );
+
+  it.each(["package::S", "package::utils::S"])(
+    "rejects the struct literal `%s { .. }` as `package` not yet supported",
+    (path): void => {
+      const result = compilePackage([
+        main(`let s = ${path} { n: 1 };`),
+        { path: "utils.hedge", source: "struct S { n: i32 }" },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "`package` is not yet supported"],
+      ]);
+    },
+  );
+
+  it("still builds a struct variant of an enum named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A { n: i32 } } fn main() { let a = package::A { n: 1 }; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reads `package::A` as a variant, not the function `A`, where an enum is named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A } fn A() {} fn main() { let x: package = package::A; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("still reads `package::utils::helper` as a function where an enum is named `package`", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "enum package { A } fn main() { let n: i32 = package::utils::helper(); }",
+      },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("rejects `utils::helper()` with the `self::` path to use", (): void => {
+    const result = compilePackage([main("utils::helper();"), utils]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "`utils::helper` does not start at a module; use `self::utils::helper`",
+      ],
+    ]);
+  });
+
+  it("suggests a `package::` path when the module is not a child", (): void => {
+    const result = compilePackage([
+      root,
+      { path: "net/http.hedge", source: "fn go() { utils::helper(); }" },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "net/http.hedge",
+        "`utils::helper` does not start at a module; use `package::utils::helper`",
+      ],
+    ]);
+  });
+
+  it("still reads `utils::A` as the variant of an enum named like a module", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "enum utils { A } fn main() { let x = utils::A; }",
+      },
+      utils,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each([
+    {
+      reach: "a sibling",
+      path: "net/http.hedge",
+      source: "fn go() { let n: str = super::sibling::helper(); }",
+      target: "net/sibling.hedge",
+    },
+    {
+      reach: "the root",
+      path: "utils.hedge",
+      source: "fn go() { let n: str = super::helper(); }",
+      target: "main.hedge",
+    },
+    {
+      reach: "two levels up",
+      path: "net/http.hedge",
+      source: "fn go() { let n: str = super::super::utils::helper(); }",
+      target: "utils.hedge",
+    },
+    {
+      reach: "a sibling from inside a method",
+      path: "net/http.hedge",
+      source:
+        "struct S {} impl S { fn go(&self) { let n: str = super::sibling::helper(); } }",
+      target: "net/sibling.hedge",
+    },
+  ])(
+    "types a `super::` call reaching $reach by the function's signature",
+    ({ path, source, target }): void => {
+      const helper = "fn helper() -> i32 { 1 }";
+      const sources = [
+        { path, source },
+        { path: target, source: helper },
+      ];
+      if (target === "main.hedge") {
+        sources[1] = { path: target, source: `${helper} fn main() {}` };
+      } else {
+        sources.push(root);
+      }
+
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [
+          path,
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
+  const helper = "fn helper() -> i32 { 1 }";
+  const use = "fn go() { let n: str = package::utils::helper(); }";
+
+  it.each([
+    {
+      from: "the root",
+      sources: [
+        {
+          path: "main.hedge",
+          source: "fn main() { let n: str = package::utils::helper(); }",
+        },
+        { path: "utils.hedge", source: helper },
+      ],
+      at: "main.hedge",
+    },
+    {
+      from: "a nested module",
+      sources: [
+        root,
+        { path: "net/http.hedge", source: use },
+        { path: "utils.hedge", source: helper },
+      ],
+      at: "net/http.hedge",
+    },
+    {
+      from: "a module naming the root's function",
+      sources: [
+        { path: "main.hedge", source: `${helper} fn main() {}` },
+        {
+          path: "utils.hedge",
+          source: "fn go() { let n: str = package::helper(); }",
+        },
+      ],
+      at: "utils.hedge",
+    },
+  ])(
+    "types a `package::` call from $from by the function's signature",
+    ({ sources, at }): void => {
+      const result = compilePackage(sources);
+
+      expect(reported(result)).toEqual([
+        [
+          at,
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
+  it("types a `self::` call to a child module's function by that function's signature", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "fn main() { let n: str = self::utils::helper(); }",
+      },
+      { path: "utils.hedge", source: "fn helper() -> i32 { 1 }" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "type mismatch: explicit annotation does not match initializer type",
+      ],
+    ]);
+  });
+
+  it.each([
+    {
+      shape: "rejects a field another module's struct lacks",
+      main: "struct P { n: str } fn main() { let s: str = self::utils::make().n; }",
+      messages: [
+        "type mismatch: explicit annotation does not match initializer type",
+      ],
+    },
+    {
+      shape: "accepts a field another module's struct has",
+      main: "struct P { s: str } fn main() { let n: i32 = self::utils::make().n; }",
+      messages: [],
+    },
+  ])(
+    "$shape, whatever the caller's struct of the same name declares",
+    ({ main, messages }): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: main },
+        {
+          path: "utils.hedge",
+          source: "struct P { n: i32 } fn make() -> P { P { n: 1 } }",
+        },
+      ]);
+
+      expect(reported(result)).toEqual(
+        messages.map((message) => ["main.hedge", message]),
+      );
+    },
+  );
+
+  it.each([
+    {
+      shape: "a struct pattern",
+      name: "P",
+      main: "struct P { s: str } fn main() { let P { s } = self::utils::make(); }",
+    },
+    {
+      shape: "an enum variant pattern",
+      name: "E",
+      main: "enum E { C } fn main() { match self::utils::pick() { E::C => {} } }",
+    },
+  ])(
+    "rejects $shape naming the caller's type against another module's value",
+    ({ main, name }): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: main },
+        {
+          path: "utils.hedge",
+          source:
+            "struct P { n: i32 } fn make() -> P { P { n: 1 } } enum E { A, B } fn pick() -> E { E::B }",
+        },
+      ]);
+
+      expect(reported(result)).toContainEqual([
+        "main.hedge",
+        "pattern names a different `" + name + "` from the one this value has",
+      ]);
+    },
+  );
+
+  it.each([
+    { shape: "accepts a move of", drop: "", messages: [] },
+    {
+      shape: "rejects a move, out of a type that implements `Drop`, of",
+      drop: "impl Drop for P { fn drop(&mut self) {} } ",
+      messages: ["cannot move `a.s` out of `P` because it implements `Drop`"],
+    },
+  ])(
+    "$shape a field of another module's struct",
+    ({ drop, messages }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: "fn main() { let a = self::utils::make(); let s = a.s; }",
+        },
+        {
+          path: "utils.hedge",
+          source: `struct Q {} struct P { s: Q } ${drop}fn make() -> P { P { s: Q {} } }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual(
+        messages.map((message) => ["main.hedge", message]),
+      );
+    },
+  );
+
+  const traits =
+    "trait Tr { fn go(&self) -> i32; } struct P {} impl Tr for P { fn go(&self) -> i32 { 1 } } " +
+    "impl Tr for bool { fn go(&self) -> i32 { 2 } } fn run<T: Tr>(x: T) -> i32 { x.go() } fn make() -> P { P {} } " +
+    "trait Sized { fn size(&self) -> i32 { 1 } } struct B<T> { t: T } impl<T> Sized for B<T> {} fn boxed() -> B<i32> { B { t: 1 } } " +
+    "struct M { n: i32 } impl M { fn twice(&self) -> i32 { self.n * 2 } } fn m() -> M { M { n: 1 } } " +
+    "impl PartialEq for M { fn eq(&self, other: &M) -> bool { self.n == other.n } }";
+
+  it.each([
+    {
+      use: "a bound on a primitive",
+      body: "let n: i32 = self::utils::run(true);",
+    },
+    {
+      use: "a bound on that module's struct",
+      body: "let n: i32 = self::utils::run(self::utils::make());",
+    },
+    {
+      use: "a trait method",
+      body: "let n: i32 = self::utils::make().go();",
+    },
+    {
+      use: "an inherent method",
+      body: "let n: i32 = self::utils::m().twice();",
+    },
+    { use: "equality", body: "let b = self::utils::m() == self::utils::m();" },
+    {
+      use: "a default method of a generic impl",
+      body: "let n: i32 = self::utils::boxed().size();",
+    },
+  ])("resolves $use through another module's impl", ({ body }): void => {
+    const result = compilePackage([
+      { path: "main.hedge", source: `fn main() { ${body} }` },
+      { path: "utils.hedge", source: traits },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each([
+    {
+      outcome: "rejects a method call",
+      body: "S {}.b();",
+      messages: ["no method `b` found for type `S`"],
+    },
+    {
+      outcome: "satisfies that module's bound",
+      body: "self::utils::run(S {});",
+      messages: [],
+    },
+  ])(
+    "$outcome on the caller's type under another module's blanket impl",
+    ({ body, messages }): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `struct S {} fn main() { ${body} }` },
+        {
+          path: "utils.hedge",
+          source:
+            "trait B { fn b(&self); } impl<T> B for T { fn b(&self) {} } fn run<T: B>(x: T) { x.b() }",
+        },
+      ]);
+
+      expect(reported(result)).toEqual(
+        messages.map((message) => ["main.hedge", message]),
+      );
+    },
+  );
+
+  const blanket =
+    "impl<T> Neg for T { type Output = T; fn neg(self) -> T { self } } ";
+  const concrete =
+    "struct M {} impl Neg for M { type Output = M; fn neg(self) -> M { M {} } } ";
+
+  const negBlanket =
+    "impl<T: Neg> Add for T { type Output = T; fn add(self, o: T) -> T { self } }";
+  const boolAdd =
+    "impl Add for bool { type Output = bool; fn add(self, o: bool) -> bool { self } }";
+  const boolNeg =
+    "impl Neg for bool { type Output = bool; fn neg(self) -> bool { self } }";
+
+  it.each([
+    {
+      split: "both concrete impls in another module",
+      a: negBlanket,
+      b: boolAdd + boolNeg,
+      c: "",
+    },
+    {
+      split: "the bound met in another module",
+      a: negBlanket + boolAdd,
+      b: boolNeg,
+      c: "",
+    },
+    {
+      split: "each impl in its own module",
+      a: negBlanket,
+      b: boolAdd,
+      c: boolNeg,
+    },
+  ])(
+    "rejects a bounded blanket impl that conflicts, with $split",
+    ({ a, b, c }): void => {
+      const result = compilePackage([
+        { path: "a.hedge", source: a },
+        { path: "b.hedge", source: b },
+        { path: "c.hedge", source: c },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "a.hedge",
+          "conflicting implementations of trait `Add` for type `bool`",
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    { holder: "main.hedge", main: blanket, utils: concrete },
+    { holder: "utils.hedge", main: concrete, utils: blanket },
+  ])(
+    "rejects impls that overlap across modules, at the blanket impl in $holder",
+    ({ holder, main, utils }): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `${main}fn main() {}` },
+        { path: "utils.hedge", source: utils },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [holder, "conflicting implementations of trait `Neg` for type `M`"],
+      ]);
+    },
+  );
 });

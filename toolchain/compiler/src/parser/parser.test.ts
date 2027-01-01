@@ -390,7 +390,9 @@ describe("path expressions", (): void => {
 describe("self/super/Self path segment diagnostics", (): void => {
   function assertUnsupportedKeyword(input: string, kw: string): void {
     const { tokens } = tokenize(input);
-    const keyword = tokens.find((t) => t.kind === "keyword" && t.text === kw);
+    const keyword = tokens
+      .filter((t) => t.kind === "keyword" && t.text === kw)
+      .at(-1);
     assert(keyword !== undefined, `Expected to find a ${kw} keyword token`);
     const { program, diagnostics } = parse(tokens);
     expect(program).toEqual(none());
@@ -402,6 +404,31 @@ describe("self/super/Self path segment diagnostics", (): void => {
 
   it("rejects as not yet supported: `super` as a segment after `::`", (): void => {
     assertUnsupportedKeyword("::super;", "super");
+  });
+
+  it.each(["super::f();", "super::super::f();", "super::net::f();"])(
+    "parses a call through `%s`",
+    (source): void => {
+      expect(parse(tokenize(source).tokens).diagnostics).toEqual([]);
+    },
+  );
+
+  it.each(["a::super::f();", "self::super::f();", "super::a::super::f();"])(
+    "rejects as not yet supported: a `super` after another segment in `%s`",
+    (source): void => {
+      assertUnsupportedKeyword(source, "super");
+    },
+  );
+
+  it.each(["super::Foo {}", "let x: super::Foo;", "super::<T>;"])(
+    "rejects as not yet supported: `super` in `%s`",
+    (source): void => {
+      assertUnsupportedKeyword(source, "super");
+    },
+  );
+
+  it("rejects as not yet supported: `self` after a leading `::`", (): void => {
+    assertUnsupportedKeyword("::self::helper;", "self");
   });
 
   it("rejects as not yet supported: `self` as a non-first segment", (): void => {
