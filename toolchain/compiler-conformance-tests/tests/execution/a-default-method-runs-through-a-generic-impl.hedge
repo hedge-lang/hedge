@@ -1,0 +1,15 @@
+trait Tr {
+    fn go(&self) -> i32 {
+        3
+    }
+}
+
+struct G<T> {
+    t: T,
+}
+
+impl<T> Tr for G<T> {}
+
+fn main() {
+    print(G { t: 1 }.go() * 10 + G { t: "x" }.go());
+}

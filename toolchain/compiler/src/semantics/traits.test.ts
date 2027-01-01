@@ -1745,7 +1745,7 @@ describe("trait and impl declarations", (): void => {
         traitName: none(),
         methodName: "get",
       });
-      expect(target.typeId).toContain("Point");
+      expect(target.scopeId).toContain("Point");
     });
 
     it("records the trait for a trait-impl method call", (): void => {

@@ -1125,6 +1125,12 @@ function emitStaticPart(decl: StaticDecl): EmittedPart {
  * unlike an in-Hedge reference site, which is already inlined).
  */
 function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
+  const object = emitWitnessObject(decl);
+  if (decl.params.length === 0) return `const ${decl.name} = ${object};`;
+  return `const ${decl.name} = (${decl.params.join(", ")}) => (${object});`;
+}
+
+function emitWitnessObject(decl: WitnessObjectDecl): string {
   const direct = [
     ...(isSome(decl.typeTag)
       ? [
@@ -1134,7 +1140,7 @@ function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
     ...decl.directSlots.map((s) => `${s.method}: ${s.value}`),
   ];
   if (decl.closureSlots.length === 0) {
-    return `const ${decl.name} = {${direct.join(", ")}};`;
+    return `{${direct.join(", ")}}`;
   }
   const closures = decl.closureSlots.map((s) => {
     const extra = s.extraArgs.map((arg) => `, ${arg}`).join("");
@@ -1150,7 +1156,7 @@ function emitWitnessObjectDecl(decl: WitnessObjectDecl): string {
     const n = s.ownWitnessParamCount;
     return `w.${s.method} = (self, ...args) => { const _n = Math.max(0, args.length - ${n}); return ${s.value}(self, ...args.slice(0, _n)${extra}, ...args.slice(_n)); };`;
   });
-  return `const ${decl.name} = (() => { const w = {${direct.join(", ")}}; ${closures.join(" ")} return w; })();`;
+  return `(() => { const w = {${direct.join(", ")}}; ${closures.join(" ")} return w; })()`;
 }
 
 function emitConstPart(decl: ConstDecl): EmittedPart {

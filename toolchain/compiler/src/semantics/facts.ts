@@ -43,8 +43,7 @@ type MethodEmitKind = "concrete" | "default" | "blanket";
  *
  * `scopeId` is the identity `methodKey` actually keys the name-reservation
  * map on: a `StructType`/`EnumType`'s own scoped identity for `concrete`
- * (distinct per declaration even when two types share `typeName`, matching
- * `typeId` there), or the *declaring trait's own* scoped `traitRegistry` key
+ * (distinct per declaration even when two types share `typeName`), or the *declaring trait's own* scoped `traitRegistry` key
  * for `default`/`blanket` - two block-local traits sharing a bare name (each
  * with their own blanket impl, say) must not collide on `methodKey`, even
  * though their readable names and `traitName` display text both do.
@@ -55,7 +54,8 @@ type MethodEmitKind = "concrete" | "default" | "blanket";
  */
 export interface FreeMethodTarget {
   readonly kind: "free";
-  readonly typeId: string;
+  /** The witness a `default` call passes. */
+  readonly witness: Option<WitnessRef>;
   readonly scopeId: string;
   readonly typeName: string;
   readonly traitName: Option<string>;

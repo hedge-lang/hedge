@@ -28,6 +28,9 @@ export type Item =
 export interface WitnessObjectDecl {
   readonly kind: "WitnessObjectDecl";
   readonly name: string;
+  /** The witness parameters the object is built from. With any, `name` is a
+   * function of them, since they exist only inside a generic function. */
+  readonly params: readonly string[];
   readonly directSlots: readonly WitnessSlot[];
   readonly closureSlots: readonly WitnessSlot[];
   /** The concrete type's tag under a trait-specific field name, present only

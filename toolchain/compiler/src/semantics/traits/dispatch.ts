@@ -64,7 +64,7 @@ export function recordBlanketDispatchTarget(
   ctx.facts.methodCallWitnesses.set(tokenId, boundWitnesses);
   ctx.facts.methodTargets.set(tokenId, {
     kind: "free",
-    typeId: trait,
+    witness: none(),
     scopeId: traitScopeId,
     typeName: trait,
     traitName: some(trait),
@@ -155,7 +155,7 @@ export function recordImplMethodTarget(
     const monomorphizedTypeId = monomorphizedTypeIdentity(targetType);
     ctx.facts.implMethodTargets.set(decl.tokenId, {
       kind: "free",
-      typeId: monomorphizedTypeId,
+      witness: none(),
       scopeId: concreteMethodTargetScopeId(
         monomorphizedTypeId,
         traitName,
@@ -172,7 +172,7 @@ export function recordImplMethodTarget(
   const trait = bareTypeName(traitName.value);
   ctx.facts.implMethodTargets.set(decl.tokenId, {
     kind: "free",
-    typeId: traitName.value,
+    witness: none(),
     scopeId: targetArgSlotsIdentity(traitName.value, traitTypeArguments),
     typeName: trait,
     traitName: some(trait),
@@ -213,7 +213,7 @@ export function recordDropImpl(
   const monomorphizedTypeId = monomorphizedTypeIdentity(targetType);
   const target: FreeMethodTarget = {
     kind: "free",
-    typeId: monomorphizedTypeId,
+    witness: none(),
     scopeId: concreteMethodTargetScopeId(
       monomorphizedTypeId,
       traitName,
@@ -429,11 +429,10 @@ function recordMethodTarget(
   method: IndexedMethod,
   methodName: string,
 ): void {
-  const monomorphizedTypeId = monomorphizedTypeIdentity(receiverType);
   if (method.origin.kind !== "trait") {
     ctx.facts.methodTargets.set(methodTokenId, {
       kind: "free",
-      typeId: monomorphizedTypeId,
+      witness: none(),
       scopeId: targetArgSlotsIdentity(
         implTargetKeyName(receiverType),
         method.targetTypeArguments,
@@ -466,7 +465,7 @@ function recordMethodTarget(
     ctx.facts.extraWitnesses.push(witness.value);
     ctx.facts.methodTargets.set(methodTokenId, {
       kind: "free",
-      typeId: monomorphizedTypeId,
+      witness: some(witness.value),
       scopeId: method.origin.traitId,
       typeName: bareTypeName(implTargetKeyName(receiverType)),
       traitName: some(trait),
@@ -488,7 +487,7 @@ function recordMethodTarget(
   }
   ctx.facts.methodTargets.set(methodTokenId, {
     kind: "free",
-    typeId: monomorphizedTypeId,
+    witness: none(),
     scopeId: `${witness.value.typeId}#${witness.value.traitId}`,
     typeName: bareTypeName(implTargetKeyName(receiverType)),
     traitName: some(trait),
