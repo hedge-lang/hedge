@@ -151,14 +151,24 @@ function recordLocalUse(
   }
 }
 
-/** The module a path's prefix starts from. */
-function moduleBase(
+/** The module a path's prefix names, and the segments after it. None when the
+ * path has no prefix or climbs above the root. */
+function splitModulePrefix(
   ctx: AnalysisContext,
-  head: string | undefined,
-): Option<readonly string[]> {
-  if (head === "self") return some(ctx.modulePath);
-  if (head === "package") return some([]);
-  return none();
+  segments: readonly string[],
+): Option<{ base: readonly string[]; rest: string[] }> {
+  const [head, ...rest] = segments;
+  if (head === "self") return some({ base: ctx.modulePath, rest });
+  if (head === "package") return some({ base: [], rest });
+  if (head !== "super") return none();
+  let climbed = 1;
+  while (rest[0] === "super") {
+    rest.shift();
+    climbed += 1;
+  }
+  const depth = ctx.modulePath.length - climbed;
+  if (depth < 0) return none();
+  return some({ base: ctx.modulePath.slice(0, depth), rest });
 }
 
 /** A `self::` path to a function, which is then known by its own name. */
@@ -166,11 +176,12 @@ function analyzeModulePath(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
 ): Option<Semantics.PathExpression> {
-  const [head, ...rest] = path.path.segments;
+  const prefix = splitModulePrefix(ctx, path.path.segments);
+  if (!isSome(prefix)) return none();
+  const { base, rest } = prefix.value;
   const name = rest.pop();
-  const base = moduleBase(ctx, head);
-  if (!isSome(base) || name === undefined) return none();
-  const module = ctx.modules.get([...base.value, ...rest].join("::"));
+  if (name === undefined) return none();
+  const module = ctx.modules.get([...base, ...rest].join("::"));
   if (module?.functionNames.has(name) !== true) return none();
   const found = module.frame.vars.get(name);
   if (found === undefined) return none();

@@ -390,7 +390,9 @@ describe("path expressions", (): void => {
 describe("self/super/Self path segment diagnostics", (): void => {
   function assertUnsupportedKeyword(input: string, kw: string): void {
     const { tokens } = tokenize(input);
-    const keyword = tokens.find((t) => t.kind === "keyword" && t.text === kw);
+    const keyword = tokens
+      .filter((t) => t.kind === "keyword" && t.text === kw)
+      .at(-1);
     assert(keyword !== undefined, `Expected to find a ${kw} keyword token`);
     const { program, diagnostics } = parse(tokens);
     expect(program).toEqual(none());

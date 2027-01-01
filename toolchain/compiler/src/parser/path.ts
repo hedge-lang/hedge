@@ -17,9 +17,24 @@ function isModulePrefix(tokens: readonly Token[], pos: number): boolean {
   const head = pathKeywordAt(tokens, pos);
   return (
     isSome(head) &&
-    head.value.text === "self" &&
+    (head.value.text === "self" || head.value.text === "super") &&
     tokens[pos + 1]?.kind === "path_sep" &&
     tokens[pos + 2]?.kind !== "lt"
+  );
+}
+
+/** Whether the `super` at `pos` climbs one module higher than those before. */
+function isFurtherSuper(
+  tokens: readonly Token[],
+  pos: number,
+  before: readonly string[],
+): boolean {
+  const head = pathKeywordAt(tokens, pos);
+  return (
+    isSome(head) &&
+    head.value.text === "super" &&
+    before.every((segment) => segment === "super") &&
+    isModulePrefix(tokens, pos)
   );
 }
 
@@ -34,8 +49,8 @@ function isModulePrefix(tokens: readonly Token[], pos: number): boolean {
  * spec 0025's `Type` production allows `Self`, and `Self::Item` is just a
  * `Path` headed by the `Self` segment. `allowSelfExprHead` additionally permits
  * a leading lowercase `self` - expression position inside a method body, where
- * `self` names the receiver. `allowModulePrefix` permits `self::`, which names
- * the current module. `super` stays rejected either way.
+ * `self` names the receiver. `allowModulePrefix` permits `self::` and a run of
+ * `super::`, which name the current module and its ancestors.
  */
 // eslint-disable-next-line complexity -- Result-threading adds an isErr branch per step; extracting helpers would obscure the grammar structure.
 function parsePathSegmentsWithSelfHead(
@@ -110,6 +125,11 @@ function parsePathSegmentsWithSelfHead(
             some(nextToken.span),
           ),
         );
+      }
+      if (allowModulePrefix && isFurtherSuper(tokens, cursor, segments)) {
+        segments.push("super");
+        cursor += 1;
+        continue;
       }
       const keyword = pathKeywordAt(tokens, cursor);
       if (isSome(keyword)) {

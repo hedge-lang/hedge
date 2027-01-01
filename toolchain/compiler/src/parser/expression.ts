@@ -1153,20 +1153,28 @@ function parseTurbofishTypeArguments(
   });
 }
 
-/** A struct literal cannot yet be named through `self::` outside a method. */
+/** A struct literal cannot yet be named through a module prefix, apart from
+ * `self::` inside a method. */
 function rejectModuleStruct(
   tokens: readonly Token[],
   pos: number,
   { path }: PathExpression,
 ): PR<undefined> {
   const keyword = tokens[pos];
-  const throughModule = path.segments[0] === "self" && path.segments.length > 1;
-  if (!throughModule || isSelfKeywordAllowed() || keyword === undefined) {
+  const head = path.segments[0];
+  const inMethod = head === "self" && isSelfKeywordAllowed();
+  const throughModule = head === "self" || head === "super";
+  if (
+    !throughModule ||
+    path.segments.length === 1 ||
+    inMethod ||
+    keyword === undefined
+  ) {
     return ok(undefined);
   }
   return err(
     errorDiagnostic(
-      { kind: "ParseKeywordNotSupported", keyword: "self" },
+      { kind: "ParseKeywordNotSupported", keyword: head },
       some(keyword.span),
     ),
   );
