@@ -1427,6 +1427,45 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    {
+      where: "an impl's target",
+      source: `struct W<T> { a: T } impl W<[i32; self::N]> { fn f(&self) {} }
+        fn main() { let w = W { a: [0; 2] }; w.f(); }`,
+    },
+    {
+      where: "an impl's trait arguments",
+      source: `trait T<A> { fn f(&self, a: A); } struct P {}
+        impl T<[i32; N]> for P { fn f(&self, a: [i32; 2]) {} }
+        fn main() { P {}.f([0; 2]); }`,
+    },
+    {
+      where: "a trait bound",
+      source: `trait T<A> { fn f(&self); } struct P {}
+        impl T<[i32; 2]> for P { fn f(&self) {} }
+        fn g<X: T<[i32; self::N]>>(x: &X) {}
+        fn main() { let p = P {}; g(&p); }`,
+    },
+    {
+      where: "a bound in a block with its own const",
+      source: `fn main() { const M: usize = 3; trait T<A> { fn f(&self); }
+        struct P {} impl T<[i32; 3]> for P { fn f(&self) {} }
+        fn g<X>(x: &X) where X: T<[i32; M]> {} let p = P {}; g(&p); }`,
+    },
+    {
+      where: "an argument a later default repeats",
+      source: `struct W<T, U = T> { a: T, b: U }
+        fn g(w: W<[i32; N]>) {}
+        fn main() { g(W { a: [0; 2], b: [0; 2] }); }`,
+    },
+  ])("reads a const array length in $where", ({ source }): void => {
+    const result = compilePackage([
+      { path: "main.hedge", source: `const N: usize = 2; ${source}` },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,

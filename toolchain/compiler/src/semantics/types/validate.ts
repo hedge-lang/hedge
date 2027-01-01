@@ -19,7 +19,6 @@ import {
   bareTypeName,
   describeType,
   namedTypeToPrimitive,
-  isNominalType,
 } from "../names.js";
 import type {
   AnalysisContext,
@@ -1301,60 +1300,57 @@ export function resolveGenericParamDefaults(
   return defaults;
 }
 
-/** The type a signature or generic default is registered with.
- * `resolveSlice1Type` reads only a literal array length, so any other is folded here. */
+/** The type a signature or generic default is registered with. */
 export function resolveSignatureType(
   ctx: AnalysisContext,
   written: Parser.Type,
   fallbackTokenId: number,
 ): Semantics.Type {
-  return withFoldedLengths(
-    ctx,
-    written,
-    resolveSlice1Type(ctx, written, fallbackTokenId),
-  );
+  recordLengths(ctx, written);
+  return resolveSlice1Type(ctx, written, fallbackTokenId);
 }
 
-/** `resolved` with each array length of `written` folded. A length that does
- * not fold is reported where the signature is checked. */
-function withFoldedLengths(
+/** Folds each array length in `written` that is not a literal, for
+ * `resolveSlice1Type` to read. A length that does not fold is reported where
+ * the type is validated. */
+export function recordLengths(
   ctx: AnalysisContext,
   written: Parser.Type,
-  resolved: Semantics.Type,
-): Semantics.Type {
-  if (written.kind === "ReferenceType" && resolved.kind === "ReferenceType") {
-    const referent = withFoldedLengths(
-      ctx,
-      written.referent,
-      resolved.referent,
-    );
-    return { ...resolved, referent };
+): void {
+  switch (written.kind) {
+    case "ArrayType":
+      recordLengths(ctx, written.elementType);
+      recordLength(ctx, written.length);
+      break;
+    case "NamedType":
+      for (const argument of written.typeArguments) {
+        recordLengths(ctx, argument);
+      }
+      break;
+    case "ReferenceType":
+      recordLengths(ctx, written.referent);
+      break;
+    case "DynType":
+      for (const argument of written.bound.typeArguments) {
+        recordLengths(ctx, argument);
+      }
+      break;
+    case "UnitType":
+      break;
+    default:
+      assertNever(written, `Unexpected type: ${JSON.stringify(written)}`);
   }
-  if (written.kind === "NamedType" && isNominalType(resolved)) {
-    const typeArguments = resolved.typeArguments.map((argument, at) => {
-      const source = written.typeArguments[at];
-      if (source === undefined) return argument;
-      return withFoldedLengths(ctx, source, argument);
-    });
-    return { ...resolved, typeArguments };
-  }
-  if (written.kind !== "ArrayType" || resolved.kind !== "ArrayType") {
-    return resolved;
-  }
-  const elementType = withFoldedLengths(
-    ctx,
-    written.elementType,
-    resolved.elementType,
-  );
+}
+
+function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
+  if (length.kind === "IntLiteral") return;
   const outcome = foldConstExpression(
-    written.length,
+    length,
     some({ kind: "unbounded" }),
     (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
-  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") {
-    return { ...resolved, elementType };
-  }
-  return { ...resolved, elementType, length: Number(outcome.value.value) };
+  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") return;
+  ctx.foldedLengths.set(length, Number(outcome.value.value));
 }
 
 export function fnSignatureType(

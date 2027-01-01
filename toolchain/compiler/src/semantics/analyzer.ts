@@ -4,6 +4,7 @@ import { dropImplApplies } from "./traits/dispatch.js";
 import {
   collectAllItems,
   refreshTraitTypes,
+  recordHeaderLengths,
   registerConsts,
   registerStatics,
   resolveFrameConsts,
@@ -330,6 +331,9 @@ function analyzeScopes<Entry extends { readonly scope: ModuleScope }>(
     registerConsts(ctx, source.items);
   });
   each(({ allItems }) => {
+    recordHeaderLengths(ctx, allItems);
+  });
+  each(({ allItems }) => {
     registerTraits(ctx, allItems);
   });
   each(({ source }) => {
@@ -473,6 +477,7 @@ export function analyzeModules<
     currentFunction: none(),
     tokens,
     constResolving: new Set(),
+    foldedLengths: new Map(),
     constEntries: new Map(),
     genericParamStack: [],
     genericParamBoundStack: [],

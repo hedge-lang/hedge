@@ -94,6 +94,9 @@ export interface AnalysisContext {
   readonly tokens: readonly Token[];
   /** The consts whose initializers are being folded, to detect a cycle. */
   readonly constResolving: Set<Parser.ConstDecl>;
+  /** Each written array length that is not a literal, folded in the scope it
+   * was written in. */
+  readonly foldedLengths: Map<Parser.Expression, number>;
   /** Each folded const, by its declaration: a signature indexed ahead of its
    * block reads the same const through another frame, and it must be folded,
    * and reported, once. */

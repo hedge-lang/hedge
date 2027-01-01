@@ -8,6 +8,7 @@ import {
   validateSlice1Type,
   validateTraitBoundNames,
   resolveSignatureType,
+  recordLengths,
   resolveGenericParamDefaults,
 } from "./types/validate.js";
 import {
@@ -290,6 +291,84 @@ function resolveTraitHeaderTypes(
   popGenericParams(ctx);
   ctx.frames.splice(depth);
   return { genericParamDefaults, supertraitArgs };
+}
+
+/** Folds the array lengths written in every item's header, before anything
+ * resolves one: a bound or an impl's target is resolved again later, from
+ * scopes that cannot see what its length names. */
+export function recordHeaderLengths(
+  ctx: AnalysisContext,
+  allItems: readonly DepthedItem[],
+): void {
+  for (const { item, scope } of allItems) {
+    const depth = ctx.frames.length;
+    ctx.frames.push(...constFrames(ctx, scope));
+    for (const written of headerTypes(item)) recordLengths(ctx, written);
+    ctx.frames.splice(depth);
+  }
+}
+
+/** Every type written in `item`'s header, outside a signature's own
+ * parameters and return type. */
+function headerTypes(
+  item: Parser.Item | Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind === "Struct" || item.kind === "Enum") {
+    return genericTypes(item.generics, item.whereClause);
+  }
+  if (item.kind === "Function") {
+    const { generics, whereClause } = item.signature;
+    return genericTypes(generics, whereClause);
+  }
+  if (item.kind === "Trait") {
+    return [
+      ...genericTypes(item.generics, item.whereClause),
+      ...boundArguments(item.supertraits),
+      ...item.items.flatMap((member) =>
+        member.kind === "FunctionSignature"
+          ? genericTypes(member.generics, member.whereClause)
+          : [],
+      ),
+    ];
+  }
+  if (item.kind === "Impl") {
+    const traitArguments = isSome(item.traitRef)
+      ? item.traitRef.value.typeArguments
+      : [];
+    return [
+      item.type,
+      ...traitArguments,
+      ...genericTypes(item.generics, item.whereClause),
+    ];
+  }
+  return [];
+}
+
+function genericTypes(
+  generics: readonly Parser.GenericParam[],
+  whereClause: Option<Parser.WhereClause>,
+): readonly Parser.Type[] {
+  const declared = generics.flatMap((param) => {
+    if (param.kind !== "TypeParam") return [];
+    const written = boundArguments(param.bounds);
+    return isSome(param.default) ? [...written, param.default.value] : written;
+  });
+  const predicates = isSome(whereClause) ? whereClause.value.predicates : [];
+  return [
+    ...declared,
+    ...predicates.flatMap((predicate) => [
+      predicate.type,
+      ...boundArguments(predicate.bounds),
+    ]),
+  ];
+}
+
+function boundArguments(
+  bounds: readonly Parser.TraitBound[],
+): readonly Parser.Type[] {
+  return bounds.flatMap((bound) =>
+    bound.kind === "PathTraitBound" ? bound.typeArguments : [],
+  );
 }
 
 /** Re-resolves every trait's cached types once the struct and enum bodies
