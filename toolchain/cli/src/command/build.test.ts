@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stderr } from "node:process";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { build } from "./build.js";
 
@@ -45,6 +46,19 @@ describe("building a package", (): void => {
     expect(js).toContain("function main()");
     const typedef = await readFile(join(root, "dist/main.d.ts"), "utf8");
     expect(typedef).toContain("answer");
+  });
+
+  it("rejects a package with no src/main.hedge", async (): Promise<void> => {
+    const root = await writePackage({ "src/net.hedge": "fn connect() {}" });
+    const written = vi.spyOn(stderr, "write").mockReturnValue(true);
+
+    const exitCode = await build(root);
+
+    expect(exitCode).toBe(1);
+    expect(written.mock.calls).toEqual([
+      ["error[HEDGE-PACKAGE-001]: a package needs a `src/main.hedge` file\n"],
+    ]);
+    written.mockRestore();
   });
 });
 
