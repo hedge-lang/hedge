@@ -30,6 +30,14 @@ import type { Parsed } from "./parse.js";
 /** Internal shorthand for Result-threaded parser returns. */
 export type PR<T> = Result<T, Diagnostic>;
 
+/** Where the module being parsed starts. A stream can hold several, each
+ * ending in `eof`, and the last is the one being parsed. */
+function moduleStart(tokens: readonly Token[]): number {
+  let start = Math.max(tokens.length - 1, 0);
+  while (start > 0 && tokens[start - 1]?.kind !== "eof") start -= 1;
+  return start;
+}
+
 /**
  * @returns the token at {@link pos}, or else a {@link Diagnostic} if the
  * parser attempts to read beyond the end of the token stream.
@@ -39,7 +47,10 @@ export function tokenAt(tokens: readonly Token[], pos: number): PR<Token> {
   if (token === undefined) {
     return err(
       errorDiagnostic(
-        { kind: "ParseUnexpectedEndOfInputAtToken", token: pos },
+        {
+          kind: "ParseUnexpectedEndOfInputAtToken",
+          token: pos - moduleStart(tokens),
+        },
         none(),
       ),
     );

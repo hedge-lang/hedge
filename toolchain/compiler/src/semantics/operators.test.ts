@@ -539,7 +539,7 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
   });
 
   it("records a `PartialOrd`-dispatched `<` against the operator token", (): void => {
-    const { program, tokens } = assembleProgram(`
+    const { program, prelude, tokens } = assembleProgram(`
       struct P { x: i32 }
       impl PartialEq for P { fn eq(&self, other: &Self) -> bool { true } }
       impl PartialOrd for P {
@@ -552,7 +552,7 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
       }
     `);
     assert(isSome(program), "Parse failed");
-    const result = analyze(program.value, tokens);
+    const result = analyze(program.value, tokens, prelude);
     expect(result.diagnostics).toEqual([]);
     const entry = [...result.facts.methodTargets.entries()].find(
       ([tokenId]) => !isPreludeToken(tokens, tokenId),
@@ -568,12 +568,12 @@ describe("ordering operators resolving through a PartialOrd/Ord impl", (): void 
   });
 
   it("records a witness target for `<` on a generic parameter bound by `PartialOrd`", (): void => {
-    const { program, tokens } = assembleProgram(`
+    const { program, prelude, tokens } = assembleProgram(`
       fn less<T: PartialOrd>(a: T, b: T) -> bool { a < b }
       fn main() { print(0); }
     `);
     assert(isSome(program), "Parse failed");
-    const result = analyze(program.value, tokens);
+    const result = analyze(program.value, tokens, prelude);
     expect(result.diagnostics).toEqual([]);
     const [target] = [...result.facts.methodTargets.entries()]
       .filter(([tokenId]) => !isPreludeToken(tokens, tokenId))
@@ -1350,7 +1350,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
   });
 
   it("records an `Add`-dispatched `+` against the operator token", (): void => {
-    const { program, tokens } = assembleProgram(`
+    const { program, prelude, tokens } = assembleProgram(`
       struct P { x: i32 }
       impl Add for P {
         type Output = Self;
@@ -1364,7 +1364,7 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
       }
     `);
     assert(isSome(program), "Parse failed");
-    const result = analyze(program.value, tokens);
+    const result = analyze(program.value, tokens, prelude);
     expect(result.diagnostics).toEqual([]);
     const entry = [...result.facts.methodTargets.entries()].find(
       ([tokenId]) => !isPreludeToken(tokens, tokenId),
@@ -1380,12 +1380,12 @@ describe("arithmetic/bitwise/shift operators resolving through an operator-trait
   });
 
   it("records a witness target for `+` on a generic parameter bound by `Add`", (): void => {
-    const { program, tokens } = assembleProgram(`
+    const { program, prelude, tokens } = assembleProgram(`
       fn combine<T: Add>(a: T, b: T) -> T { a + b }
       fn main() { print(0); }
     `);
     assert(isSome(program), "Parse failed");
-    const result = analyze(program.value, tokens);
+    const result = analyze(program.value, tokens, prelude);
     expect(result.diagnostics).toEqual([]);
     const [target] = [...result.facts.methodTargets.entries()]
       .filter(([tokenId]) => !isPreludeToken(tokens, tokenId))

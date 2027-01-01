@@ -8,7 +8,7 @@ import {
 import { isPreludeToken } from "./lexer/synthetic-span.js";
 import { toJsim } from "./jsim/jsim.js";
 import { optimize } from "./optimization/optimizer.js";
-import { none, some, type Option, isSome } from "./option.js";
+import { none, some, type Option, isSome, unwrapSomeOr } from "./option.js";
 import { checkBorrows } from "./ownership/borrowck.js";
 import type { Token } from "./lexer/token.js";
 import { buildMir } from "./mir/build.js";
@@ -18,9 +18,11 @@ import {
   planProgram,
   type DropPlan,
 } from "./ownership/drop-plan.js";
+import type { Program } from "./parser/ast.js";
 import { collectTypeDecls } from "./semantics/walk.js";
-import { assembleProgram } from "./prelude.js";
-import { analyze, type AnalysisResult } from "./semantics/analyzer.js";
+import { assert } from "./assert.js";
+import { assembleModules, type AssembledModule } from "./prelude.js";
+import { analyzeModules, type AnalysisResult } from "./semantics/analyzer.js";
 
 export interface CompileResult {
   readonly diagnostics: readonly Diagnostic[];
@@ -88,29 +90,13 @@ function dropFlagWarnings(
   });
 }
 
-/**
- * Compile Hedge source to JavaScript. Runs the full pipeline - lex, parse,
- * resolve, borrow-check, optimize, generate - and collects diagnostics. `code`
- * is `none()` when any error diagnostic is reported.
- */
-export function compile(
-  source: string,
-  options: CompileOptions = {},
+/** Runs what follows analysis for one module. */
+function compileAnalyzed(
+  parsed: AssembledModule,
+  analysis: AnalysisResult,
+  tokens: readonly Token[],
+  options: CompileOptions,
 ): CompileResult {
-  const {
-    program: programOpt,
-    lexDiagnostics,
-    parseDiagnostics,
-    tokens,
-  } = assembleProgram(source);
-  if (!isSome(programOpt)) {
-    return {
-      diagnostics: [...lexDiagnostics, ...parseDiagnostics],
-      code: none(),
-    };
-  }
-  const program = programOpt.value;
-  const analysis = analyze(program, tokens);
   const borrowChecked = checkBorrows(
     analysis.program,
     tokens,
@@ -119,8 +105,8 @@ export function compile(
   const ownership = checkOwnership(analysis, tokens);
   const warnings = dropFlagWarnings(ownership.drops, tokens, options);
   const diagnostics = [
-    ...lexDiagnostics,
-    ...parseDiagnostics,
+    ...parsed.lexDiagnostics,
+    ...parsed.parseDiagnostics,
     ...analysis.diagnostics,
     ...borrowChecked,
     ...ownership.diagnostics,
@@ -142,4 +128,48 @@ export function compile(
       ),
     ),
   };
+}
+
+/**
+ * Compiles the modules of a package: parses each, analyzes them together and
+ * checks and generates each. A module that cannot be parsed takes no part in
+ * analysis, and gets only its own lex and parse errors.
+ */
+export function compileModules<Module extends { readonly source: string }>(
+  modules: readonly Module[],
+  options: CompileOptions = {},
+): readonly (CompileResult & { readonly module: Module })[] {
+  const assembled = assembleModules(modules);
+  const { tokens, prelude } = assembled;
+  const empty: Program = { kind: "Program", items: [], attributes: [] };
+  const parsed = assembled.modules.map((each) => ({
+    each,
+    source: unwrapSomeOr(each.program, empty),
+  }));
+  const analysis = analyzeModules(prelude, parsed, tokens);
+  return analysis.modules.map((result) => {
+    const { diagnostics, program, facts, dropImplApplies } = result;
+    const { each } = result.module;
+    const { module } = each;
+    if (!isSome(each.program)) {
+      const unparsed = [...each.lexDiagnostics, ...each.parseDiagnostics];
+      return { diagnostics: unparsed, code: none(), module };
+    }
+    const analyzed = { diagnostics, program, facts, dropImplApplies };
+    return { ...compileAnalyzed(each, analyzed, tokens, options), module };
+  });
+}
+
+/**
+ * Compile Hedge source to JavaScript. Runs the full pipeline - lex, parse,
+ * resolve, borrow-check, optimize, generate - and collects diagnostics. `code`
+ * is `none()` when any error diagnostic is reported.
+ */
+export function compile(
+  source: string,
+  options: CompileOptions = {},
+): CompileResult {
+  const [only] = compileModules([{ source }], options);
+  assert(only !== undefined, "one source makes one module");
+  return { diagnostics: only.diagnostics, code: only.code };
 }

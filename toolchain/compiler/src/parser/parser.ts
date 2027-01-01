@@ -30,18 +30,110 @@ import { kindAt, skipToItemStartKeyword, tokenAt } from "./parse-utils.js";
 function missingItemNameIndex(
   tokens: readonly Token[],
   errorSpan: Option<Span>,
+  from: number,
 ): number | undefined {
   if (!isSome(errorSpan)) {
     return undefined;
   }
   const badNameIdx = tokens.findIndex(
-    (tok) => tok.span.start === errorSpan.value.start,
+    (tok, index) => index >= from && tok.span.start === errorSpan.value.start,
   );
   const before = tokens[badNameIdx - 1];
   const isFnOrStruct =
     before?.kind === "keyword" &&
     (before.text === "fn" || before.text === "struct");
   return isFnOrStruct ? badNameIdx : undefined;
+}
+
+/** Where parsing picks up after an item that failed with `errorSpan`, or
+ * `undefined` if it cannot. */
+function resumeAfterFailedItem(
+  tokens: readonly Token[],
+  errorSpan: Option<Span>,
+  from: number,
+): number | undefined {
+  const badNameIdx = missingItemNameIndex(tokens, errorSpan, from);
+  if (badNameIdx === undefined) {
+    return undefined;
+  }
+  // Skip past the bad name token before scanning for the next item -
+  // otherwise a keyword reused as the bad name (`fn enum() {}`, or
+  // `pub fn enum() {}`) would have it immediately re-matched as a fresh
+  // item's start, since it's itself an `ITEM_START_KEYWORDS` member.
+  const next = skipToItemStartKeyword(tokens, badNameIdx + 1);
+  // No further item to resync to: matches the existing convention (see
+  // `skipUnsupportedTopLevelItem`'s own EOF case) that a synchronization
+  // scan finding nothing before EOF is a hard failure, not a recovered
+  // empty program.
+  return kindAt(tokens, next) === "eof" ? undefined : next;
+}
+
+function warnIfNeverAssignable(
+  tokens: readonly Token[],
+  item: Item,
+  diagnostics: Diagnostic[],
+): void {
+  if (
+    item.kind !== "LetStatement" ||
+    item.pattern.kind !== "BindingPattern" ||
+    item.pattern.mutable ||
+    isSome(item.initializer)
+  ) {
+    return;
+  }
+  const token = tokens[item.tokenId];
+  diagnostics.push(
+    warningDiagnostic(
+      { kind: "ParseImmutableBindingNeverUsed" },
+      token !== undefined ? some(token.span) : none(),
+    ),
+  );
+}
+
+/** The items from `start` to the `eof` that ends the module beginning at
+ * `from`, or `none()` if they cannot be parsed. */
+function parseItems(
+  tokens: readonly Token[],
+  diagnostics: Diagnostic[],
+  from: number,
+  start: number,
+): Option<Item[]> {
+  const items: Item[] = [];
+  let cursor = start;
+  for (;;) {
+    const peekResult = tokenAt(tokens, cursor);
+    if (isErr(peekResult)) {
+      diagnostics.push(peekResult.error);
+      return none();
+    }
+    if (peekResult.value.kind === "eof") {
+      return some(items);
+    }
+    // A lone `;` carries no semantic content. Skip it silently rather
+    // than falling through to expression parsing, which would produce
+    // a confusing secondary "Expected an expression" error and abort
+    // the whole parse.
+    if (peekResult.value.kind === "semi") {
+      cursor += 1;
+      continue;
+    }
+    const itemResult = parseItem(tokens, diagnostics, cursor);
+    if (isErr(itemResult)) {
+      diagnostics.push(itemResult.error);
+      const next = resumeAfterFailedItem(tokens, itemResult.error.span, from);
+      if (next === undefined) {
+        return none();
+      }
+      cursor = next;
+      continue;
+    }
+    cursor = itemResult.value.next;
+    const node = itemResult.value.node;
+    if (isSome(node)) {
+      items.push(node.value);
+      warnIfNeverAssignable(tokens, node.value, diagnostics);
+    }
+  }
 }
 
 /**
@@ -68,82 +160,23 @@ export interface ParseResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-// eslint-disable-next-line complexity -- splitting would obscure the grammar rule.
-export function parse(tokens: readonly Token[]): ParseResult {
+export function parse(tokens: readonly Token[], from: number = 0): ParseResult {
   const diagnostics: Diagnostic[] = [];
-  let cursor = 0;
 
   // Program-level inner attributes (#![...]) apply to the module itself.
-  const innerResult = collectInnerAttributes(tokens, cursor);
+  const innerResult = collectInnerAttributes(tokens, from);
   if (isErr(innerResult)) {
     diagnostics.push(innerResult.error);
     return { program: none(), diagnostics };
   }
-  const attributes = innerResult.value.attributes;
-  cursor = innerResult.value.next;
+  const { attributes, next } = innerResult.value;
 
-  const items: Item[] = [];
-  for (;;) {
-    const peekResult = tokenAt(tokens, cursor);
-    if (isErr(peekResult)) {
-      diagnostics.push(peekResult.error);
-      return { program: none(), diagnostics };
-    }
-    if (peekResult.value.kind === "eof") {
-      break;
-    }
-    // A lone `;` carries no semantic content. Skip it silently rather
-    // than falling through to expression parsing, which would produce
-    // a confusing secondary "Expected an expression" error and abort
-    // the whole parse.
-    if (peekResult.value.kind === "semi") {
-      cursor += 1;
-      continue;
-    }
-    const itemResult = parseItem(tokens, diagnostics, cursor);
-    if (isErr(itemResult)) {
-      diagnostics.push(itemResult.error);
-      const badNameIdx = missingItemNameIndex(tokens, itemResult.error.span);
-      if (badNameIdx === undefined) {
-        return { program: none(), diagnostics };
-      }
-      // Skip past the bad name token before scanning for the next item -
-      // otherwise a keyword reused as the bad name (`fn enum() {}`, or
-      // `pub fn enum() {}`) would have it immediately re-matched as a fresh
-      // item's start, since it's itself an `ITEM_START_KEYWORDS` member.
-      cursor = skipToItemStartKeyword(tokens, badNameIdx + 1);
-      // No further item to resync to: matches the existing convention (see
-      // `skipUnsupportedTopLevelItem`'s own EOF case) that a synchronization
-      // scan finding nothing before EOF is a hard failure, not a recovered
-      // empty program.
-      if (kindAt(tokens, cursor) === "eof") {
-        return { program: none(), diagnostics };
-      }
-      continue;
-    }
-    cursor = itemResult.value.next;
-    const node = itemResult.value.node;
-    if (!isSome(node)) {
-      continue;
-    }
-    items.push(node.value);
-    if (
-      node.value.kind === "LetStatement" &&
-      node.value.pattern.kind === "BindingPattern" &&
-      !node.value.pattern.mutable &&
-      !isSome(node.value.initializer)
-    ) {
-      const token = tokens[node.value.tokenId];
-      diagnostics.push(
-        warningDiagnostic(
-          { kind: "ParseImmutableBindingNeverUsed" },
-          token !== undefined ? some(token.span) : none(),
-        ),
-      );
-    }
+  const items = parseItems(tokens, diagnostics, from, next);
+  if (!isSome(items)) {
+    return { program: none(), diagnostics };
   }
   const program = elideLifetimes(
-    { kind: "Program", items, attributes },
+    { kind: "Program", items: items.value, attributes },
     tokens,
     diagnostics,
   );

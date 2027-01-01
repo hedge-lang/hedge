@@ -7,7 +7,7 @@
 
 import type { Code } from "./codegen/output.js";
 import { errorDiagnostic, type Diagnostic } from "./diagnostics/index.js";
-import { compile, type CompileOptions } from "./driver.js";
+import { compileModules, type CompileOptions } from "./driver.js";
 import { tokenize } from "./lexer/lexer.js";
 import { isSome, none, type Option } from "./option.js";
 
@@ -51,23 +51,17 @@ function nameProblems(path: string): readonly Diagnostic[] {
     );
 }
 
-function compileModule(
-  { path, source }: SourceFile,
-  options: CompileOptions,
-): FileDiagnostics & { readonly code: Option<Code> } {
-  const problems = nameProblems(path);
-  const compiled = compile(source, options);
-  let { code } = compiled;
-  if (problems.length > 0) code = none();
-  return { path, diagnostics: [...problems, ...compiled.diagnostics], code };
-}
-
 export function compilePackage(
   sources: readonly SourceFile[],
   options: CompileOptions = {},
 ): PackageResult {
-  // Each file is a module of its own, and nothing yet names one from another.
-  const compiled = sources.map((file) => compileModule(file, options));
+  const compiled = compileModules(sources, options).map((result) => {
+    const { path } = result.module;
+    const problems = nameProblems(path);
+    let { code } = result;
+    if (problems.length > 0) code = none();
+    return { path, diagnostics: [...problems, ...result.diagnostics], code };
+  });
   const root = compiled.find((file) => file.path === ROOT_MODULE);
   const files = compiled.map(({ path, diagnostics }) => ({
     path,

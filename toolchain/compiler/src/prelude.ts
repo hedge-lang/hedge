@@ -2,8 +2,9 @@ import type { Diagnostic } from "./diagnostics/index.js";
 import { tokenize } from "./lexer/lexer.js";
 import { SYNTHETIC_SPAN_BASE } from "./lexer/synthetic-span.js";
 import type { Token } from "./lexer/token.js";
+import { assert } from "./assert.js";
 import { isSome, type Option } from "./option.js";
-import type { Program } from "./parser/ast.js";
+import type { Item, Program } from "./parser/ast.js";
 import { parse } from "./parser/parser.js";
 
 const PRIMITIVE_ZEROS: readonly (readonly [string, string])[] = [
@@ -278,76 +279,77 @@ impl<T> Default for Option<T> {
 }
 `;
 
-export interface AssembledProgram {
+export interface AssembledModule {
   readonly program: Option<Program>;
+  readonly lexDiagnostics: readonly Diagnostic[];
+  readonly parseDiagnostics: readonly Diagnostic[];
+}
+
+/** A caller's module, with what parsing its source made of it. */
+type ParsedModule<Module> = AssembledModule & {
+  readonly module: Module;
+};
+
+/** One token stream holding the prelude and then each module, so that every
+ * `tokenId` names one token across all of them. */
+export interface AssembledModules<Module> {
+  readonly tokens: readonly Token[];
+  readonly prelude: readonly Item[];
+  readonly modules: readonly ParsedModule<Module>[];
+}
+
+export interface AssembledProgram {
+  /** The items of `source` alone; `prelude` holds those in scope ahead of it. */
+  readonly program: Option<Program>;
+  readonly prelude: readonly Item[];
   readonly tokens: readonly Token[];
   readonly lexDiagnostics: readonly Diagnostic[];
   readonly parseDiagnostics: readonly Diagnostic[];
 }
 
-const PRELUDE_TOKENS: readonly Token[] = tokenize(PRELUDE_SOURCE)
-  .tokens.filter((token): boolean => token.kind !== "eof")
-  .map((token) => ({
+const PRELUDE_TOKENS: readonly Token[] = tokenize(PRELUDE_SOURCE).tokens.map(
+  (token) => ({
     ...token,
     span: {
       start: token.span.start + SYNTHETIC_SPAN_BASE,
       end: token.span.end + SYNTHETIC_SPAN_BASE,
     },
-  }));
+  }),
+);
 
-/**
- * Length of the leading run of module-level inner attributes (`#![...]`,
- * which is also what a leading `//!` doc comment lexes to). They must stay
- * at token 0 for `parse()` to read them as module attributes, so the
- * prelude splices in after them rather than before.
- */
-function leadingInnerAttributePrefix(tokens: readonly Token[]): number {
-  let index = 0;
-  while (
-    tokens[index]?.kind === "hash" &&
-    tokens[index + 1]?.kind === "bang" &&
-    tokens[index + 2]?.kind === "lbracket"
-  ) {
-    index += 2;
-    let depth = 0;
-    do {
-      const kind = tokens[index]?.kind;
-      if (kind === undefined) return index;
-      if (kind === "lbracket") depth += 1;
-      else if (kind === "rbracket") depth -= 1;
-      index += 1;
-    } while (depth > 0);
-  }
-  return index;
+function preludeItems(): readonly Item[] {
+  const { program } = parse(PRELUDE_TOKENS);
+  assert(isSome(program), "the prelude does not parse");
+  return program.value.items;
 }
 
-/**
- * Parses {@link source} with the std prelude spliced into its token stream,
- * so every `tokenId` is a correct index into the returned `tokens` with no
- * rewriting. The user tokens are parsed on their own first: a parse failure
- * (a truncated program, unrecoverable syntax) returns exactly what it would
- * without a prelude, and only a program that parses cleanly on its own is
- * re-parsed with the prelude spliced in ahead of its first item. The user
- * tokens keep their original spans, so diagnostics, source maps, and
- * fixture offsets are unaffected by the splice.
- */
-export function assembleProgram(source: string): AssembledProgram {
-  const { tokens: userTokens, diagnostics: lexDiagnostics } = tokenize(source);
-  const userOnly = parse(userTokens);
-  if (!isSome(userOnly.program)) {
+/** Parses the source of each module as a module of its own, after the std prelude.
+ * Every module ends at its own `eof` token, so none reads into the next. The
+ * tokens keep their spans, which count from the start of their own source. */
+export function assembleModules<Module extends { readonly source: string }>(
+  sources: readonly Module[],
+): AssembledModules<Module> {
+  const tokens = [...PRELUDE_TOKENS];
+  const modules = sources.map((module): ParsedModule<Module> => {
+    const lexed = tokenize(module.source);
+    const from = tokens.length;
+    for (const token of lexed.tokens) tokens.push(token);
+    const { program, diagnostics } = parse(tokens, from);
     return {
-      program: userOnly.program,
-      tokens: userTokens,
-      lexDiagnostics,
-      parseDiagnostics: userOnly.diagnostics,
+      module,
+      program,
+      lexDiagnostics: lexed.diagnostics,
+      parseDiagnostics: diagnostics,
     };
-  }
-  const prefix = leadingInnerAttributePrefix(userTokens);
-  const tokens = [
-    ...userTokens.slice(0, prefix),
-    ...PRELUDE_TOKENS,
-    ...userTokens.slice(prefix),
-  ];
-  const { program, diagnostics: parseDiagnostics } = parse(tokens);
-  return { program, tokens, lexDiagnostics, parseDiagnostics };
+  });
+  return { tokens, prelude: preludeItems(), modules };
+}
+
+/** `source` parsed as a program of its own, with the std prelude beside it. */
+export function assembleProgram(source: string): AssembledProgram {
+  const { tokens, prelude, modules } = assembleModules([{ source }]);
+  const [only] = modules;
+  assert(only !== undefined, "one source makes one module");
+  const { program, lexDiagnostics, parseDiagnostics } = only;
+  return { program, prelude, tokens, lexDiagnostics, parseDiagnostics };
 }

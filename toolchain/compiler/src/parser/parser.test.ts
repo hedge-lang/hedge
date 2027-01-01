@@ -7550,3 +7550,13 @@ describe("receiver lifetimes inside an impl", (): void => {
     expect(lifetime.value.name).not.toBe("_0");
   });
 });
+
+describe("parse of an empty token list", (): void => {
+  it("reports the end of input at token 0", (): void => {
+    const { diagnostics } = parse([]);
+
+    expect(messageOf(diagnostics[0])).toBe(
+      "Unexpected end of input at token 0",
+    );
+  });
+});

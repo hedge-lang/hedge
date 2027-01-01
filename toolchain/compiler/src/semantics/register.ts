@@ -866,7 +866,8 @@ function overlapDependsOnBlanketBounds(
 /** Reports each deferred bounded-blanket overlap whose concrete side
  * satisfies the blanket's bounds, once every impl is registered. */
 function reportPendingBlanketOverlaps(ctx: AnalysisContext): void {
-  for (const { incoming, existing } of ctx.pendingBlanketOverlaps) {
+  // Taken, so that a later module does not report them again.
+  for (const { incoming, existing } of ctx.pendingBlanketOverlaps.splice(0)) {
     const blanket = incoming.isBlanket ? incoming : existing;
     const concrete = incoming.isBlanket ? existing : incoming;
     const bindings = new Map<string, Semantics.Type>();
@@ -904,8 +905,12 @@ function reportPendingBlanketOverlaps(ctx: AnalysisContext): void {
 export function registerImpls(
   ctx: AnalysisContext,
   allItems: readonly DepthedItem[],
+  shared: readonly DepthedItem[],
 ): void {
-  const topLevelStructEnumNames = collectTopLevelStructEnumNames(allItems);
+  const topLevelStructEnumNames = collectTopLevelStructEnumNames([
+    ...shared,
+    ...allItems,
+  ]);
   const concreteImpls: DeclaredImpl[] = [];
   for (const { item, depth, scope } of allItems) {
     if (item.kind !== "Impl") continue;

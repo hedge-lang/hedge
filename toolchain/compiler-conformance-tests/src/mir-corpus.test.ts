@@ -17,9 +17,9 @@ import {
 
 /** What goes wrong lowering the functions of `source` and verifying them. */
 function mirProblems(source: string): readonly string[] {
-  const { program, tokens } = assembleProgram(source);
+  const { program, prelude, tokens } = assembleProgram(source);
   if (!isSome(program)) return [];
-  const analysis = analyze(program.value, tokens);
+  const analysis = analyze(program.value, tokens, prelude);
   try {
     const mir = buildMir(
       analysis.program,
