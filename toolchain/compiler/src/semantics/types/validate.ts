@@ -20,6 +20,7 @@ import {
   bareTypeName,
   describeType,
   namedTypeToPrimitive,
+  isNominalType,
 } from "../names.js";
 import type {
   AnalysisContext,
@@ -1287,6 +1288,14 @@ function withFoldedLengths(
       resolved.referent,
     );
     return { ...resolved, referent };
+  }
+  if (written.kind === "NamedType" && isNominalType(resolved)) {
+    const typeArguments = resolved.typeArguments.map((argument, at) => {
+      const source = written.typeArguments[at];
+      if (source === undefined) return argument;
+      return withFoldedLengths(ctx, source, argument);
+    });
+    return { ...resolved, typeArguments };
   }
   if (written.kind !== "ArrayType" || resolved.kind !== "ArrayType") {
     return resolved;

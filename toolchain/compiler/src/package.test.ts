@@ -1260,6 +1260,19 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it("gives a const array length inside a struct's type argument its value", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `struct W<T> { v: T } fn f(a: W<[i32; self::utils::N]>) {}
+          fn main() { f(W { v: [0; 4] }); }`,
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
