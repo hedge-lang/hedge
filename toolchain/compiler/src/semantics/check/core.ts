@@ -69,6 +69,7 @@ import {
 } from "../substitute.js";
 import {
   analyzeConstStatement,
+  refoldBlockHeaderLengths,
   registerConsts,
   registerStatics,
   resolveFrameConsts,
@@ -817,6 +818,7 @@ function analyzeBlock(
   pushFrame(ctx);
   // A generic default may name a const of this block as an array length.
   registerConsts(ctx, block.statements);
+  refoldBlockHeaderLengths(ctx, block.statements);
   registerTypeDecls(ctx, block.statements);
   registerStatics(ctx, block.statements);
   resolveFrameConsts(ctx);

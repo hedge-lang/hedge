@@ -1372,6 +1372,18 @@ export function recordLengths(
   for (const length of writtenLengths(written)) recordLength(ctx, length);
 }
 
+/** Folds again a length that was folded before its block was walked, now
+ * that everything shadowing the names in it is visible. One that never folded
+ * has been reported already. */
+export function refoldArrayLength(
+  ctx: AnalysisContext,
+  length: Parser.Expression,
+): void {
+  if (!ctx.foldedLengths.delete(length)) return;
+  const folded = foldArrayLength(ctx, length);
+  if (isSome(folded)) ctx.foldedLengths.set(length, folded.value);
+}
+
 /** Every array length written in `type`, at any depth. */
 export function writtenLengths(
   type: Parser.Type,
@@ -1399,7 +1411,10 @@ function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
     some({ kind: "unbounded" }),
     (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
-  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") return;
+  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") {
+    ctx.foldedLengths.delete(length);
+    return;
+  }
   ctx.foldedLengths.set(length, Number(outcome.value.value));
 }
 

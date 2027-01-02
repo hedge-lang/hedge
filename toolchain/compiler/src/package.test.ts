@@ -1542,18 +1542,66 @@ describe("a const or static in another module", (): void => {
     },
   );
 
-  it("reads a block const length in a method with a generic parameter named like its type", (): void => {
-    const result = compilePackage([
-      {
-        path: "main.hedge",
-        source: `fn main() { const N: usize = 2; struct P {}
-          impl P { fn f<usize>(&self, a: [i32; N], x: usize) {} }
-          P {}.f([0; 2], 1); }`,
-      },
-    ]);
+  it.each([
+    { kind: "a struct", declaration: "struct W<T = [i32; N]> { v: T }" },
+    { kind: "an enum", declaration: "enum E<T = [i32; N]> { A(T) }" },
+    { kind: "a trait", declaration: "trait R<T = [i32; N]> {}" },
+  ])(
+    "rejects a parameter as the array length in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; fn f(N: usize) { ${declaration} } fn main() {}`,
+        },
+      ]);
 
-    expect(reported(result)).toEqual([]);
-  });
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "array length must be a compile-time constant expression",
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      place: "a struct bound",
+      item: "trait T<A> {} struct W<U: T<[i32; N]>> { v: U }",
+    },
+    { place: "a supertrait", item: "trait T<A> {} trait U: T<[i32; N]> {}" },
+    {
+      place: "a method bound",
+      item: "trait T<A> {} trait V { fn g<U: T<[i32; N]>>(); }",
+    },
+    {
+      place: "an impl's trait argument",
+      item: "struct S {} trait T<A> {} impl T<[i32; N]> for S {}",
+    },
+    {
+      place: "an impl's bound",
+      item: "trait T<A> {} struct S<U> { v: U } impl<U: T<[i32; N]>> S<U> {}",
+    },
+    { place: "an impl's target", item: "trait T {} impl T for [i32; N] {}" },
+  ])(
+    "rejects once a parameter as the array length in $place",
+    ({ item }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; fn f(N: usize) { ${item} } fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "array length must be a compile-time constant expression",
+        ],
+      ]);
+    },
+  );
 
   it("compiles a long chain of block consts read by a method signature in time", (): void => {
     const chain = Array.from(
@@ -1565,6 +1613,19 @@ describe("a const or static in another module", (): void => {
         path: "main.hedge",
         source: `fn main() { const C0: usize = 1; ${chain}
           struct P {} impl P { fn f(a: [i32; C24]) {} } P::f([0; 1]); }`,
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reads a block const length in a method with a generic parameter named like its type", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `fn main() { const N: usize = 2; struct P {}
+          impl P { fn f<usize>(&self, a: [i32; N], x: usize) {} }
+          P {}.f([0; 2], 1); }`,
       },
     ]);
 

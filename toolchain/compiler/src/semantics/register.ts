@@ -9,6 +9,7 @@ import {
   validateTraitBoundNames,
   resolveSignatureType,
   recordLengths,
+  refoldArrayLength,
   writtenLengths,
   foldArrayLength,
   resolveGenericParamDefaults,
@@ -318,6 +319,38 @@ export function recordHeaderLengths(
   }
 }
 
+/** Folds again, as a block is walked, the header lengths that validating the
+ * block's items does not reach. */
+export function refoldBlockHeaderLengths(
+  ctx: AnalysisContext,
+  statements: readonly Parser.Statement[],
+): void {
+  for (const statement of statements) {
+    for (const written of unvalidatedHeaderTypes(statement)) {
+      for (const length of writtenLengths(written)) {
+        refoldArrayLength(ctx, length);
+      }
+    }
+  }
+}
+
+function unvalidatedHeaderTypes(
+  item: Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait") {
+    return headerTypes(item);
+  }
+  if (item.kind !== "Impl") return [];
+  return [
+    ...implTraitArguments(item),
+    ...genericTypes(item.generics, item.whereClause),
+  ];
+}
+
+function implTraitArguments(item: Parser.ImplDecl): readonly Parser.Type[] {
+  return isSome(item.traitRef) ? item.traitRef.value.typeArguments : [];
+}
+
 function declarationDefaults(
   item: Parser.Item | Parser.Statement,
 ): readonly Parser.Type[] {
@@ -355,9 +388,6 @@ function headerTypes(
     ];
   }
   if (item.kind === "Impl") {
-    const traitArguments = isSome(item.traitRef)
-      ? item.traitRef.value.typeArguments
-      : [];
     const associatedTypes = item.items.flatMap((member) =>
       member.kind === "TypeAlias" && isSome(member.value)
         ? [member.value.value]
@@ -365,7 +395,7 @@ function headerTypes(
     );
     return [
       item.type,
-      ...traitArguments,
+      ...implTraitArguments(item),
       ...associatedTypes,
       ...genericTypes(item.generics, item.whereClause),
     ];
