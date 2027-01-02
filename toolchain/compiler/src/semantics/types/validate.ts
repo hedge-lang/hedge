@@ -177,6 +177,15 @@ export function validateGenericParamDefaults(
   }
 }
 
+/** An index is a `usize`, so a longer array could not be indexed by the type
+ * that describes its own length. Derived from `usize`'s own bounds rather
+ * than restating a literal, so the two cannot drift apart. */
+function maxArrayLength(): bigint {
+  const usizeMax = INT_BOUNDS.get("PrimitiveUsizeType")?.[1];
+  assert(usizeMax !== undefined, "usize has no declared bounds");
+  return usizeMax;
+}
+
 /**
  * Const-folds an array type's length, or an array-repeat expression's
  * count, to a resolved `number` - `none()` if it isn't a compile-time
@@ -239,11 +248,7 @@ export function foldArrayLength(
     emitError(ctx, { kind: "SemArrayLengthNegative" }, length.tokenId);
     return none();
   }
-  // An index is a `usize`, so a longer array could not be indexed by the type
-  // that describes its own length. Derived from `usize`'s own bounds rather
-  // than restating a literal, so the two cannot drift apart.
-  const usizeMax = INT_BOUNDS.get("PrimitiveUsizeType")?.[1];
-  assert(usizeMax !== undefined, "usize has no declared bounds");
+  const usizeMax = maxArrayLength();
   if (outcome.value.value > usizeMax) {
     emitError(
       ctx,
@@ -941,7 +946,8 @@ export function acceptConstFold(
  * for a genuinely broken const, at the point the problem actually is;
  * anything that transitively depends on a broken const inherits
  * `value: none()` silently (no cascade). A block's const read before its block
- * is walked is neither memoized nor reported.
+ * is walked is not reported, and is memoized only until the outermost fold
+ * ends.
  */
 export function resolveConstDecl(
   ctx: AnalysisContext,
@@ -1373,8 +1379,8 @@ export function recordLengths(
 }
 
 /** Folds again a length that was folded before its block was walked, now
- * that everything shadowing the names in it is visible. One that never folded
- * has been reported already. */
+ * that the parameters and enclosing locals that can shadow its names are
+ * bound. One that did not fold then is left to whatever validates it. */
 export function refoldArrayLength(
   ctx: AnalysisContext,
   length: Parser.Expression,
@@ -1404,6 +1410,12 @@ export function writtenLengths(
   }
 }
 
+function isUsableLength(value: Semantics.ConstValue): boolean {
+  return (
+    value.kind === "Int" && value.value >= 0n && value.value <= maxArrayLength()
+  );
+}
+
 function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
   if (length.kind === "IntLiteral") return;
   const outcome = foldConstExpression(
@@ -1411,7 +1423,9 @@ function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
     some({ kind: "unbounded" }),
     (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
-  if (outcome.kind !== "Ok" || outcome.value.kind !== "Int") {
+  // An unusable length is left for validation to report, and must not look
+  // folded to the walk that folds lengths again.
+  if (outcome.kind !== "Ok" || !isUsableLength(outcome.value)) {
     ctx.foldedLengths.delete(length);
     return;
   }

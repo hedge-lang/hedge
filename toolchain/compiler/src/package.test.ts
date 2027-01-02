@@ -1603,6 +1603,26 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it.each([
+    { kind: "a struct", declaration: "struct W<U = [i32; A]> { v: U }" },
+    { kind: "an enum", declaration: "enum E<U = [i32; A]> { B(U) }" },
+    { kind: "a trait", declaration: "trait R<U = [i32; A]> {}" },
+  ])(
+    "reports a negative block const once as the array length in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { const A: i32 = 0 - 1; ${declaration} }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "array length cannot be negative"],
+      ]);
+    },
+  );
+
   it("compiles a long chain of block consts read by a method signature in time", (): void => {
     const chain = Array.from(
       { length: 24 },
