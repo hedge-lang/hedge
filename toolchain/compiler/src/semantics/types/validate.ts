@@ -1005,7 +1005,9 @@ function foldProvisionally(
   ctx: AnalysisContext,
   decl: Parser.ConstDecl,
 ): ConstEntry {
+  pushGenericParams(ctx, []);
   const declaredType = resolveSignatureType(ctx, decl.type, decl.type.tokenId);
+  popGenericParams(ctx);
   const outcome = foldInitializer(ctx, decl, declaredType);
   if (
     outcome.kind !== "Ok" ||

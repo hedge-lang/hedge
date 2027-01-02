@@ -1542,6 +1542,19 @@ describe("a const or static in another module", (): void => {
     },
   );
 
+  it("reads a block const length in a method with a generic parameter named like its type", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `fn main() { const N: usize = 2; struct P {}
+          impl P { fn f<usize>(&self, a: [i32; N], x: usize) {} }
+          P {}.f([0; 2], 1); }`,
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
