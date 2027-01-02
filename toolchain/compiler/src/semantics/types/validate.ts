@@ -1423,12 +1423,9 @@ function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
     some({ kind: "unbounded" }),
     (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
-  // An unusable length is left for validation to report, and must not look
-  // folded to the walk that folds lengths again.
-  if (outcome.kind !== "Ok" || !isUsableLength(outcome.value)) {
-    ctx.foldedLengths.delete(length);
-    return;
-  }
+  // An unusable length is not kept, so the walk that folds lengths again does
+  // not report it a second time.
+  if (outcome.kind !== "Ok" || !isUsableLength(outcome.value)) return;
   ctx.foldedLengths.set(length, Number(outcome.value.value));
 }
 
