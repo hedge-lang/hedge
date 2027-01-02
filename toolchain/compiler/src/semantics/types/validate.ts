@@ -957,7 +957,7 @@ export function resolveConstDecl(
     decl !== undefined,
     `resolveConstDecl found no decl for \`${name}\` in its own frame`,
   );
-  const cached = ctx.constEntries.get(decl);
+  const cached = ctx.constEntries.get(decl) ?? ctx.provisionalConsts.get(decl);
   if (cached !== undefined) {
     return cached;
   }
@@ -968,14 +968,18 @@ export function resolveConstDecl(
   // The type can name the const too, as an array length.
   ctx.constResolving.add(decl);
   // An early read of a block's const cannot see what shadows the names in it,
-  // so nothing it finds is reported or kept: walking the block folds it again.
+  // so nothing it finds is reported or outlasts the outermost fold: walking the
+  // block folds it again.
   const provisional = ctx.frames[frameIndex]?.provisional === true;
   const entry = provisional
     ? foldProvisionally(ctx, decl)
     : foldDeclaredConst(ctx, name, decl);
   ctx.constResolving.delete(decl);
   ctx.frames.push(...inner);
-  if (!provisional) ctx.constEntries.set(decl, entry);
+  (provisional ? ctx.provisionalConsts : ctx.constEntries).set(decl, entry);
+  // What surrounds a provisional fold can differ between reads, so its
+  // results last only until the outermost one ends.
+  if (ctx.constResolving.size === 0) ctx.provisionalConsts.clear();
   return entry;
 }
 

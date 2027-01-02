@@ -479,6 +479,7 @@ export function analyzeModules<
     tokens,
     constResolving: new Set(),
     foldedLengths: new Map(),
+    provisionalConsts: new Map(),
     constEntries: new Map(),
     genericParamStack: [],
     genericParamBoundStack: [],

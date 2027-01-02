@@ -100,6 +100,9 @@ export interface AnalysisContext {
   /** Each written array length that is not a literal, folded in the scope it
    * was written in. */
   readonly foldedLengths: Map<Parser.Expression, number>;
+  /** Consts folded ahead of their block, for the length of one outermost
+   * fold, so that a chain of them is not folded once per reference. */
+  readonly provisionalConsts: Map<Parser.ConstDecl, ConstEntry>;
   /** Each folded const, by its declaration: a signature indexed ahead of its
    * block reads the same const through another frame, and it must be folded,
    * and reported, once. */

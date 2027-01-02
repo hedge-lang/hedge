@@ -1555,6 +1555,22 @@ describe("a const or static in another module", (): void => {
     expect(reported(result)).toEqual([]);
   });
 
+  it("compiles a long chain of block consts read by a method signature in time", (): void => {
+    const chain = Array.from(
+      { length: 24 },
+      (_, i) => `const C${i + 1}: usize = C${i} + C${i} - 1;`,
+    ).join(" ");
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `fn main() { const C0: usize = 1; ${chain}
+          struct P {} impl P { fn f(a: [i32; C24]) {} } P::f([0; 1]); }`,
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
   it("reads a sibling's const through `super::`", (): void => {
     const result = compilePackage([
       root,
