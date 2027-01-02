@@ -1,0 +1,5 @@
+static COUNT: i32 = 1;
+
+fn main() {
+    COUNT = 2;
+}

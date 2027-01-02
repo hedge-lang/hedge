@@ -7,12 +7,17 @@ import {
   validateGenericParamDefaults,
   validateSlice1Type,
   validateTraitBoundNames,
+  resolveSignatureType,
+  recordLengths,
+  refoldArrayLength,
+  writtenLengths,
+  foldArrayLength,
+  resolveGenericParamDefaults,
 } from "./types/validate.js";
 import {
   declaredAssociatedTypeNames,
   requiredAssociatedTypeNames,
   resolveBoundNames,
-  resolveGenericParamDefaults,
   resolveSlice1Type,
 } from "./types/resolve.js";
 import {
@@ -61,6 +66,7 @@ import {
   resolveImplTargetIdentity,
   resolveTraitIdentity,
   scopedTypeName,
+  constFrames,
 } from "./context.js";
 import { childExpressions } from "../parser/walk.js";
 import { type Option, isSome, none, some } from "../option.js";
@@ -269,6 +275,8 @@ function resolveTraitHeaderTypes(
   readonly supertraitArgs: ReadonlyMap<string, readonly Semantics.Type[]>;
 } {
   const decl = buildTraitDecl(item);
+  const depth = ctx.frames.length;
+  ctx.frames.push(...constFrames(ctx, scope));
   pushGenericParams(ctx, item.generics, item.whereClause);
   // A default naming `Self` (`trait Add<Rhs = Self>`) needs this trait's
   // own abstract Self pushed to resolve to the symbolic `NamedType{Self}`
@@ -284,7 +292,142 @@ function resolveTraitHeaderTypes(
   popSelfContext(ctx);
   const supertraitArgs = resolveSupertraitArgs(ctx, item, scope);
   popGenericParams(ctx);
+  ctx.frames.splice(depth);
   return { genericParamDefaults, supertraitArgs };
+}
+
+/** Folds the array lengths written in every item's header, before anything
+ * resolves one: a bound or an impl's target is resolved again later, from
+ * scopes that cannot see what its length names. */
+export function recordHeaderLengths(
+  ctx: AnalysisContext,
+  allItems: readonly DepthedItem[],
+): void {
+  for (const { item, scope } of allItems) {
+    const depth = ctx.frames.length;
+    ctx.frames.push(...constFrames(ctx, scope));
+    for (const written of headerTypes(item)) recordLengths(ctx, written);
+    // No later step validates a type declaration's defaults, so a length
+    // that does not fold is reported here. A function's are validated with
+    // its signature.
+    for (const written of declarationDefaults(item)) {
+      for (const length of writtenLengths(written)) {
+        foldArrayLength(ctx, length);
+      }
+    }
+    ctx.frames.splice(depth);
+  }
+}
+
+/** Folds again, as a block is walked, the header lengths that validating the
+ * block's items does not reach. */
+export function refoldBlockHeaderLengths(
+  ctx: AnalysisContext,
+  statements: readonly Parser.Statement[],
+): void {
+  for (const statement of statements) {
+    for (const written of unvalidatedHeaderTypes(statement)) {
+      for (const length of writtenLengths(written)) {
+        refoldArrayLength(ctx, length);
+      }
+    }
+  }
+}
+
+function unvalidatedHeaderTypes(
+  item: Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait") {
+    return headerTypes(item);
+  }
+  if (item.kind !== "Impl") return [];
+  return [
+    ...implTraitArguments(item),
+    ...genericTypes(item.generics, item.whereClause),
+  ];
+}
+
+function implTraitArguments(item: Parser.ImplDecl): readonly Parser.Type[] {
+  return isSome(item.traitRef) ? item.traitRef.value.typeArguments : [];
+}
+
+function declarationDefaults(
+  item: Parser.Item | Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind !== "Struct" && item.kind !== "Enum" && item.kind !== "Trait") {
+    return [];
+  }
+  return item.generics.flatMap((param) =>
+    param.kind === "TypeParam" && isSome(param.default)
+      ? [param.default.value]
+      : [],
+  );
+}
+
+/** Every type written in `item`'s header, outside a signature's own
+ * parameters and return type. */
+function headerTypes(
+  item: Parser.Item | Parser.Statement,
+): readonly Parser.Type[] {
+  if (item.kind === "Struct" || item.kind === "Enum") {
+    return genericTypes(item.generics, item.whereClause);
+  }
+  if (item.kind === "Function") {
+    const { generics, whereClause } = item.signature;
+    return genericTypes(generics, whereClause);
+  }
+  if (item.kind === "Trait") {
+    return [
+      ...genericTypes(item.generics, item.whereClause),
+      ...boundArguments(item.supertraits),
+      ...item.items.flatMap((member) =>
+        member.kind === "FunctionSignature"
+          ? genericTypes(member.generics, member.whereClause)
+          : [],
+      ),
+    ];
+  }
+  if (item.kind === "Impl") {
+    const associatedTypes = item.items.flatMap((member) =>
+      member.kind === "TypeAlias" && isSome(member.value)
+        ? [member.value.value]
+        : [],
+    );
+    return [
+      item.type,
+      ...implTraitArguments(item),
+      ...associatedTypes,
+      ...genericTypes(item.generics, item.whereClause),
+    ];
+  }
+  return [];
+}
+
+function genericTypes(
+  generics: readonly Parser.GenericParam[],
+  whereClause: Option<Parser.WhereClause>,
+): readonly Parser.Type[] {
+  const declared = generics.flatMap((param) => {
+    if (param.kind !== "TypeParam") return [];
+    const written = boundArguments(param.bounds);
+    return isSome(param.default) ? [...written, param.default.value] : written;
+  });
+  const predicates = isSome(whereClause) ? whereClause.value.predicates : [];
+  return [
+    ...declared,
+    ...predicates.flatMap((predicate) => [
+      predicate.type,
+      ...boundArguments(predicate.bounds),
+    ]),
+  ];
+}
+
+function boundArguments(
+  bounds: readonly Parser.TraitBound[],
+): readonly Parser.Type[] {
+  return bounds.flatMap((bound) =>
+    bound.kind === "PathTraitBound" ? bound.typeArguments : [],
+  );
 }
 
 /** Re-resolves every trait's cached types once the struct and enum bodies
@@ -390,6 +533,8 @@ function resolveTraitMethodsQuiet(
 ): readonly Semantics.TraitMethod[] {
   const resolveTraitName = (name: string): string =>
     resolveTraitIdentity(name, scope);
+  const depth = ctx.frames.length;
+  ctx.frames.push(...constFrames(ctx, scope));
   pushSelfContext(ctx, {
     kind: "Trait",
     traitName: traitId,
@@ -405,7 +550,7 @@ function resolveTraitMethodsQuiet(
             item.whereClause,
             decl,
             false,
-            resolveSlice1Type,
+            resolveSignatureType,
             resolveTraitName,
           ),
         ];
@@ -418,7 +563,7 @@ function resolveTraitMethodsQuiet(
             item.whereClause,
             decl.signature,
             true,
-            resolveSlice1Type,
+            resolveSignatureType,
             resolveTraitName,
           ),
         ];
@@ -427,6 +572,7 @@ function resolveTraitMethodsQuiet(
     },
   );
   popSelfContext(ctx);
+  ctx.frames.splice(depth);
   return methods;
 }
 
@@ -947,52 +1093,40 @@ export function registerImpls(
   checkSupertraitCompleteness(ctx, concreteImpls);
 }
 
-/**
- * Registers every `Const`/`Static` declared directly in `items` into the
- * *current* (innermost) const/static scope frame - called once per scope,
- * right after that scope's frame is pushed (top-level `analyze()` for frame
- * 0, `analyzeBlock` for every nested one) and before any sequential
- * statement analysis, so forward/chained references within the same scope
- * resolve regardless of textual order. A name already registered in this
- * same frame is a redefinition diagnostic; a name only present in an outer
- * frame is shadowing, which is allowed.
- */
-export function registerConstsAndStatics(
+/** Declares the consts of `items`, folding none. A type or signature may name
+ * one as an array length, so a module declares them before either is read. */
+export function registerConsts(
   ctx: AnalysisContext,
   items: readonly Parser.Item[],
 ): void {
-  const frame = currentFrame(ctx);
-  const constFrame = frame.constDecls;
-  // Pre-scanned up front, independent of registration order: a static gets
-  // `bind()`-registered into `currentScope` as this loop runs (below), so a
-  // same-frame const/static name collision would otherwise be order-
-  // dependent - caught (mislabeled "collides with an existing function
-  // name") only when the static happens to be processed first, missed
-  // entirely when the const comes first. Checking against this frame's full
-  // const-name set, decided before either kind is registered, reports
-  // exactly one correctly-labeled diagnostic regardless of file order.
-  const constNamesInFrame = new Set(
-    items.filter((item) => item.kind === "Const").map((item) => item.name.text),
-  );
-
   // A block-local function is only bound into scope as the statement walk
   // reaches it, after this registration, so `currentScope` cannot be what
   // detects a same-block function name.
   const functionNamesInFrame = new Set(items.flatMap(declaredFunctionName));
-
   for (const item of items) {
-    if (item.kind === "Const") {
-      registerConst(ctx, functionNamesInFrame, item);
-    } else if (item.kind === "Static") {
-      registerStatic(ctx, constNamesInFrame, item);
-    }
+    if (item.kind === "Const") registerConst(ctx, functionNamesInFrame, item);
   }
-  // Eagerly resolve every const in this frame, not just referenced ones - an
-  // unused const can still be malformed (cycle, non-foldable initializer,
-  // undeclared reference), and this also guarantees every forward/chained
-  // reference within the frame is resolvable before the sequential
-  // statement walk needs it.
-  for (const name of constFrame.keys()) {
+}
+
+/** Declares the statics of `items`, whose types must be readable. */
+export function registerStatics(
+  ctx: AnalysisContext,
+  items: readonly Parser.Item[],
+): void {
+  // A const and static of one name are reported at the static, in either order.
+  const constNamesInFrame = new Set(
+    items.filter((item) => item.kind === "Const").map((item) => item.name.text),
+  );
+  for (const item of items) {
+    if (item.kind === "Static") registerStatic(ctx, constNamesInFrame, item);
+  }
+}
+
+/** Resolves every const of the innermost frame, not just referenced ones: an
+ * unused const can still be malformed (cycle, non-foldable initializer,
+ * undeclared reference). */
+export function resolveFrameConsts(ctx: AnalysisContext): void {
+  for (const name of currentFrame(ctx).constDecls.keys()) {
     resolveConstDecl(ctx, name);
   }
 }
@@ -1015,7 +1149,6 @@ function registerConst(
 ): void {
   const frame = currentFrame(ctx);
   const constFrame = frame.constDecls;
-  const staticFrame = frame.staticTypes;
   const currentScope = frame.vars;
 
   if (constFrame.has(item.name.text)) {
@@ -1029,23 +1162,16 @@ function registerConst(
       item.name.tokenId,
     );
   } else {
-    // A same-frame static collision is reported once, from the static
-    // branch below (via `constNamesInFrame`) - skip the function check
-    // here for a name that's actually a static, so a static processed
-    // earlier in this same loop (and thus already `bind()`-ed into
-    // `currentScope`) doesn't produce a second, mislabeled diagnostic.
+    // A reference to this name would be ambiguous: `analyzeExpression` always
+    // tries `analyzeConstReference` first (see its "PathExpression" case), so
+    // `X()` against a same-named function would inline the const and try to
+    // call its literal value instead of calling the function. Still registers
+    // below so the const is still usable under its own name; the diagnostic
+    // already blocks codegen.
     if (
-      !staticFrame.has(item.name.text) &&
-      (currentScope.has(item.name.text) ||
-        functionNamesInFrame.has(item.name.text))
+      currentScope.has(item.name.text) ||
+      functionNamesInFrame.has(item.name.text)
     ) {
-      // A reference to this name would be ambiguous: `analyzeExpression`
-      // always tries `analyzeConstReference` first (see its
-      // "PathExpression" case), so `X()` against a same-named function
-      // would inline the const and try to call its literal value
-      // instead of calling the function - a real miscompile, not just
-      // shadowing. Still registers below so the const is still usable
-      // under its own name; the diagnostic already blocks codegen.
       emitError(
         ctx,
         { kind: "SemConstCollidesWithFunction", name: item.name.text },

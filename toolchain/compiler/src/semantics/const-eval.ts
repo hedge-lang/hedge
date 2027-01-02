@@ -9,6 +9,7 @@
  * be referenced by an earlier one (forward references are allowed).
  */
 
+import type { DiagnosticKind } from "../diagnostics/index.js";
 import { assertNever } from "../assert.js";
 import { isSome, type Option } from "../option.js";
 import type * as Parser from "../parser/ast.js";
@@ -91,6 +92,11 @@ export type ConstFoldOutcome =
       readonly tokenId: number;
       readonly name: string;
     }
+  | {
+      readonly kind: "UnreachedPath";
+      readonly tokenId: number;
+      readonly reason: DiagnosticKind;
+    }
   | { readonly kind: "DivideByZero"; readonly tokenId: number }
   /**
    * A `<<`/`>>` shift amount outside `[0, 64)` - negative is meaningless
@@ -106,12 +112,12 @@ export type ConstFoldOutcome =
   | { readonly kind: "AlreadyDiagnosed"; readonly tokenId: number };
 
 /**
- * Resolves a bare-identifier reference inside a const-folded expression.
+ * Resolves a name or path inside a const-folded expression.
  * Supplied by the caller (`types/validate.ts`) since only it knows the set of
  * declared consts/statics and can do cycle-safe recursive resolution.
  */
 export type ConstRefResolver = (
-  name: string,
+  path: Parser.Path,
   tokenId: number,
 ) => ConstFoldOutcome;
 
@@ -445,16 +451,8 @@ export function foldConstExpression(
       return { kind: "Ok", value: { kind: "Char", value: expr.value } };
     case "StringLiteral":
       return { kind: "Ok", value: { kind: "Str", value: expr.value } };
-    case "PathExpression": {
-      if (expr.path.absolute || expr.path.segments.length !== 1) {
-        return { kind: "NotFoldable", tokenId: expr.tokenId };
-      }
-      const name = expr.path.segments[0];
-      if (name === undefined) {
-        return { kind: "NotFoldable", tokenId: expr.tokenId };
-      }
-      return resolveRef(name, expr.tokenId);
-    }
+    case "PathExpression":
+      return resolveRef(expr.path, expr.tokenId);
     case "UnaryExpression": {
       const operand = foldConstExpression(expr.operand, width, resolveRef);
       if (operand.kind !== "Ok") {

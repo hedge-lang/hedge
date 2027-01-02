@@ -1,3 +1,4 @@
+import { findModuleItem, modulePathFailure } from "../module-paths.js";
 import { mentionsErrorType } from "../type-equality.js";
 import {
   bareGenericArrayElementName,
@@ -7,7 +8,6 @@ import {
   resolveAbstractProjection,
   resolveBoundNames,
   resolveDeclaredGenericParam,
-  resolveGenericParamDefaults,
   resolveSlice1Type,
   toMethodReceiver,
 } from "./resolve.js";
@@ -25,6 +25,7 @@ import type {
   ConstEntry,
   SelfArgMethod,
   SelfContext,
+  ScopeFrame,
 } from "../model.js";
 import { INT_BOUNDS, constValueToLiteralExpression } from "../literals.js";
 import {
@@ -43,6 +44,7 @@ import {
   pushGenericParams,
   resolve,
   withinFunction,
+  withinModule,
 } from "../context.js";
 import {
   type ConstFoldOutcome,
@@ -175,6 +177,15 @@ export function validateGenericParamDefaults(
   }
 }
 
+/** An index is a `usize`, so a longer array could not be indexed by the type
+ * that describes its own length. Derived from `usize`'s own bounds rather
+ * than restating a literal, so the two cannot drift apart. */
+function maxArrayLength(): bigint {
+  const usizeMax = INT_BOUNDS.get("PrimitiveUsizeType")?.[1];
+  assert(usizeMax !== undefined, "usize has no declared bounds");
+  return usizeMax;
+}
+
 /**
  * Const-folds an array type's length, or an array-repeat expression's
  * count, to a resolved `number` - `none()` if it isn't a compile-time
@@ -197,11 +208,14 @@ export function foldArrayLength(
   const outcome = foldConstExpression(
     length,
     some({ kind: "unbounded" }),
-    (name, tokenId) => resolveConstRef(ctx, name, tokenId),
+    (path, tokenId) => resolveConstRef(ctx, path, tokenId),
   );
   switch (outcome.kind) {
     case "NotFoldable":
       emitError(ctx, { kind: "SemArrayLengthNotConstExpr" }, outcome.tokenId);
+      return none();
+    case "UnreachedPath":
+      emitError(ctx, outcome.reason, outcome.tokenId);
       return none();
     case "Undeclared":
       emitError(
@@ -234,11 +248,7 @@ export function foldArrayLength(
     emitError(ctx, { kind: "SemArrayLengthNegative" }, length.tokenId);
     return none();
   }
-  // An index is a `usize`, so a longer array could not be indexed by the type
-  // that describes its own length. Derived from `usize`'s own bounds rather
-  // than restating a literal, so the two cannot drift apart.
-  const usizeMax = INT_BOUNDS.get("PrimitiveUsizeType")?.[1];
-  assert(usizeMax !== undefined, "usize has no declared bounds");
+  const usizeMax = maxArrayLength();
   if (outcome.value.value > usizeMax) {
     emitError(
       ctx,
@@ -772,20 +782,33 @@ export function resolveStaticType(
   return type;
 }
 
+/** A module's statics are bound after the consts a type may need, so one not
+ * bound yet is found among the module's items. */
+function namesStatic(ctx: AnalysisContext, name: string): boolean {
+  if (findStaticFrameIndex(ctx, name) >= 0) return true;
+  const item = ctx.modules.get(ctx.modulePath.join("::"))?.items.get(name);
+  return item?.kind === "Static";
+}
+
 /**
- * Resolves a bare-identifier reference inside a const-folded expression to
- * another const's value, a "references a static" rejection, or "undeclared"
- * - cycle-safe via `ctx.constResolving`. Shared by `resolveConstDecl`'s own
- * initializer fold and, later, array-length const-folding for `[T; N]`.
+ * Resolves a reference inside a const-folded expression, by name or by module
+ * path, to another const's value, a "references a static" rejection, or
+ * "undeclared" - cycle-safe via `ctx.constResolving`. Shared by
+ * `resolveConstDecl`'s own initializer fold and array-length const-folding for
+ * `[T; N]`.
  */
 export function resolveConstRef(
   ctx: AnalysisContext,
-  name: string,
+  { absolute, segments }: Parser.Path,
   tokenId: number,
 ): ConstFoldOutcome {
-  if (ctx.constResolving.has(name)) {
-    emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
-    return { kind: "AlreadyDiagnosed", tokenId };
+  const [name] = segments;
+  if (absolute || name === undefined) return { kind: "NotFoldable", tokenId };
+  if (segments.length > 1) return resolveModuleConstRef(ctx, segments, tokenId);
+  const frame = ctx.frames[findConstFrameIndex(ctx, name)];
+  const decl = frame?.constDecls.get(name);
+  if (decl !== undefined && ctx.constResolving.has(decl)) {
+    return rejectConstCycle(ctx, { name, tokenId, frame });
   }
   const scopeFrameIndex = scopeFrameIndexOf(ctx, name);
   if (resolvesToConst(ctx, name)) {
@@ -800,10 +823,57 @@ export function resolveConstRef(
     // expression.
     return { kind: "NotFoldable", tokenId };
   }
-  if (findStaticFrameIndex(ctx, name) >= 0) {
+  if (namesStatic(ctx, name)) {
     return { kind: "NotFoldable", tokenId };
   }
   return { kind: "Undeclared", tokenId, name };
+}
+
+/** A reference to a const still being folded. One of a block not walked yet
+ * is left to that walk to report, as `resolveConstDecl` leaves the rest. */
+function rejectConstCycle(
+  ctx: AnalysisContext,
+  reference: {
+    readonly name: string;
+    readonly tokenId: number;
+    readonly frame: ScopeFrame | undefined;
+  },
+): ConstFoldOutcome {
+  const { name, tokenId, frame } = reference;
+  if (frame?.provisional !== true) {
+    emitError(ctx, { kind: "SemConstDefinedInTermsOfItself", name }, tokenId);
+  }
+  return { kind: "AlreadyDiagnosed", tokenId };
+}
+
+/** A const of the module a path reaches. A cycle is reported here, at the
+ * reference that closes it, and anything else about the const in its own
+ * module. */
+function resolveModuleConstRef(
+  ctx: AnalysisContext,
+  segments: readonly string[],
+  tokenId: number,
+): ConstFoldOutcome {
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target)) {
+    const failure = modulePathFailure(ctx, segments);
+    if (!isSome(failure)) return { kind: "NotFoldable", tokenId };
+    return { kind: "UnreachedPath", tokenId, reason: failure.value };
+  }
+  if (target.value.item.kind !== "Const") {
+    return { kind: "NotFoldable", tokenId };
+  }
+  const { module, name } = target.value;
+  const decl = module.scope.frame.constDecls.get(name);
+  if (decl !== undefined && ctx.constResolving.has(decl)) {
+    return rejectConstCycle(ctx, { name, tokenId, frame: module.scope.frame });
+  }
+  const entry = withinModule(ctx, module.scope, () =>
+    resolveConstDecl(ctx, name),
+  );
+  return isSome(entry.value)
+    ? { kind: "Ok", value: entry.value.value }
+    : { kind: "AlreadyDiagnosed", tokenId };
 }
 
 /** The value a const's initializer folded to, reporting why when there is
@@ -845,6 +915,9 @@ export function acceptConstFold(
     case "InvalidShift":
       emitError(ctx, { kind: "SemConstShiftOutOfRange" }, outcome.tokenId);
       break;
+    case "UnreachedPath":
+      emitError(ctx, outcome.reason, outcome.tokenId);
+      break;
     case "Undeclared":
       emitError(
         ctx,
@@ -872,7 +945,9 @@ export function acceptConstFold(
  * `ctx.constResolving` guarding against cycles. Emits exactly one diagnostic
  * for a genuinely broken const, at the point the problem actually is;
  * anything that transitively depends on a broken const inherits
- * `value: none()` silently (no cascade).
+ * `value: none()` silently (no cascade). A block's const read before its block
+ * is walked is not reported, and is memoized only until the outermost fold
+ * ends.
  */
 export function resolveConstDecl(
   ctx: AnalysisContext,
@@ -883,45 +958,86 @@ export function resolveConstDecl(
     frameIndex >= 0,
     `resolveConstDecl called for undeclared const \`${name}\``,
   );
-  const valueFrame = ctx.frames[frameIndex]?.constValues;
-  assert(valueFrame !== undefined, "const value scope frame missing");
-
-  const cached = valueFrame.get(name);
-  if (cached !== undefined) {
-    return cached;
-  }
   const decl = ctx.frames[frameIndex]?.constDecls.get(name);
   assert(
     decl !== undefined,
     `resolveConstDecl found no decl for \`${name}\` in its own frame`,
   );
+  const cached = ctx.constEntries.get(decl) ?? ctx.provisionalConsts.get(decl);
+  if (cached !== undefined) {
+    return cached;
+  }
 
+  // A const first read from further in is still built from what is visible
+  // where it is declared.
+  const inner = ctx.frames.splice(frameIndex + 1);
+  // The type can name the const too, as an array length.
+  ctx.constResolving.add(decl);
+  // An early read of a block's const cannot see what shadows the names in it,
+  // so nothing it finds is reported or outlasts the outermost fold: walking the
+  // block folds it again.
+  const provisional = ctx.frames[frameIndex]?.provisional === true;
+  const entry = provisional
+    ? foldProvisionally(ctx, decl)
+    : foldDeclaredConst(ctx, name, decl);
+  ctx.constResolving.delete(decl);
+  ctx.frames.push(...inner);
+  (provisional ? ctx.provisionalConsts : ctx.constEntries).set(decl, entry);
+  // What surrounds a provisional fold can differ between reads, so its
+  // results last only until the outermost one ends.
+  if (ctx.constResolving.size === 0) ctx.provisionalConsts.clear();
+  return entry;
+}
+
+function foldDeclaredConst(
+  ctx: AnalysisContext,
+  name: string,
+  decl: Parser.ConstDecl,
+): ConstEntry {
   // A local const is its own item, not a closure - it doesn't inherit an
   // enclosing function's generics any more than a nested fn/struct/enum
   // does (see genericParamStack's own doc comment).
   pushGenericParams(ctx, []);
   const declaredType = validateSlice1Type(ctx, decl.type, decl.type.tokenId);
   popGenericParams(ctx);
-  const width = foldWidthOf(declaredType);
-  ctx.constResolving.add(name);
-  const outcome = foldConstExpression(
-    decl.value,
-    width,
-    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
-  );
-  ctx.constResolving.delete(name);
-
   const value = acceptConstFold(
     ctx,
     name,
     declaredType,
-    outcome,
+    foldInitializer(ctx, decl, declaredType),
     decl.value.tokenId,
   );
+  return { declaredType, value };
+}
 
-  const entry: ConstEntry = { declaredType, value };
-  valueFrame.set(name, entry);
-  return entry;
+/** `foldDeclaredConst` without a word about what is wrong. */
+function foldProvisionally(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+): ConstEntry {
+  pushGenericParams(ctx, []);
+  const declaredType = resolveSignatureType(ctx, decl.type, decl.type.tokenId);
+  popGenericParams(ctx);
+  const outcome = foldInitializer(ctx, decl, declaredType);
+  if (
+    outcome.kind !== "Ok" ||
+    !valueMatchesDeclaredType(outcome.value, declaredType)
+  ) {
+    return { declaredType, value: none() };
+  }
+  return { declaredType, value: some(outcome.value) };
+}
+
+function foldInitializer(
+  ctx: AnalysisContext,
+  decl: Parser.ConstDecl,
+  declaredType: Semantics.Type,
+): ConstFoldOutcome {
+  return foldConstExpression(
+    decl.value,
+    foldWidthOf(declaredType),
+    (path, refTokenId) => resolveConstRef(ctx, path, refTokenId),
+  );
 }
 
 /**
@@ -935,29 +1051,18 @@ export function resolvesToConst(ctx: AnalysisContext, name: string): boolean {
 }
 
 /**
- * If `path` is a single-segment reference to a declared const, resolves and
- * inlines it - `none()` for anything else (a static, a function, an
- * undeclared name, a multi-segment path), so the caller falls back to
- * ordinary `analyzePath` scope resolution.
+ * If `path` names a declared const, by its own name or by a module path,
+ * resolves and inlines it - `none()` for anything else (a static, a function,
+ * an undeclared name), so the caller falls back to ordinary `analyzePath`
+ * scope resolution.
  */
 export function analyzeConstReference(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
 ): Option<Semantics.Expression> {
-  if (path.path.absolute || path.path.segments.length !== 1) {
-    return none();
-  }
-  const name = path.path.segments[0];
-  if (name === undefined) {
-    return none();
-  }
-  if (!resolvesToConst(ctx, name)) {
-    // Not a const, or a let/param/function in the same or a closer frame
-    // shadows it - fall back to ordinary scope resolution instead of
-    // inlining the const's value.
-    return none();
-  }
-  const entry = resolveConstDecl(ctx, name);
+  const found = findConst(ctx, path.path);
+  if (!isSome(found)) return none();
+  const entry = found.value;
   return isSome(entry.value)
     ? some(
         constValueToLiteralExpression(
@@ -967,6 +1072,26 @@ export function analyzeConstReference(
         ),
       )
     : some({ ...path, type: ALREADY_REPORTED });
+}
+
+/** The resolved const `path` names, if it names one. */
+function findConst(
+  ctx: AnalysisContext,
+  { absolute, segments }: Parser.Path,
+): Option<ConstEntry> {
+  const [name] = segments;
+  if (absolute || name === undefined) return none();
+  if (segments.length === 1) {
+    // A let, param or function in the same or a closer frame shadows a const.
+    if (!resolvesToConst(ctx, name)) return none();
+    return some(resolveConstDecl(ctx, name));
+  }
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target) || target.value.item.kind !== "Const") return none();
+  const { module, name: constName } = target.value;
+  return some(
+    withinModule(ctx, module.scope, () => resolveConstDecl(ctx, constName)),
+  );
 }
 
 /**
@@ -1003,24 +1128,15 @@ export function analyzeStaticReference(
   ctx: AnalysisContext,
   path: Parser.PathExpression,
 ): Option<Semantics.Expression> {
-  if (path.path.absolute || path.path.segments.length !== 1) {
-    return none();
-  }
-  const name = path.path.segments[0];
-  if (name === undefined || !resolvedNameIsStatic(ctx, name)) {
-    return none();
-  }
-  const resolved = resolve(ctx, name);
-  if (!isSome(resolved)) {
-    return none();
-  }
-  const type = resolved.value.type;
+  const found = findStatic(ctx, path);
+  if (!isSome(found)) return none();
+  const { name, type } = found.value;
   ctx.facts.staticReads.add(path.tokenId);
   const callee: Semantics.PathExpression = {
     kind: "PathExpression",
     tokenId: path.tokenId,
-    path: path.path,
-    type,
+    path: { absolute: false, segments: [name] },
+    type: accessorType(type),
   };
   return some({
     kind: "CallExpression",
@@ -1029,6 +1145,48 @@ export function analyzeStaticReference(
     arguments: [],
     type,
   });
+}
+
+/** The accessor's own type. Giving the callee the static's type would have a
+ * struct-typed one lowered as a tuple struct constructor. */
+function accessorType(returnType: Semantics.Type): Semantics.FunctionType {
+  return {
+    kind: "FunctionType",
+    params: [],
+    returnType,
+    paramsArePlaceholder: false,
+    genericParams: [],
+    genericParamBounds: new Map(),
+    genericParamDefaults: new Map(),
+    monomorphizeDeclTokenId: none(),
+  };
+}
+
+interface StaticTarget {
+  readonly name: string;
+  readonly type: Semantics.Type;
+}
+
+/** The static `path` names, by its own name or by a module path, if any. */
+function findStatic(
+  ctx: AnalysisContext,
+  { tokenId, path: { absolute, segments } }: Parser.PathExpression,
+): Option<StaticTarget> {
+  const [name] = segments;
+  if (absolute || name === undefined) return none();
+  if (segments.length === 1) {
+    if (!resolvedNameIsStatic(ctx, name)) return none();
+    const resolved = resolve(ctx, name);
+    if (!isSome(resolved)) return none();
+    return some({ name, type: resolved.value.type });
+  }
+  const target = findModuleItem(ctx, segments);
+  if (!isSome(target) || target.value.item.kind !== "Static") return none();
+  const { module, name: staticName } = target.value;
+  const type = module.scope.frame.staticTypes.get(staticName);
+  if (type === undefined) return none();
+  ctx.facts.moduleUses.set(tokenId, staticName);
+  return some({ name: staticName, type });
 }
 
 /** Extracts an `impl`'s trait/target identity from the parse tree, without
@@ -1175,6 +1333,102 @@ export function resolveTraitMethodSignature(
   };
 }
 
+/** Resolves each declared generic parameter's own default type, called with
+ * `generics`' own scope already pushed (mirrors `genericParamBoundNames` +
+ * `resolveBoundNames`'s split) so a default naming an earlier sibling
+ * parameter (`<T, U = T>`) resolves through the ordinary
+ * `isDeclaredGenericParam` path to that parameter's own `NamedType`
+ * reference, left for the call site to substitute against its own bindings. */
+export function resolveGenericParamDefaults(
+  ctx: AnalysisContext,
+  generics: readonly Parser.GenericParam[],
+): ReadonlyMap<string, Semantics.Type> {
+  const defaults = new Map<string, Semantics.Type>();
+  for (const param of generics) {
+    if (param.kind !== "TypeParam" || !isSome(param.default)) continue;
+    defaults.set(
+      param.name.text,
+      resolveSignatureType(
+        ctx,
+        param.default.value,
+        param.default.value.tokenId,
+      ),
+    );
+  }
+  return defaults;
+}
+
+/** The type a signature or generic default is registered with. */
+export function resolveSignatureType(
+  ctx: AnalysisContext,
+  written: Parser.Type,
+  fallbackTokenId: number,
+): Semantics.Type {
+  recordLengths(ctx, written);
+  return resolveSlice1Type(ctx, written, fallbackTokenId);
+}
+
+/** Folds each array length in `written` that is not a literal, for
+ * `resolveSlice1Type` to read. A length that does not fold is reported where
+ * the type is validated. */
+export function recordLengths(
+  ctx: AnalysisContext,
+  written: Parser.Type,
+): void {
+  for (const length of writtenLengths(written)) recordLength(ctx, length);
+}
+
+/** Folds again a length that was folded before its block was walked, now
+ * that the parameters and enclosing locals that can shadow its names are
+ * bound. One that did not fold then is left to whatever validates it. */
+export function refoldArrayLength(
+  ctx: AnalysisContext,
+  length: Parser.Expression,
+): void {
+  if (!ctx.foldedLengths.delete(length)) return;
+  const folded = foldArrayLength(ctx, length);
+  if (isSome(folded)) ctx.foldedLengths.set(length, folded.value);
+}
+
+/** Every array length written in `type`, at any depth. */
+export function writtenLengths(
+  type: Parser.Type,
+): readonly Parser.Expression[] {
+  switch (type.kind) {
+    case "ArrayType":
+      return [...writtenLengths(type.elementType), type.length];
+    case "NamedType":
+      return type.typeArguments.flatMap(writtenLengths);
+    case "ReferenceType":
+      return writtenLengths(type.referent);
+    case "DynType":
+      return type.bound.typeArguments.flatMap(writtenLengths);
+    case "UnitType":
+      return [];
+    default:
+      return assertNever(type, `Unexpected type: ${JSON.stringify(type)}`);
+  }
+}
+
+function isUsableLength(value: Semantics.ConstValue): boolean {
+  return (
+    value.kind === "Int" && value.value >= 0n && value.value <= maxArrayLength()
+  );
+}
+
+function recordLength(ctx: AnalysisContext, length: Parser.Expression): void {
+  if (length.kind === "IntLiteral") return;
+  const outcome = foldConstExpression(
+    length,
+    some({ kind: "unbounded" }),
+    (path, tokenId) => resolveConstRef(ctx, path, tokenId),
+  );
+  // An unusable length is not kept, so the walk that folds lengths again does
+  // not report it a second time.
+  if (outcome.kind !== "Ok" || !isUsableLength(outcome.value)) return;
+  ctx.foldedLengths.set(length, Number(outcome.value.value));
+}
+
 export function fnSignatureType(
   ctx: AnalysisContext,
   signature: Parser.FunctionSignature,
@@ -1193,10 +1447,10 @@ function resolveFnSignatureType(
   validateGenericParamDefaults(ctx, signature.generics);
   const filled = fillSignatureLifetimes(signature.receiver, {
     params: signature.params.map((p) =>
-      resolveSlice1Type(ctx, p.type, p.type.tokenId),
+      resolveSignatureType(ctx, p.type, p.type.tokenId),
     ),
     returnType: mapSome(signature.returnType, (returnType) =>
-      resolveSlice1Type(ctx, returnType, returnType.tokenId),
+      resolveSignatureType(ctx, returnType, returnType.tokenId),
     ),
   });
   const type: Semantics.FunctionType = {

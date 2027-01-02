@@ -1,4 +1,5 @@
 import { resolvedNameIsStatic, resolvesToConst } from "./types/validate.js";
+import { findModuleItem } from "./module-paths.js";
 import type { AnalysisContext } from "./model.js";
 import { emitError, getType, resolve, currentFrame } from "./context.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -11,7 +12,8 @@ import type * as Semantics from "./ast.js";
  * A borrow's operand is a legal place when it is a projection chain - any
  * combination of `FieldAccessExpression`/`IndexExpression`/
  * `DereferenceExpression` - grounded at its root in a bare local binding or
- * parameter name (a single-segment, non-absolute `PathExpression`). This
+ * parameter name (a single-segment, non-absolute `PathExpression`), or in a
+ * const or static reached by a module path. This
  * widens the original bare-local-only restriction on a borrow's operand;
  * `resolveBorrowBases` in `ownership/borrowck.ts` and the place model in
  * `ownership/place.ts` widen in lockstep to resolve the same root to a `BindingId` and walk the same
@@ -21,16 +23,22 @@ import type * as Semantics from "./ast.js";
  * existed to prevent.
  */
 // eslint-disable-next-line complexity -- Routing function over the full Expression union
-export function isBorrowablePlace(expr: Parser.Expression): boolean {
+function isBorrowablePlace(
+  ctx: AnalysisContext,
+  expr: Parser.Expression,
+): boolean {
   switch (expr.kind) {
     case "PathExpression":
-      return expr.path.segments.length === 1 && !expr.path.absolute;
+      return (
+        bareName(expr.path) !== undefined ||
+        isSome(constOrStaticRoot(ctx, expr))
+      );
     case "FieldAccessExpression":
-      return isBorrowablePlace(expr.object);
+      return isBorrowablePlace(ctx, expr.object);
     case "IndexExpression":
-      return isBorrowablePlace(expr.object);
+      return isBorrowablePlace(ctx, expr.object);
     case "DereferenceExpression":
-      return isBorrowablePlace(expr.operand);
+      return isBorrowablePlace(ctx, expr.operand);
     case "StringLiteral":
     case "IntLiteral":
     case "FloatLiteral":
@@ -90,28 +98,74 @@ export function checkMutBorrowRootIsNotItem(
   operand: Parser.Expression,
   tokenId: number,
 ): void {
-  const name = parserProjectionRootName(operand);
-  if (name === undefined) return;
-  if (!resolvesToConst(ctx, name) && !resolvedNameIsStatic(ctx, name)) return;
+  const item = constOrStaticRoot(ctx, operand);
+  if (!isSome(item)) return;
   emitError(
     ctx,
-    { kind: "OwnBorrowMutNotDeclaredMut", baseName: name },
+    { kind: "OwnBorrowMutNotDeclaredMut", baseName: item.value },
     tokenId,
   );
 }
 
-function parserProjectionRootName(expr: Parser.Expression): string | undefined {
+function parserProjectionRoot(
+  expr: Parser.Expression,
+): Parser.Path | undefined {
   switch (expr.kind) {
     case "PathExpression":
-      return expr.path.segments.length === 1 && !expr.path.absolute
-        ? expr.path.segments[0]
-        : undefined;
+      return expr.path;
     case "FieldAccessExpression":
     case "IndexExpression":
-      return parserProjectionRootName(expr.object);
+      return parserProjectionRoot(expr.object);
     default:
       return undefined;
   }
+}
+
+function bareName(path: Parser.Path | undefined): string | undefined {
+  if (path === undefined || path.absolute || path.segments.length !== 1) {
+    return undefined;
+  }
+  return path.segments[0];
+}
+
+/** The const or static `expr` is a place in, as written: by name or by module
+ * path. */
+function constOrStaticRoot(
+  ctx: AnalysisContext,
+  expr: Parser.Expression,
+): Option<string> {
+  const path = parserProjectionRoot(expr);
+  if (path === undefined) return none();
+  const written = path.segments.join("::");
+  const name = bareName(path);
+  if (name !== undefined) {
+    const isItem =
+      resolvesToConst(ctx, name) || resolvedNameIsStatic(ctx, name);
+    return isItem ? some(written) : none();
+  }
+  const target = findModuleItem(ctx, path.segments);
+  if (!isSome(target)) return none();
+  const { kind } = target.value.item;
+  return kind === "Const" || kind === "Static" ? some(written) : none();
+}
+
+function wasReported(expression: Semantics.Expression): boolean {
+  const type = getType(expression);
+  return type.kind === "ErrorType" && type.reported;
+}
+
+/** Whether `&` may take `operand`, reporting why not. */
+export function checkIsBorrowable(
+  ctx: AnalysisContext,
+  operand: Parser.Expression,
+  analyzed: Semantics.Expression,
+  tokenId: number,
+): boolean {
+  if (isBorrowablePlace(ctx, operand)) return true;
+  if (!wasReported(analyzed)) {
+    emitError(ctx, { kind: "SemNotABorrowablePlace" }, tokenId);
+  }
+  return false;
 }
 
 function rootPathName(expr: Semantics.Expression): string | undefined {
@@ -308,19 +362,27 @@ export function checkMutBorrowInGuard(
   emitError(ctx, { kind: "SemMutBorrowInGuard", name: name.value }, tokenId);
 }
 
-/** `=`/`op=` both require the same syntactic shape on the left - a bare
- * local/parameter, or a field/index/dereference projection of one - as a
- * `&mut` borrow does (`isBorrowablePlace`), since either one ultimately
- * needs a real assignable JS reference to lower to. Checked on the raw
+/** `=`/`op=` both require the same syntactic shape on the left as a borrow
+ * does (`isBorrowablePlace`), since either one ultimately needs a real
+ * assignable JS reference to lower to. A const or static, or a field or
+ * element of one, is never assignable; a dereference of one is left to the
+ * reference's own mutability. Checked on the raw
  * parser node, before mutability/operand validation, so a non-place LHS
  * (`(x + 1) = 2`) gets exactly this one diagnostic instead of a
  * nonsensical follow-on type/trait mismatch. */
 export function checkIsAssignablePlace(
   ctx: AnalysisContext,
   rawLhs: Parser.Expression,
+  lhs: Semantics.Expression,
   tokenId: number,
 ): boolean {
-  if (isBorrowablePlace(rawLhs)) return true;
-  emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
+  if (isSome(constOrStaticRoot(ctx, rawLhs))) {
+    emitError(ctx, { kind: "SemCannotAssignToImmutableBinding" }, tokenId);
+    return false;
+  }
+  if (isBorrowablePlace(ctx, rawLhs)) return true;
+  if (!wasReported(lhs)) {
+    emitError(ctx, { kind: "SemInvalidAssignmentTarget" }, tokenId);
+  }
   return false;
 }

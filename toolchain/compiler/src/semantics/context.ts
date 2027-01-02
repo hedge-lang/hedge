@@ -13,6 +13,7 @@ import type {
   SelfContext,
   StructuralScope,
   Declaration,
+  ModuleContext,
 } from "./model.js";
 import type { Span } from "../span.js";
 import { type Option, isSome, mapSome, none, some } from "../option.js";
@@ -33,12 +34,12 @@ export function newScopeFrame(kind: ScopeFrame["kind"] = "block"): ScopeFrame {
   return {
     vars: new Map(),
     constDecls: new Map(),
-    constValues: new Map(),
     staticTypes: new Map(),
     types: new Map(),
     enums: new Map(),
     traits: new Map(),
     kind,
+    provisional: false,
   };
 }
 
@@ -451,10 +452,29 @@ export const EMPTY_STRUCTURAL_SCOPE: StructuralScope = {
   structs: new Map(),
   enums: new Map(),
   traits: new Map(),
+  consts: [],
   declarations: new Map(),
 };
 
-/** Extends `scope` with every struct/enum/trait declared directly in
+/** One frame for each block `scope` sits in that declares consts, outermost
+ * first, so that a signature there reads them as its block does. The module's
+ * own are live already. */
+export function constFrames(
+  ctx: AnalysisContext,
+  scope: StructuralScope,
+): readonly ScopeFrame[] {
+  return scope.consts.flatMap((layer) => {
+    const own = [...layer].filter(
+      ([name, decl]) => ctx.frames[0]?.constDecls.get(name) !== decl,
+    );
+    if (own.length === 0) return [];
+    const frame = { ...newScopeFrame(), provisional: true };
+    for (const [name, decl] of own) frame.constDecls.set(name, decl);
+    return [frame];
+  });
+}
+
+/** Extends `scope` with every struct/enum/trait/const declared directly in
  * `items` (not recursing into nested bodies) - shadowing whatever the
  * enclosing scope already bound for the same name, the same way a real
  * nested block's own type declarations shadow an outer one. A same-name
@@ -464,13 +484,17 @@ export function extendStructuralScope(
   scope: StructuralScope,
   items: readonly (Parser.Item | Parser.Statement)[],
 ): StructuralScope {
-  // Most item lists declare no type, such as an impl body, and copying the
-  // maps for each of them is quadratic in the number of types.
-  const declaresType = items.some(
+  // Most item lists declare none of these, such as an impl body, and copying
+  // the maps for each of them is quadratic in the number of declarations.
+  const declaresName = items.some(
     (item) =>
-      item.kind === "Struct" || item.kind === "Enum" || item.kind === "Trait",
+      item.kind === "Struct" ||
+      item.kind === "Enum" ||
+      item.kind === "Trait" ||
+      item.kind === "Const",
   );
-  if (!declaresType) return scope;
+  if (!declaresName) return scope;
+  const layer = new Map<string, Parser.ConstDecl>();
   const structs = new Map(scope.structs);
   const enums = new Map(scope.enums);
   const traits = new Map(scope.traits);
@@ -483,8 +507,10 @@ export function extendStructuralScope(
     else if (item.kind === "Enum") enums.set(item.name.text, item.name.tokenId);
     else if (item.kind === "Trait")
       traits.set(item.name.text, item.name.tokenId);
+    else if (item.kind === "Const") layer.set(item.name.text, item);
   }
-  return { structs, enums, traits, declarations };
+  const consts = layer.size === 0 ? scope.consts : [...scope.consts, layer];
+  return { structs, enums, traits, consts, declarations };
 }
 
 /**
@@ -623,6 +649,46 @@ export function lastPathSegment(path: Parser.Path): string {
   const segment = path.segments.at(-1);
   assert(segment !== undefined, "ICE: path pattern has no segments");
   return segment;
+}
+
+/** Makes `module` the one that names are looked up and declared in. */
+export function enterModule(ctx: AnalysisContext, module: ModuleContext): void {
+  ctx.frames[0] = module.frame;
+  ctx.modulePath = module.path;
+  ctx.methodIndex = module.methodIndex;
+  ctx.assocConstIndex = module.assocConstIndex;
+  ctx.diagnostics = module.diagnostics;
+  ctx.implRegistry = module.implRegistry;
+  ctx.pendingBlanketOverlaps = module.pendingBlanketOverlaps;
+  ctx.facts = module.facts;
+}
+
+/** Runs `read` with only `module`'s own top scope in view, then returns to
+ * where the caller was. */
+export function withinModule<T>(
+  ctx: AnalysisContext,
+  module: ModuleContext,
+  read: () => T,
+): T {
+  const [frame] = ctx.frames;
+  assert(frame !== undefined, "no module scope frame");
+  const caller: ModuleContext = {
+    frame,
+    path: ctx.modulePath,
+    methodIndex: ctx.methodIndex,
+    assocConstIndex: ctx.assocConstIndex,
+    implRegistry: ctx.implRegistry,
+    pendingBlanketOverlaps: ctx.pendingBlanketOverlaps,
+    facts: ctx.facts,
+    diagnostics: ctx.diagnostics,
+  };
+  const frames = ctx.frames.splice(0, ctx.frames.length);
+  ctx.frames.push(module.frame);
+  enterModule(ctx, module);
+  const result = read();
+  enterModule(ctx, caller);
+  ctx.frames.splice(0, ctx.frames.length, ...frames);
+  return result;
 }
 
 /** The one check every lookup across modules goes through. `pub` is not

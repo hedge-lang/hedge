@@ -69,7 +69,10 @@ import {
 } from "../substitute.js";
 import {
   analyzeConstStatement,
-  registerConstsAndStatics,
+  refoldBlockHeaderLengths,
+  registerConsts,
+  registerStatics,
+  resolveFrameConsts,
 } from "../register.js";
 import { reconcileExpressionType } from "../reconcile.js";
 import {
@@ -84,7 +87,7 @@ import {
   checkMutBorrowRootDeclaredMut,
   checkMutBorrowInGuard,
   checkMutBorrowRootIsNotItem,
-  isBorrowablePlace,
+  checkIsBorrowable,
   placeMutabilityViolation,
 } from "../places.js";
 import {
@@ -522,7 +525,7 @@ function checkAssociatedConst(
   const outcome = foldConstExpression(
     decl.value,
     foldWidthOf(declaredType),
-    (refName, refTokenId) => resolveConstRef(ctx, refName, refTokenId),
+    (path, refTokenId) => resolveConstRef(ctx, path, refTokenId),
   );
   const value = acceptConstFold(
     ctx,
@@ -813,8 +816,12 @@ function analyzeBlock(
   expectedType?: Semantics.Type,
 ): Semantics.Block {
   pushFrame(ctx);
+  // A generic default may name a const of this block as an array length.
+  registerConsts(ctx, block.statements);
+  refoldBlockHeaderLengths(ctx, block.statements);
   registerTypeDecls(ctx, block.statements);
-  registerConstsAndStatics(ctx, block.statements);
+  registerStatics(ctx, block.statements);
+  resolveFrameConsts(ctx);
   const analyzedStatements = block.statements.map((statement) =>
     analyzeStatement(ctx, statement),
   );
@@ -1332,17 +1339,10 @@ function analyzeReferenceExpression(
 ): Semantics.ReferenceExpression {
   const operand = analyzeExpression(ctx, expression.operand);
 
-  if (!isBorrowablePlace(expression.operand)) {
-    const type = emitError(
-      ctx,
-      { kind: "SemNotABorrowablePlace" },
-      expression.tokenId,
-    );
-    return {
-      ...expression,
-      operand,
-      type,
-    };
+  if (
+    !checkIsBorrowable(ctx, expression.operand, operand, expression.tokenId)
+  ) {
+    return { ...expression, operand, type: ALREADY_REPORTED };
   }
 
   if (expression.mutable) {
@@ -1683,7 +1683,12 @@ function analyzeAssignmentExpression(
 ): Semantics.AssignExpression {
   const lhs = analyzeExpression(ctx, assignExpression.lhs);
   if (
-    !checkIsAssignablePlace(ctx, assignExpression.lhs, assignExpression.tokenId)
+    !checkIsAssignablePlace(
+      ctx,
+      assignExpression.lhs,
+      lhs,
+      assignExpression.tokenId,
+    )
   ) {
     return {
       ...assignExpression,
@@ -1722,6 +1727,7 @@ function analyzeCompoundAssignmentExpression(
     !checkIsAssignablePlace(
       ctx,
       compoundAssignExpression.lhs,
+      lhs,
       compoundAssignExpression.tokenId,
     )
   ) {

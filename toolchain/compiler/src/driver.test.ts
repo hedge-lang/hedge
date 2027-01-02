@@ -1082,6 +1082,32 @@ describe("generated names beside a declaration spelled the same", (): void => {
   );
 });
 
+describe("reading a const or static by module path", (): void => {
+  it("inlines the module's const past a local of the same name", (): void => {
+    const js = emittedJs(`
+      const N: i32 = 4;
+      fn main() { let N = 1; print(self::N + package::N + N); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["9"]);
+  });
+
+  it.each([
+    { hidden: "a local", setup: "let S = 1;" },
+    { hidden: "a nested fn", setup: "fn S() -> i32 { 1 }" },
+  ])(
+    "reads the module's static past $hidden of the same name",
+    ({ setup }): void => {
+      const js = emittedJs(`
+        static S: i32 = 4;
+        fn main() { ${setup} print(self::S + package::S); }
+      `);
+
+      expect(runEmittedJs(js)).toEqual(["8"]);
+    },
+  );
+});
+
 describe("method-call codegen", (): void => {
   it("emits an inherent `&self` method as a free function and lowers the call to it", (): void => {
     const js = emittedJs(`
@@ -6093,5 +6119,21 @@ describe("a `self::` call to a `#[monomorphize]` function", (): void => {
     const { javascript } = result.code.value;
     assert(isSome(javascript), "expected JavaScript");
     expect(javascript.value).toMatch(/print\(first\$\w+\(1\)\)/);
+  });
+});
+
+describe("reading a static that holds a struct", (): void => {
+  it.each([
+    { read: "P.n", how: "by name" },
+    { read: "self::P.n", how: "by a `self::` path" },
+    { read: "package::P.n", how: "by a `package::` path" },
+  ])("reads the stored fields $how", ({ read }): void => {
+    const js = emittedJs(`
+      struct Q { n: i32 }
+      static P: Q = Q { n: 3 };
+      fn main() { print(${read}); }
+    `);
+
+    expect(runEmittedJs(js)).toEqual(["3"]);
   });
 });

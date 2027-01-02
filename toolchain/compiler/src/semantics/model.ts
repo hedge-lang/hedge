@@ -15,7 +15,6 @@ import type * as Semantics from "./ast.js";
 export interface ScopeFrame {
   readonly vars: Map<string, ScopedVariable>;
   readonly constDecls: Map<string, Parser.ConstDecl>;
-  readonly constValues: Map<string, ConstEntry>;
   readonly staticTypes: Map<string, Semantics.Type>;
   readonly types: Map<string, Semantics.StructDecl>;
   readonly enums: Map<string, Semantics.EnumDecl>;
@@ -27,6 +26,9 @@ export interface ScopeFrame {
    * local declared outside it, and a method, emitted at module scope, cannot
    * reach a local `fn` there either. */
   readonly kind: "block" | "fn" | "method";
+  /** Stands in for a block the analyzer has not walked yet, so it holds none
+   * of the bindings that could shadow a const. */
+  readonly provisional: boolean;
 }
 
 /** Who may name a declaration: its written visibility and where it sits. */
@@ -37,7 +39,7 @@ export interface Declaration {
 
 /** What a module records of each named item it declares, for other modules. */
 export interface ModuleItem {
-  readonly kind: "Function" | "Other";
+  readonly kind: "Function" | "Const" | "Static" | "Other";
   readonly declared: Declaration;
 }
 
@@ -52,10 +54,22 @@ export interface AssociatedConst {
   readonly origin: MemberOrigin;
 }
 
+/** What is entered to look up or declare a name in one module. */
+export interface ModuleContext {
+  /** The module's top scope. */
+  readonly frame: ScopeFrame;
+  readonly path: readonly string[];
+  readonly methodIndex: AnalysisContext["methodIndex"];
+  readonly assocConstIndex: AnalysisContext["assocConstIndex"];
+  readonly implRegistry: AnalysisContext["implRegistry"];
+  readonly pendingBlanketOverlaps: AnalysisContext["pendingBlanketOverlaps"];
+  readonly facts: AnalysisContext["facts"];
+  readonly diagnostics: Diagnostic[];
+}
+
 /** What one module of the package offers a path from another. */
 export interface ModuleExports {
-  /** The module's top scope, which holds each function's type once bound. */
-  readonly frame: ScopeFrame;
+  readonly scope: ModuleContext;
   readonly items: ReadonlyMap<string, ModuleItem>;
 }
 
@@ -81,13 +95,18 @@ export interface AnalysisContext {
    * be attributed to it. */
   currentFunction: Option<number>;
   readonly tokens: readonly Token[];
-  /**
-   * Flat, not scoped - only tracks names currently mid-resolution on the
-   * call stack for cycle detection, which never spans scopes (an outer
-   * const's fold can't recurse into an inner block that hasn't been entered
-   * yet).
-   */
-  readonly constResolving: Set<string>;
+  /** The consts whose initializers are being folded, to detect a cycle. */
+  readonly constResolving: Set<Parser.ConstDecl>;
+  /** Each written array length that is not a literal, folded in the scope it
+   * was written in. */
+  readonly foldedLengths: Map<Parser.Expression, number>;
+  /** Consts folded ahead of their block, for the length of one outermost
+   * fold, so that a chain of them is not folded once per reference. */
+  readonly provisionalConsts: Map<Parser.ConstDecl, ConstEntry>;
+  /** Each folded const, by its declaration: a signature indexed ahead of its
+   * block reads the same const through another frame, and it must be folded,
+   * and reported, once. */
+  readonly constEntries: Map<Parser.ConstDecl, ConstEntry>;
   /**
    * The currently-open item's own type-parameter names, pushed/popped per
    * `fn`/`struct`/`enum`. Only the top is ever consulted - a nested local
@@ -287,6 +306,9 @@ export interface StructuralScope {
   readonly structs: ReadonlyMap<string, number>;
   readonly enums: ReadonlyMap<string, number>;
   readonly traits: ReadonlyMap<string, number>;
+  /** The consts of each enclosing block, outermost first. A const can be an
+   * array length in the signature of an impl beside it. */
+  readonly consts: readonly ReadonlyMap<string, Parser.ConstDecl>[];
   /** Every struct and enum above, by its name's tokenId. */
   readonly declarations: ReadonlyMap<
     number,

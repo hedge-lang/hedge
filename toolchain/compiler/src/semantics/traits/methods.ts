@@ -20,6 +20,7 @@ import {
 import {
   buildImplDecl,
   resolveMethodSignatureTypes,
+  resolveSignatureType,
 } from "../types/validate.js";
 import {
   declaredGenericParamBoundRefs,
@@ -79,8 +80,8 @@ import {
   pushSelfContext,
   resolveTraitIdentity,
   structuralStructOrEnumType,
+  constFrames,
   newScopeFrame,
-  popFrame,
 } from "../context.js";
 import { type Option, isSome, none, some, mapSome } from "../../option.js";
 import { assert } from "../../assert.js";
@@ -213,7 +214,8 @@ export function buildMethodIndex(
     if (targetType === undefined) continue;
     const frame = frames.get(scope) ?? structuralFrame(ctx, scope);
     frames.set(scope, frame);
-    ctx.frames.push(frame);
+    const depth = ctx.frames.length;
+    ctx.frames.push(...constFrames(ctx, scope), frame);
     const targetId = typeIdentity(targetType);
     const entries = [...(ctx.methodIndex.get(targetId) ?? [])];
     const implGenericNames = new Set(genericParamNames(item.generics));
@@ -271,7 +273,7 @@ export function buildMethodIndex(
       resolveTraitIdentity(ref.name, scope),
     );
     indexAssociatedConsts(ctx, item, resolvedTargetType, targetId, traitId);
-    popFrame(ctx);
+    ctx.frames.splice(depth);
   }
 }
 
@@ -430,7 +432,7 @@ function indexInherentMethods(
         item.generics,
         item.whereClause,
         decl.signature,
-        resolveSlice1Type,
+        resolveSignatureType,
       );
     return [
       {

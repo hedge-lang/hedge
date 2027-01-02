@@ -116,27 +116,6 @@ export function resolveBoundNames(
   );
 }
 
-/** Resolves each declared generic parameter's own default type, called with
- * `generics`' own scope already pushed (mirrors `genericParamBoundNames` +
- * `resolveBoundNames`'s split) so a default naming an earlier sibling
- * parameter (`<T, U = T>`) resolves through the ordinary
- * `isDeclaredGenericParam` path to that parameter's own `NamedType`
- * reference, left for the call site to substitute against its own bindings. */
-export function resolveGenericParamDefaults(
-  ctx: AnalysisContext,
-  generics: readonly Parser.GenericParam[],
-): ReadonlyMap<string, Semantics.Type> {
-  const defaults = new Map<string, Semantics.Type>();
-  for (const param of generics) {
-    if (param.kind !== "TypeParam" || !isSome(param.default)) continue;
-    defaults.set(
-      param.name.text,
-      resolveSlice1Type(ctx, param.default.value, param.default.value.tokenId),
-    );
-  }
-  return defaults;
-}
-
 /** Same as `declaredGenericParamBounds`, but keeps each bound's own resolved
  * type arguments - `abstractWitnessParamName` needs them to reproduce
  * `recordWitnessParams`'s parameterized witness name exactly, not just the
@@ -672,6 +651,17 @@ function resolveReferenceType(
   };
 }
 
+/** A written array length, or 0 for one that did not fold: the diagnostic
+ * comes from validating the type. */
+function signatureArrayLength(
+  ctx: AnalysisContext,
+  length: Parser.Expression,
+): number {
+  return length.kind === "IntLiteral"
+    ? Number(intLiteralValue(length))
+    : (ctx.foldedLengths.get(length) ?? 0);
+}
+
 /**
  * Resolves a declared type without emitting, for building a signature
  * before the declaration is analyzed - emitting here would double-report.
@@ -696,17 +686,7 @@ export function resolveSlice1Type(
           type.elementType,
           type.elementType.tokenId,
         ),
-        // No `ctx` here (see this function's own callers - only used for a
-        // function's pre-registration signature type, before its body is
-        // analyzed), so a non-literal length can't be const-folded yet.
-        // `validateSlice1Type` resolves the real length later, with full
-        // context, when the function's own parameters are actually
-        // analyzed - this placeholder only affects a caller that resolves
-        // against this function's forward-registered signature before then.
-        length:
-          type.length.kind === "IntLiteral"
-            ? Number(intLiteralValue(type.length))
-            : 0,
+        length: signatureArrayLength(ctx, type.length),
       };
     case "DynType": {
       const bareName = type.bound.path.segments.at(-1) ?? "";

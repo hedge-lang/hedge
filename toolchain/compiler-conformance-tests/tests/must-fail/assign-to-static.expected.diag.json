@@ -1,0 +1,9 @@
+[
+  {
+    "code": "HEDGE-BORROW-CHECK-006",
+    "kind": {
+      "kind": "SemCannotAssignToImmutableBinding"
+    },
+    "relatedSpans": []
+  }
+]

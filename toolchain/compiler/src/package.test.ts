@@ -464,7 +464,7 @@ describe("a path into another module", (): void => {
   it.each([
     { call: "package::E::A", names: "package::E" },
     { call: "package::S::new", names: "package::S" },
-    { call: "self::utils::K", names: "self::utils::K" },
+    { call: "self::utils::Q", names: "self::utils::Q" },
     { call: "self::utils::Q::new", names: "self::utils::Q" },
   ])(
     "reports `$call`, which names an item that is not a function, as unsupported",
@@ -474,7 +474,7 @@ describe("a path into another module", (): void => {
           path: "main.hedge",
           source: `enum E { A } struct S {} fn main() { ${call}; }`,
         },
-        { path: "utils.hedge", source: "const K: i32 = 1; struct Q {}" },
+        { path: "utils.hedge", source: "struct Q {}" },
       ]);
 
       expect(reported(result)).toEqual([
@@ -975,4 +975,693 @@ describe("a path into another module", (): void => {
       ]);
     },
   );
+});
+
+describe("a const or static in another module", (): void => {
+  const values = {
+    path: "utils.hedge",
+    source: "const N: i32 = 4; static S: i32 = 5;",
+  };
+
+  it.each(["self::utils::N", "package::utils::N"])(
+    "is read as `%s` with its declared type",
+    (path): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { let n: str = ${path}; }`,
+        },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "type mismatch: explicit annotation does not match initializer type",
+        ],
+      ]);
+    },
+  );
+
+  it("reads a static by path with its declared type", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "fn main() { let n: str = self::utils::S; }",
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "type mismatch: explicit annotation does not match initializer type",
+      ],
+    ]);
+  });
+
+  it("builds a const from a chain that goes back and forth between modules", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "const A: i32 = self::utils::B + 1; const C: i32 = 1; const Z: i32 = 1 / (A - 3); fn main() {}",
+      },
+      { path: "utils.hedge", source: "const B: i32 = package::C + 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "attempt to divide by zero in a constant expression"],
+    ]);
+  });
+
+  it("reports a bad const once, in the file that declares it", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const A: i32 = self::utils::B; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const B: i32 = missing;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["utils.hedge", 'Cannot find name "missing" in this scope.'],
+    ]);
+  });
+
+  it("reports a cycle between modules' consts once, where it closes", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const X: i32 = self::utils::Y; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const Y: i32 = package::X;" },
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["utils.hedge", "const `X` cannot be defined in terms of itself"],
+    ]);
+  });
+
+  it("finds no cycle between two modules' consts of one name", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "const N: i32 = self::utils::N + 1; fn main() {}",
+      },
+      { path: "utils.hedge", source: "const N: i32 = 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each(["N", "self::utils::N"])(
+    "gives `[i32; %s]` its length in a parameter, a field and a trait method",
+    (length): void => {
+      const own = length === "N" ? "const N: usize = 4;" : "";
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${own} fn f(a: [i32; ${length}]) {} struct S { a: [i32; ${length}] }
+            trait T { fn g(a: [i32; ${length}]); }
+            fn main() { f([0; 4]); let s = S { a: [0; 4] }; let l: [i32; ${length}] = [0; ${length}]; }`,
+        },
+        { path: "utils.hedge", source: "const N: usize = 4;" },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("rejects a const built from a static where a field needs its value", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source:
+          "static S: usize = 4; const N: usize = S; struct A { a: [i32; N] } fn main() {}",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([
+      [
+        "main.hedge",
+        "const `N`'s initializer must be a compile-time constant expression",
+      ],
+    ]);
+  });
+
+  it.each([
+    {
+      where: "an impl method",
+      source:
+        "struct P {} impl P { fn f(a: [i32; 2 + 2]) {} } fn main() { P::f([0; 4]); }",
+    },
+    {
+      where: "a nested fn",
+      source: "fn main() { fn f(a: [i32; 2 + 2]) {} f([0; 4]); }",
+    },
+  ])("folds an array length in the signature of $where", ({ source }) => {
+    const result = compilePackage([{ path: "main.hedge", source }]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each([
+    {
+      where: "a function body",
+      source: "fn main() { let a = utils::N; }",
+      message: "`utils::N` does not start at a module; use `self::utils::N`",
+    },
+    {
+      where: "a static read",
+      source: "fn main() { let a = utils::S; }",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+    {
+      where: "a const initializer",
+      source: "const M: i32 = utils::N; fn main() {}",
+      message: "`utils::N` does not start at a module; use `self::utils::N`",
+    },
+    {
+      where: "a const initializer naming nothing",
+      source: "const M: i32 = self::utils::nope; fn main() {}",
+      message: "module not found: `self::utils::nope`",
+    },
+    {
+      where: "an array length naming no module",
+      source: "fn f(a: [i32; self::nope::N]) {} fn main() {}",
+      message: "module not found: `self::nope`",
+    },
+    {
+      where: "a const initializer above the root",
+      source: "const M: i32 = super::N; fn main() {}",
+      message: "`super::N` climbs above the package root",
+    },
+  ])("says why a path in $where reaches nothing", ({ source, message }) => {
+    const result = compilePackage([{ path: "main.hedge", source }, values]);
+
+    expect(reported(result)).toEqual([["main.hedge", message]]);
+  });
+
+  it.each([
+    "S = 2;",
+    "S += 1;",
+    "A[0] = 2;",
+    "P.n = 2;",
+    "N = 2;",
+    "N += 1;",
+    "self::utils::S = 2;",
+    "self::utils::S += 1;",
+    "self::utils::N = 2;",
+  ])("rejects writing to a const or static with `%s`", (write): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `const N: i32 = 4; static S: i32 = 1; static A: [i32; 2] = [1, 2];
+          struct Q { n: i32 } static P: Q = Q { n: 1 }; fn main() { ${write} }`,
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "cannot assign to immutable binding"],
+    ]);
+  });
+
+  it("writes to a local that shadows a static", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: "static S: i32 = 1; fn main() { let mut S = 0; S = 2; }",
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each(["&self::utils::S", "&self::utils::N", "&self::utils::A[0]"])(
+    "borrows a const or static with `%s`",
+    (borrow): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { let r = ${borrow}; let n: i32 = *r; }`,
+        },
+        {
+          path: "utils.hedge",
+          source:
+            "const N: i32 = 4; static S: i32 = 5; static A: [i32; 1] = [1];",
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each(["self::utils::S", "self::utils::N"])(
+    "rejects `&mut %s` as a borrow of something not declared mut",
+    (path): void => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `fn main() { let r = &mut ${path}; }` },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          `Cannot borrow "${path}" as &mut because it is not declared mut.`,
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      use: "self::utils::nope = 1;",
+      message: "module not found: `self::utils::nope`",
+    },
+    {
+      use: "utils::S = 1;",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+    {
+      use: "let r = &utils::S;",
+      message: "`utils::S` does not start at a module; use `self::utils::S`",
+    },
+  ])(
+    "reports only the path when `$use` reaches nothing",
+    ({ use, message }) => {
+      const result = compilePackage([
+        { path: "main.hedge", source: `fn main() { ${use} }` },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([["main.hedge", message]]);
+    },
+  );
+
+  it("gives a const array length inside a struct's type argument its value", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `struct W<T> { v: T } fn f(a: W<[i32; self::utils::N]>) {}
+          fn main() { f(W { v: [0; 4] }); }`,
+      },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each([
+    {
+      where: "a signature",
+      use: "fn f(a: W) {} fn main() { f(W { v: [0; 4] }); }",
+    },
+    {
+      where: "a `let` annotation",
+      use: "fn main() { let w: W = W { v: [0; 4] }; }",
+    },
+  ])(
+    "gives a const array length in a generic default its value in $where",
+    ({ use }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `struct W<T = [i32; self::utils::N]> { v: T } ${use}`,
+        },
+        values,
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      use: "let r = &utils::nope;",
+      message: "cannot find enum `utils` in this scope",
+    },
+    {
+      use: "utils::nope = 1;",
+      message: "cannot find enum `utils` in this scope",
+    },
+  ])("reports only the path when `$use` names no item", ({ use, message }) => {
+    const result = compilePackage([
+      { path: "main.hedge", source: `fn main() { ${use} }` },
+      values,
+    ]);
+
+    expect(reported(result)).toEqual([["main.hedge", message]]);
+  });
+
+  it.each([
+    {
+      where: "a generic default",
+      use: "struct W<T = [i32; N]> { v: T } let w: W = W { v: [0; 2] };",
+    },
+    {
+      where: "an impl method",
+      use: "struct P {} impl P { fn f(a: [i32; N]) {} } P::f([0; 2]);",
+    },
+    {
+      where: "a trait method",
+      use: `struct P {} trait T { fn g(&self, a: [i32; N]); }
+        impl T for P { fn g(&self, a: [i32; 2]) {} } let p = P {}; p.g([0; 2]);`,
+    },
+  ])(
+    "reads the block's const, not the one it shadows, in $where",
+    ({ use }): void => {
+      const source = `const N: usize = 1; fn main() { const N: usize = 2; ${use} }`;
+
+      const result = compilePackage([{ path: "main.hedge", source }]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it("reports a bad block const once when a nested impl names it", (): void => {
+    const source = `fn main() { const N: usize = 1 / 0;
+      struct P {} impl P { fn f(a: [i32; N]) {} } }`;
+
+    const result = compilePackage([{ path: "main.hedge", source }]);
+
+    expect(reported(result)).toEqual([
+      ["main.hedge", "attempt to divide by zero in a constant expression"],
+    ]);
+  });
+
+  it.each([
+    {
+      from: "the module",
+      source: `const N: usize = M; const M: usize = 1;
+        fn main() { const M: usize = 2; struct P {}
+          impl P { fn f(a: [i32; N]) {} } P::f([0; 1]); let n: [i32; 1] = [0; N]; }`,
+    },
+    {
+      from: "an enclosing block",
+      source: `fn main() { const M: usize = 1; const N: usize = M;
+        { const M: usize = 2; struct P {} impl P { fn f(a: [i32; N]) {} }
+          P::f([0; 1]); } }`,
+    },
+  ])(
+    "builds a const of $from from the consts visible where it is declared",
+    ({ source }): void => {
+      const result = compilePackage([{ path: "main.hedge", source }]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    { how: "by its own name", length: "N" },
+    { how: "by a `self::` path", length: "self::N" },
+  ])(
+    "rejects a const whose type uses it as a length $how",
+    ({ length }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: [i32; ${length}] = 0; fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result).map(([, message]) => message)).toContain(
+        "const `N` cannot be defined in terms of itself",
+      );
+    },
+  );
+
+  it.each([
+    { where: "shadows the module's const", outer: "const N: usize = 1;" },
+    { where: "alone declares the const", outer: "" },
+  ])(
+    "reads a block-local trait's default length where the block $where",
+    ({ outer }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${outer} fn main() { const N: usize = 2; struct P {}
+            trait T<X = [i32; N]> { fn g(&self, a: X); }
+            impl T for P { fn g(&self, a: [i32; 2]) {} }
+            fn h<Y: T>(y: &Y) { y.g([0; 2]); } let p = P {}; h(&p); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([{ operand: "*self::R" }, { operand: "*package::R" }])(
+    "borrows through a dereferenced static reached by a module path ($operand)",
+    ({ operand }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: i32 = 1; static R: &'static i32 = &N;
+            fn main() { let r = &${operand}; print(*r); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      where: "an impl's target",
+      source: `struct W<T> { a: T } impl W<[i32; self::N]> { fn f(&self) {} }
+        fn main() { let w = W { a: [0; 2] }; w.f(); }`,
+    },
+    {
+      where: "an impl's trait arguments",
+      source: `trait T<A> { fn f(&self, a: A); } struct P {}
+        impl T<[i32; N]> for P { fn f(&self, a: [i32; 2]) {} }
+        fn main() { P {}.f([0; 2]); }`,
+    },
+    {
+      where: "a trait bound",
+      source: `trait T<A> { fn f(&self); } struct P {}
+        impl T<[i32; 2]> for P { fn f(&self) {} }
+        fn g<X: T<[i32; self::N]>>(x: &X) {}
+        fn main() { let p = P {}; g(&p); }`,
+    },
+    {
+      where: "a bound in a block with its own const",
+      source: `fn main() { const M: usize = 3; trait T<A> { fn f(&self); }
+        struct P {} impl T<[i32; 3]> for P { fn f(&self) {} }
+        fn g<X>(x: &X) where X: T<[i32; M]> {} let p = P {}; g(&p); }`,
+    },
+    {
+      where: "an argument a later default repeats",
+      source: `struct W<T, U = T> { a: T, b: U }
+        fn g(w: W<[i32; N]>) {}
+        fn main() { g(W { a: [0; 2], b: [0; 2] }); }`,
+    },
+  ])("reads a const array length in $where", ({ source }): void => {
+    const result = compilePackage([
+      { path: "main.hedge", source: `const N: usize = 2; ${source}` },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it.each([
+    { kind: "a struct", declaration: "struct W<T = [i32; LEN]> { v: T }" },
+    { kind: "an enum", declaration: "enum E<T = [i32; LEN]> { A(T) }" },
+    { kind: "a trait", declaration: "trait R<T = [i32; LEN]> {}" },
+  ])(
+    "reports a bad array length once in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `${declaration.replace("LEN", "self::missing::N")} fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "module not found: `self::missing`"],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      reads: "a parameter",
+      source: "fn f(N: usize) { BODY } fn main() {}",
+      message:
+        "const `M`'s initializer must be a compile-time constant expression",
+      init: "N",
+    },
+    {
+      reads: "an outer local",
+      source: "fn main() { let N = 5; { BODY } }",
+      message:
+        "const `M`'s initializer must be a compile-time constant expression",
+      init: "N",
+    },
+    {
+      reads: "itself",
+      source: "fn main() { BODY }",
+      message: "const `M` cannot be defined in terms of itself",
+      init: "M",
+    },
+  ])(
+    "reports once a block const that reads $reads and is an array length in its block",
+    ({ source, message, init }): void => {
+      const body = `const M: usize = ${init}; struct P {} impl P { fn g(a: [i32; M]) {} }`;
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; ${source.replace("BODY", body)}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([["main.hedge", message]]);
+    },
+  );
+
+  it.each([
+    { by: "its own name", length: "N" },
+    { by: "a `self::` path", length: "self::N" },
+  ])(
+    "reads a const array length in an associated type by $by",
+    ({ length }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 2; struct P {}
+            trait T { type Item; fn f(&self, a: Self::Item); }
+            impl T for P { type Item = [i32; ${length}]; fn f(&self, a: Self::Item) {} }
+            fn main() { P {}.f([0; 2]); }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([]);
+    },
+  );
+
+  it.each([
+    { kind: "a struct", declaration: "struct W<T = [i32; N]> { v: T }" },
+    { kind: "an enum", declaration: "enum E<T = [i32; N]> { A(T) }" },
+    { kind: "a trait", declaration: "trait R<T = [i32; N]> {}" },
+  ])(
+    "rejects a parameter as the array length in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; fn f(N: usize) { ${declaration} } fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "array length must be a compile-time constant expression",
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      place: "a struct bound",
+      item: "trait T<A> {} struct W<U: T<[i32; N]>> { v: U }",
+    },
+    { place: "a supertrait", item: "trait T<A> {} trait U: T<[i32; N]> {}" },
+    {
+      place: "a method bound",
+      item: "trait T<A> {} trait V { fn g<U: T<[i32; N]>>(); }",
+    },
+    {
+      place: "an impl's trait argument",
+      item: "struct S {} trait T<A> {} impl T<[i32; N]> for S {}",
+    },
+    {
+      place: "an impl's bound",
+      item: "trait T<A> {} struct S<U> { v: U } impl<U: T<[i32; N]>> S<U> {}",
+    },
+    { place: "an impl's target", item: "trait T {} impl T for [i32; N] {}" },
+  ])(
+    "rejects once a parameter as the array length in $place",
+    ({ item }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `const N: usize = 1; fn f(N: usize) { ${item} } fn main() {}`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        [
+          "main.hedge",
+          "array length must be a compile-time constant expression",
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    { kind: "a struct", declaration: "struct W<U = [i32; A]> { v: U }" },
+    { kind: "an enum", declaration: "enum E<U = [i32; A]> { B(U) }" },
+    { kind: "a trait", declaration: "trait R<U = [i32; A]> {}" },
+  ])(
+    "reports a negative block const once as the array length in the generic default of $kind",
+    ({ declaration }): void => {
+      const result = compilePackage([
+        {
+          path: "main.hedge",
+          source: `fn main() { const A: i32 = 0 - 1; ${declaration} }`,
+        },
+      ]);
+
+      expect(reported(result)).toEqual([
+        ["main.hedge", "array length cannot be negative"],
+      ]);
+    },
+  );
+
+  it("compiles a long chain of block consts read by a method signature in time", (): void => {
+    const chain = Array.from(
+      { length: 24 },
+      (_, i) => `const C${i + 1}: usize = C${i} + C${i} - 1;`,
+    ).join(" ");
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `fn main() { const C0: usize = 1; ${chain}
+          struct P {} impl P { fn f(a: [i32; C24]) {} } P::f([0; 1]); }`,
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reads a block const length in a method with a generic parameter named like its type", (): void => {
+    const result = compilePackage([
+      {
+        path: "main.hedge",
+        source: `fn main() { const N: usize = 2; struct P {}
+          impl P { fn f<usize>(&self, a: [i32; N], x: usize) {} }
+          P {}.f([0; 2], 1); }`,
+      },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
+
+  it("reads a sibling's const through `super::`", (): void => {
+    const result = compilePackage([
+      root,
+      {
+        path: "net/http.hedge",
+        source: "fn f() { let n: i32 = super::sibling::N; }",
+      },
+      { path: "net/sibling.hedge", source: "const N: i32 = 1;" },
+    ]);
+
+    expect(reported(result)).toEqual([]);
+  });
 });

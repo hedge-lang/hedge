@@ -1,0 +1,11 @@
+const LEN: usize = 2;
+static BASE: i32 = 40;
+
+fn main() {
+  let LEN = 0;
+  let BASE = 0;
+  let pair: [i32; self::LEN] = [self::BASE; self::LEN];
+  print(pair[0] + pair[1]);
+  print(",");
+  print(LEN + BASE);
+}
